@@ -530,9 +530,11 @@ process a test starts carries as the watchdog's pid instead (`is_detached_watchd
 
 Every bats run also gets git's `gpg.ssh.program` pointed at `tests/lib/signing-guard` through `GIT_CONFIG_COUNT`, which
 outranks every config file and follows any entries the caller's own `GIT_CONFIG_COUNT` already holds. A test whose
-repository signs a commit or tag fails at once with `run-tests: a test tried to sign …`, instead of signing with the
-real key (through 1Password on the Mac, `ssh-keygen -Y sign` on a server). A test repository turns off `commit.gpgsign`
-and `tag.gpgsign`; a test that needs a signature passes `-c gpg.ssh.program=<stub>`, which outranks the guard.
+repository signs a commit or tag with an SSH key, the format the stowed gitconfig sets, fails at once with
+`run-tests: a test tried to sign …`, instead of signing with the real key (through 1Password on the Mac,
+`ssh-keygen -Y sign` on a server). A repository that signs with openpgp or x509 goes through `gpg.program` or
+`gpg.x509.program`, which the guard leaves alone. A test repository turns off `commit.gpgsign` and `tag.gpgsign`; a test
+that needs a signature passes `-c gpg.ssh.program=<stub>`, which outranks the guard.
 
 ### Test cost
 
