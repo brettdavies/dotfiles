@@ -311,8 +311,9 @@ Repeat the same arrow to cycle 1/2 → 2/3 → 1/3 width.
 
 ### Rex app preferences
 
-The defaults script applies the Rex app preferences: MesloLGSDZ Nerd Font Mono at 12 pt, ligatures off, font smoothing
-on, Display P3 off, a yellow edge on the focused pane, and inactive panes faded. Rex reads them at launch.
+The defaults script writes every Rex app preference that differs from Rex's defaults, including MesloLGSDZ Nerd Font
+Mono at 12 pt, ligatures off, font smoothing on, Display P3 off, a yellow edge on the focused pane, inactive panes
+faded, remote control and developer mode on, and the 1Password SSH agent. Rex reads them at launch.
 
 ```bash
 bash ~/dotfiles/scripts/rex-defaults.sh   # idempotent; quit and reopen Rex afterwards

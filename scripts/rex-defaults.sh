@@ -25,7 +25,7 @@ fi
 
 if ! compgen -G "$HOME/Library/Fonts/${FONT_NAME// /}-*" >/dev/null && ! compgen -G "/Library/Fonts/${FONT_NAME// /}-*" >/dev/null; then
   echo "WARNING: font '${FONT_NAME}' is not installed; Rex falls back to its default font." >&2
-  echo "      Install:  brew install --cask font-meslo-lg-nerd-font" >&2
+  echo "         Install:  brew install --cask font-meslo-lg-nerd-font" >&2
 fi
 
 # type|key|value
