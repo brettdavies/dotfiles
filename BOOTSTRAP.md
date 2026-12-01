@@ -112,11 +112,10 @@ cd ~/dotfiles/stow
 
 # macOS (shared + desktop). The Linux-only packages are omitted: stow-deploy
 # skips rclone, obsidian, codex-proxy, and cargo on Darwin.
-# --ignore drops the systemd units that cross-platform packages carry, the Linux
-# server's Rex tab-number watcher, and the .DS_Store Finder leaves in a package,
-# which collides with ~/.DS_Store.
+# --ignore drops the systemd units that cross-platform packages carry, and the
+# .DS_Store Finder leaves in a package, which collides with ~/.DS_Store.
 stow --dotfiles --no-folding --target="$HOME" --ignore='\.(service|timer)$' \
-  --ignore='(^|/)tab-numbers\.lua$' --ignore='\.DS_Store$' \
+  --ignore='\.DS_Store$' \
   secrets shell zsh bash git ssh gh github local claude codex opencode pip bun brew \
   rust tmux lazygit micro yazi qmd caddy gogcli ghostty cursor launchagent rex \
   agent-slot-config hex
@@ -137,8 +136,8 @@ stow --dotfiles --no-folding --target="$HOME" \
 cd ~/dotfiles && scripts/stow-deploy --only <package>
 ```
 
-`stow-deploy` applies each platform's ignores, such as the Linux-only units and Rex tab-number watcher it leaves off the
-Mac, in one place; a hand-run `stow -R` skips them.
+`stow-deploy` applies each platform's ignores, such as the Linux-only units it leaves off the Mac, in one place; a
+hand-run `stow -R` skips them.
 
 ## Install Packages from Brewfile
 
@@ -377,8 +376,7 @@ AppCleaner), which would otherwise close mid-session. A manual `bu` still upgrad
 
 ### Rex config and agent slots
 
-The `rex` package deploys `~/.config/rex/init.lua` and `layout.lua` (the dev layout actions) to both machines, and on
-the Linux server also `tab-numbers.lua`, the watcher that keeps each tab's position number at the start of its label.
+The `rex` package deploys `~/.config/rex/init.lua` and `layout.lua` (the dev layout actions) to both machines.
 agent-slot's own Lua comes from its install ([Agent slots](#agent-slots)): where it linked `slot-startup.lua`,
 `init.lua` loads `agent-slots.lua` and the start-up step, which restores the operator's own tabs with rexurrect and then
 gives every live slot and running prime its tab; elsewhere `init.lua` runs `rexurrect auto-restore` itself. Rex reads
@@ -404,7 +402,6 @@ through the Rex login server. On the Linux server, `scripts/stow-deploy --headle
 
 - `rex-server.service` keeps the account's Rex server running with no client connected, and saves the operator's own
   tabs each time it stops, except at host shutdown.
-- `rex-tab-numbers.service` keeps each tab's position number at the start of its label.
 - `rexurrect-save.timer` saves the operator's own tabs every 2 minutes, once the start-up step has restored them.
 
 agent-slot's install links and enables the reconcile timer that matches slot tabs to the live slots

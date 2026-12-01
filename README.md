@@ -124,7 +124,7 @@ Each directory under `stow/` is a package. Files prefixed with `dot-` become dot
 | `opencode`          | `.config/opencode/config.json`                                                                                                   |
 | `pip`               | `.config/pip/pip.conf`                                                                                                           |
 | `qmd`               | `.local/bin/qmd` wrapper (both platforms); the qmd-serve daemon and index-timer units ship in `local` (Linux)                    |
-| `rex`               | `.config/rex/`: Rex's `init.lua`, the dev layout actions, and the tab-number watcher (Linux only); rexurrect's `config.toml`     |
+| `rex`               | `.config/rex/`: Rex's `init.lua` and the dev layout actions; rexurrect's `config.toml`                                           |
 | `rclone`            | `.config/rclone/`, Box bisync systemd service + timer (Linux only)                                                               |
 | `rust`              | `rustup-update.service` + `.timer` (nightly `rustup update stable --no-self-update`; units land on Linux only)                   |
 | `secrets`           | `.secrets` (git-crypt encrypted)                                                                                                 |
@@ -256,8 +256,7 @@ the gate.
 `rex-server.service` keeps the account's Rex server running with no client connected. It stops and handles memory as the
 Rex package's own user unit does. Only the server gets SIGTERM, so it saves every session before it closes their
 terminals. An OOM kill in one tab leaves the server running, and each terminal runs in a cgroup of its own inside the
-unit's, so systemd-oomd stops only the terminal that used too much. `rex-tab-numbers.service` starts beside it and
-starts every tab's label with the tab's position in its session, `<n>:`, as tabs open, close, and move.
+unit's, so systemd-oomd stops only the terminal that used too much.
 
 ### System-Level Units (`config/systemd/system/`)
 

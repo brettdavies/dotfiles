@@ -303,10 +303,6 @@ STOW_FLAGS+=(--ignore='\.DS_Store$')
 # extension pattern is safe to apply broadly. No-op on Linux.
 if [ "$PLATFORM" = "Darwin" ]; then
   STOW_FLAGS+=(--ignore='\.(service|timer)$')
-  # The watcher that numbers every tab runs only beside the slots, on the Linux server. Stow matches an ignore against
-  # the end of the node's path under the target (.config/rex/tab-numbers.lua), so a name anchored with ^ never matches a
-  # nested file.
-  STOW_FLAGS+=(--ignore='(^|/)tab-numbers\.lua$')
 fi
 
 cd "$STOW_DIR"
