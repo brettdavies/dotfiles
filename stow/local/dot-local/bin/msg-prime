@@ -23,18 +23,25 @@ if [[ -z ${msg//[[:space:]]/} ]]; then
   echo "msg-prime: the message is empty. $usage" >&2
   exit 2
 fi
-if [[ ! $repo =~ ^[A-Za-z0-9._-]+$ ]]; then
+if [[ ! $repo =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ ]]; then
   echo "msg-prime: '$repo' is not a repo name. List them with: ssh $server 'agent-slot repos'" >&2
   exit 2
 fi
-session="$repo-prime"
+session="${repo//./_}-prime"
 
 # Every question and permission prompt ends with an "Esc to cancel" hint, and
 # the spinner line sits just above the input box while a turn runs, as in
-# "✢ Transfiguring… (1m 2s · ↓ 2.0k tokens)".
-state=$(timeout 30 ssh -o BatchMode=yes "$server" "
-  tmux -L agent-slots has-session -t '=$session' 2>/dev/null || { echo missing; exit 0; }
-  pane=\$(tmux -L agent-slots capture-pane -p -t '=$session:' | tail -15)
+# "✢ Transfiguring… (1m 2s · ↓ 2.0k tokens)". The state only picks which line
+# is printed: the message goes out whatever it reads.
+# A prime lives on the agent-slots tmux server, or on the default one when it
+# predates that server.
+state=$(timeout 30 ssh -n -o BatchMode=yes -- "$server" "
+  for sock in agent-slots default; do
+    tmux -L \$sock has-session -t '=$session' 2>/dev/null && break
+    sock=
+  done
+  [ -n \"\$sock\" ] || { echo missing; exit 0; }
+  pane=\$(tmux -L \$sock capture-pane -p -t '=$session:' | tail -15)
   if grep -q 'Esc to cancel' <<<\"\$pane\"; then echo question
   elif grep -Eq '… \\([0-9]+[hms]|esc to interrupt' <<<\"\$pane\"; then echo working
   else echo idle; fi") || true
@@ -44,8 +51,8 @@ case $state in
     echo "msg-prime: no $session session on the Linux server. Start it with: ssh $server 'agent-slot prime $repo'" >&2
     exit 3
     ;;
-  question) echo "$session is busy: it has a question or permission prompt open. The message will wait in its inbox until it can take it." ;;
-  working) echo "$session is busy: it is mid-turn. The message will wait in its inbox until the turn ends." ;;
+  question) echo "$session is busy: it has a question or permission prompt open. A message sent now waits in its inbox until it can take it." ;;
+  working) echo "$session is busy: it is mid-turn. A message sent now waits in its inbox until the turn ends." ;;
   idle) echo "$session is idle: it takes the message now." ;;
   *)
     echo "msg-prime: could not read $session's state (got '$state')." >&2
@@ -65,13 +72,13 @@ FAILED: followed by the tool result otherwise.
 $msg
 -----END MESSAGE $nonce-----"
 
-result=$(timeout 180 ssh -o BatchMode=yes "$server" \
+result=$(timeout 180 ssh -o BatchMode=yes -- "$server" \
   'cd ~ && claude -p --strict-mcp-config --model haiku --name msg-prime --tools SendMessage --allowedTools SendMessage' \
   <<<"$prompt" 2>&1) || true
 
 if [[ $result == SENT* || $result == *$'\n'SENT* ]]; then
   echo "Sent to $session."
 else
-  echo "msg-prime: the send to $session failed: ${result:-no output}" >&2
+  echo "msg-prime: the send to $session failed: ${result:-no output}. A send that timed out may still arrive: check with $session before sending again." >&2
   exit 1
 fi

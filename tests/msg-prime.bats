@@ -12,6 +12,7 @@
 # send call from the knobs below, recording the prompt it received on stdin.
 # Knobs:
 #   PANE_FILE   the pane `tmux capture-pane` prints; unset means no session
+#   PANE_SOCKET the tmux server (-L name) that holds the session; unset means any
 #   SEND_REPLY  what the headless Claude prints on stdout
 #   SEND_ERR    what the send call prints on stderr, ahead of the reply
 #   SEND_EXIT   exit status of the send call
@@ -36,7 +37,11 @@ EOF
 
   cat >"$STUBS/ssh" <<'EOF'
 #!/usr/bin/env bash
-host=$3 remote=$4
+opts=
+while (($#)) && [[ $1 != -- ]]; do opts+="$1 "; shift; done
+printf '%s\n' "${opts% }" >>"$SSH_CALLS"
+[[ ${1:-} == -- ]] || { echo "ssh stub: no -- before the host" >&2; exit 97; }
+host=$2 remote=$3
 printf '%s\n' "$host" >>"$SSH_HOSTS"
 [[ $host == "$AGENT_SLOT_REX_SERVER" ]] || { echo "ssh stub: unexpected host $host" >&2; exit 97; }
 if [[ $remote == *has-session* ]]; then
@@ -54,7 +59,7 @@ EOF
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$TMUX_CALLS"
 case $3 in
-  has-session) [[ -n ${PANE_FILE:-} ]] ;;
+  has-session) [[ -n ${PANE_FILE:-} && ( -z ${PANE_SOCKET:-} || $2 == "$PANE_SOCKET" ) ]] ;;
   capture-pane) cat "$PANE_FILE" ;;
 esac
 EOF
@@ -99,11 +104,13 @@ EOF
 setup() {
   export AGENT_SLOT_REX_SERVER="linux-server.invalid"
   export SSH_HOSTS="$BATS_TEST_TMPDIR/ssh-hosts.log"
+  export SSH_CALLS="$BATS_TEST_TMPDIR/ssh-calls.log"
   export TMUX_CALLS="$BATS_TEST_TMPDIR/tmux-calls.log"
   export PROMPT="$BATS_TEST_TMPDIR/prompt.txt"
   export REMOTE="$BATS_TEST_TMPDIR/remote.txt"
   export SEND_REPLY=SENT
   : >"$SSH_HOSTS"
+  : >"$SSH_CALLS"
   : >"$TMUX_CALLS"
   PATH="$BATS_FILE_TMPDIR/stubs:$PATH"
 }
@@ -134,8 +141,8 @@ setup() {
   [ ! -s "$SSH_HOSTS" ]
 }
 
-@test "a repo name outside letters, digits, dot, underscore and hyphen exits 2 without reaching the server" {
-  for repo in "two words" "a;b" "a'b" '$(id)' 'a/b' ""; do
+@test "a repo name outside letters, digits, dot, underscore and hyphen, or starting with a hyphen, exits 2 without reaching the server" {
+  for repo in "two words" "a;b" "a'b" '$(id)' 'a/b' "" "-rf" "-o"; do
     run --separate-stderr "$SCRIPT" "$repo" hello
     [ "$status" -eq 2 ]
     [[ $stderr == "msg-prime: '$repo' is not a repo name. List them with: ssh $AGENT_SLOT_REX_SERVER 'agent-slot repos'" ]]
@@ -148,8 +155,28 @@ setup() {
   [ "$status" -eq 3 ]
   [ -z "$output" ]
   [ "$stderr" = "msg-prime: no widgets-prime session on the Linux server. Start it with: ssh $AGENT_SLOT_REX_SERVER 'agent-slot prime widgets'" ]
-  grep -q -- '-t =widgets-prime' "$TMUX_CALLS"
+  grep -q -- '-L agent-slots has-session -t =widgets-prime' "$TMUX_CALLS"
+  grep -q -- '-L default has-session -t =widgets-prime' "$TMUX_CALLS"
   [ ! -e "$PROMPT" ]
+}
+
+@test "a prime that agent-slot stores with underscores for dots is found by its dotted repo name" {
+  for repo in my.repo .github; do
+    PANE_FILE="$BATS_FILE_TMPDIR/panes/idle" run "$SCRIPT" "$repo" hello
+    [ "$status" -eq 0 ]
+    name=${repo//./_}-prime
+    [ "${lines[0]}" = "$name is idle: it takes the message now." ]
+    grep -q -- "has-session -t =$name\$" "$TMUX_CALLS"
+    [[ $(<"$PROMPT") == *"session named exactly $name."* ]]
+  done
+}
+
+@test "a prime on the default tmux server is read from there" {
+  PANE_FILE="$BATS_FILE_TMPDIR/panes/working-spinner" PANE_SOCKET=default run "$SCRIPT" widgets hello
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "widgets-prime is busy: it is mid-turn. A message sent now waits in its inbox until the turn ends." ]
+  grep -q -- '-L default capture-pane -p -t =widgets-prime:' "$TMUX_CALLS"
+  [ "$(grep -c -- '-L agent-slots capture-pane' "$TMUX_CALLS")" -eq 0 ]
 }
 
 @test "an ssh failure on the state probe exits 1, says the state could not be read, and sends nothing" {
@@ -172,7 +199,7 @@ setup() {
   for pane in working-spinner working-interrupt; do
     PANE_FILE="$BATS_FILE_TMPDIR/panes/$pane" run "$SCRIPT" widgets hello
     [ "$status" -eq 0 ]
-    [ "${lines[0]}" = "widgets-prime is busy: it is mid-turn. The message will wait in its inbox until the turn ends." ]
+    [ "${lines[0]}" = "widgets-prime is busy: it is mid-turn. A message sent now waits in its inbox until the turn ends." ]
     [ "${lines[1]}" = "Sent to widgets-prime." ]
   done
   [ -e "$PROMPT" ]
@@ -181,7 +208,7 @@ setup() {
 @test "a prime holding a question is reported as such, even mid-turn, and still gets the message" {
   PANE_FILE="$BATS_FILE_TMPDIR/panes/question" run "$SCRIPT" widgets hello
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "widgets-prime is busy: it has a question or permission prompt open. The message will wait in its inbox until it can take it." ]
+  [ "${lines[0]}" = "widgets-prime is busy: it has a question or permission prompt open. A message sent now waits in its inbox until it can take it." ]
   [ "${lines[1]}" = "Sent to widgets-prime." ]
   [ -e "$PROMPT" ]
 }
@@ -192,6 +219,7 @@ setup() {
   [ "$status" -eq 0 ]
   [ "${lines[1]}" = "Sent to widgets-prime." ]
   [[ $(<"$REMOTE") == *"claude -p --strict-mcp-config "*"--tools SendMessage --allowedTools SendMessage"* ]]
+  [ "$(<"$SSH_CALLS")" = $'-n -o BatchMode=yes\n-o BatchMode=yes' ]
   [[ $(<"$PROMPT") == *"session named exactly widgets-prime."* ]]
   [[ $(<"$PROMPT") == *$'\n'"$msg"$'\n'"-----END MESSAGE "*"-----" ]]
 }
@@ -219,11 +247,11 @@ setup() {
 @test "a reply that is not SENT exits 1 and shows the reply" {
   PANE_FILE="$BATS_FILE_TMPDIR/panes/idle" SEND_REPLY="FAILED: no session named widgets-prime" run --separate-stderr "$SCRIPT" widgets hello
   [ "$status" -eq 1 ]
-  [ "$stderr" = "msg-prime: the send to widgets-prime failed: FAILED: no session named widgets-prime" ]
+  [ "$stderr" = "msg-prime: the send to widgets-prime failed: FAILED: no session named widgets-prime. A send that timed out may still arrive: check with widgets-prime before sending again." ]
 }
 
 @test "a send call that dies with an ssh error exits 1 and shows the error" {
   PANE_FILE="$BATS_FILE_TMPDIR/panes/idle" SEND_REPLY="" SEND_ERR="ssh: connect to host linux-server.invalid port 22: Connection refused" SEND_EXIT=255 run --separate-stderr "$SCRIPT" widgets hello
   [ "$status" -eq 1 ]
-  [ "$stderr" = "msg-prime: the send to widgets-prime failed: ssh: connect to host linux-server.invalid port 22: Connection refused" ]
+  [ "$stderr" = "msg-prime: the send to widgets-prime failed: ssh: connect to host linux-server.invalid port 22: Connection refused. A send that timed out may still arrive: check with widgets-prime before sending again." ]
 }
