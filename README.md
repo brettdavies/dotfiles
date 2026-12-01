@@ -231,24 +231,14 @@ This repo keeps the operator's own settings and the lines that hook agent-slot i
 | `stow/rex/dot-config/rex/init.lua`                         | `require("agent-slots")` and `require("slot-startup")` where the install linked them                |
 | `stow/tmux/dot-config/tmux/base.conf`                      | The settings `slots.conf` sources from beside itself, shared with the default server's `tmux.conf`  |
 | `config/shell/supply-chain.sh`                             | The age gate a slot's npm or pnpm install runs under, which agent-slot reads in place               |
-| systemd user units (Linux)                                 | The timers below                                                                                    |
+| `stow/local/` systemd user units (Linux)                   | `rexurrect-save.timer` and `rex-server.service`, below                                              |
 
 `AGENT_SLOT_HOME` defaults to `~/dev/agent-slot`, and `AGENT_SLOT_SOLUTIONS` to `~/dev/solutions-docs`, so this repo
 sets neither.
 
-On the Linux server, `scripts/install` links no LaunchAgents, so the `local` and `tmux` packages ship the systemd user
-units that run agent-slot there:
-
-| Timer                            | Runs                                                                  |
-| -------------------------------- | --------------------------------------------------------------------- |
-| `agent-slot-reconcile.timer`     | `agent-slot-rex restore --by poll` every minute                       |
-| `agent-slot-sweep.timer`         | `agent-slot sweep --yes --auto` every ten minutes                     |
-| `agent-slot-warm.timer`          | `agent-slot warm --all` every ten minutes, five minutes off the sweep |
-| `tmux-prune-orphans-slots.timer` | `~/dev/agent-slot/scripts/tmux/prune-orphans.sh -L agent-slots` daily |
-| `rexurrect-save.timer`           | `scripts/rexurrect-save.sh` every 2 minutes                           |
-
-`bash scripts/host-jobs-enable.sh` enables every timer but the prune, which
-`systemctl --user enable --now tmux-prune-orphans-slots.timer` enables.
+On the Linux server, agent-slot's install links and enables its own systemd user units: the reconcile, sweep, and warm
+timers and the `agent-slots` tmux server's prune. This repo ships `rexurrect-save.timer`, which runs
+`scripts/rexurrect-save.sh` every 2 minutes, and `bash scripts/host-jobs-enable.sh` enables it.
 
 `scripts/rexurrect-save.sh` runs `rexurrect save` only once agent-slot-rex's start-up step has restored the operator's
 own tabs into the running Rex server: its record, `~/.local/state/agent-slot-rex/startup.json`, names that server's

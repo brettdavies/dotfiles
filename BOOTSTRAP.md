@@ -405,8 +405,10 @@ through the Rex login server. On the Linux server, `scripts/stow-deploy --headle
 - `rex-server.service` keeps the account's Rex server running with no client connected, and saves the operator's own
   tabs each time it stops, except at host shutdown.
 - `rex-tab-numbers.service` keeps each tab's position number at the start of its label.
-- `agent-slot-reconcile.timer` matches slot tabs to the live slots every minute.
 - `rexurrect-save.timer` saves the operator's own tabs every 2 minutes, once the start-up step has restored them.
+
+agent-slot's install links and enables the reconcile timer that matches slot tabs to the live slots
+([Agent slots](#agent-slots)).
 
 `scripts/rexurrect-deploy.sh` installs the pinned rexurrect and its zsh recorder, after checking the release's SHA-256
 and GitHub attestation.
@@ -657,13 +659,10 @@ git clone git@github.com:brettdavies/agent-slot.git ~/dev/agent-slot   # the Lin
 git clone ~/git/agent-slot.git ~/dev/agent-slot                        # the work Mac
 ```
 
-agent-slot pins its own `PATH` to `~/.local/bin`, Homebrew's `/opt/homebrew`, `/usr/local/bin`, and the system folders,
-with no Linuxbrew. On the Linux server, every tool it runs has to be in one of those folders, and `tmux` must be the
-Linuxbrew binary that runs the `agent-slots` server. This prints a path for each, or `MISSING`:
+On the Linux server, agent-slot also needs `lsof`:
 
 ```bash
-env -i HOME="$HOME" PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" \
-  sh -c 'for t in jaq jq tmux trash lsof gh; do printf "%s " "$t"; command -v "$t" || echo MISSING; done'
+sudo apt install lsof
 ```
 
 Then run its install, which links the two commands into `~/.local/bin`, the five slot hooks into `~/.claude/`, the Rex
@@ -682,26 +681,19 @@ and `init.lua` already requires the two modules, so the install's closing remind
 Update with `git -C ~/dev/agent-slot pull --ff-only`, then `~/dev/agent-slot/scripts/install --check`, and run the
 install again after a pull that adds a file.
 
-On the Linux server, `scripts/install` links no LaunchAgents, so this repo's systemd user units run agent-slot instead.
-`bash scripts/host-jobs-enable.sh` enables the reconcile, sweep, warm, and save timers (see
-[Rex config and agent slots](#rex-config-and-agent-slots)); enable the slot tmux server's prune timer by hand, check the
-prerequisites, and trust the slot paths of the repos you start agents on. `warm` trusts slot paths only for a repo whose
-prime checkout you have already trusted in Claude, which the new-agent key's first press in the repo's Rex session lets
-you do, by opening its prime and showing Claude's trust dialog:
+On the Linux server, the install also links agent-slot's systemd user units into `~/.config/systemd/user/` and enables
+their timers: the reconcile, sweep, and warm passes, and the daily prune of orphaned clients on the `agent-slots` tmux
+server. Then check the prerequisites, and trust the slot paths of the repos you start agents on. `warm` trusts slot
+paths only for a repo whose prime checkout you have already trusted in Claude, which the new-agent key's first press in
+the repo's Rex session lets you do, by opening its prime and showing Claude's trust dialog:
 
 ```bash
-systemctl --user daemon-reload
-systemctl --user enable --now tmux-prune-orphans-slots.timer
 agent-slot doctor
 agent-slot-rex doctor
 agent-slot warm <repo>
 ```
 
-The prune timer prunes orphaned clients on the `agent-slots` tmux server daily, as `tmux-prune-orphans.timer` does for
-the default server. `agent-slot doctor` names anything else that is missing, each with the command that fixes it.
-`agent-slot-rex doctor` checks the reconcile LaunchAgent through `launchctl`, which the Linux server does not have, so
-there it always reports `reconcile-timer-inactive`; `systemctl --user is-active agent-slot-reconcile.timer` is the check
-that holds on this server.
+`agent-slot doctor` names anything else that is missing, each with the command that fixes it.
 
 ### Scheduled brew and uv upgrades (systemd)
 

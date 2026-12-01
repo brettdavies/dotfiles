@@ -201,15 +201,14 @@ no script step. `svc:openseo` binds to `127.0.0.1:8946` only once OpenSEO is hea
 
 ### agent-slot (`~/dev/agent-slot`)
 
-agent-slot's commands, its five slot hooks, its Rex Lua, `slots.conf`, and its skill live in a repo of their own,
-checked out at `~/dev/agent-slot`. That checkout is the live install: its `scripts/install` links each of them into
-place, and it moves only by `git -C ~/dev/agent-slot pull --ff-only`, so a change to agent-slot itself is made in its
-repo, not here. This repo keeps the operator's settings, `stow/agent-slot-config` (deployed to `~/.config/agent-slot/`),
-and the lines that hook agent-slot in: the slot hook entries in `settings.json`, the two requires in `init.lua`,
-`base.conf`, `config/shell/supply-chain.sh`, and on the Linux server the systemd user units that run it (README §
-Parallel Agents). `session-title.sh` and `statusline.sh` load its libraries from
-`${AGENT_SLOT_HOME:-$HOME/dev/agent-slot}`, and their suites skip each test that needs them where that checkout is
-absent, as on CI, which cannot clone the private repo.
+agent-slot's commands, its five slot hooks, its Rex Lua, `slots.conf`, its skill, and on Linux its systemd user units
+live in a repo of their own, checked out at `~/dev/agent-slot`. That checkout is the live install: its `scripts/install`
+links each of them into place, and it moves only by `git -C ~/dev/agent-slot pull --ff-only`, so a change to agent-slot
+itself is made in its repo, not here. This repo keeps the operator's settings, `stow/agent-slot-config` (deployed to
+`~/.config/agent-slot/`), and the lines that hook agent-slot in: the slot hook entries in `settings.json`, the two
+requires in `init.lua`, `base.conf`, and `config/shell/supply-chain.sh` (README § Parallel Agents). `session-title.sh`
+and `statusline.sh` load its libraries from `${AGENT_SLOT_HOME:-$HOME/dev/agent-slot}`, and their suites skip each test
+that needs them where that checkout is absent, as on CI, which cannot clone the private repo.
 
 ---
 
