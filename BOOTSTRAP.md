@@ -320,7 +320,9 @@ bash ~/dotfiles/scripts/rex-defaults.sh   # idempotent; quit and reopen Rex afte
 ```
 
 Rex has no setting to tint unfocused panes. `config/shell/rex-focus-tint.zsh`, sourced from `.zshrc`, paints a pane dark
-amber while it is unfocused and zsh sits at the prompt.
+amber while it is unfocused and zsh sits at the prompt. It reads the amber from the `window-style` line of the `tmux`
+package's `base.conf` and stays off when that file is missing. Focus reports are off while a command, a Ctrl-R search, or
+a completion menu runs, so a focus change then does not move the tint until the next one.
 
 ### cswap auto-switching (launchd)
 

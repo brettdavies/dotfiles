@@ -19,7 +19,7 @@ if [ "$(uname -s)" != "Darwin" ]; then
 fi
 
 if [ ! -d "/Applications/Rex.app" ]; then
-  echo "ERROR: /Applications/Rex.app not found. Install Rex first, then re-run this script." >&2
+  echo "ERROR: /Applications/Rex.app not found. The Brewfile does not install Rex: install the app, then re-run this script." >&2
   exit 1
 fi
 
@@ -78,7 +78,10 @@ expected_readback() {
 
 echo "==> Writing Rex preferences"
 while IFS='|' read -r type key value; do
-  defaults write "$DOMAIN" "$key" "-$type" "$value"
+  defaults write "$DOMAIN" "$key" "-$type" "$value" || {
+    echo "ERROR: defaults write failed on $key. Re-run this script; if it fails again, check that ~/Library/Preferences/$DOMAIN.plist is writable." >&2
+    exit 1
+  }
 done <<<"$PREFS"
 
 echo "==> Verifying"
@@ -95,7 +98,7 @@ while IFS='|' read -r type key value; do
 done <<<"$PREFS"
 
 if [ "$mismatches" -gt 0 ]; then
-  echo "ERROR: $mismatches Rex preference(s) did not stick." >&2
+  echo "ERROR: $mismatches Rex preference(s) did not stick. Quit Rex, re-run this script, and check a key with: defaults read $DOMAIN <key>" >&2
   exit 1
 fi
 
