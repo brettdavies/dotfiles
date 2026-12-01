@@ -298,9 +298,9 @@ REPO="$BATS_TEST_DIRNAME/.."
   [ "$(sort -u <<<"$output")" = unset ]
 }
 
-# Only the claude stow package links a script into ~/.claude, and a pull switches
-# settings.json before any restow can run, so every ~/.claude path a command
-# names has to be a script the package ships, executable. Under onFailure
+# A pull switches settings.json before any restow can run, so every ~/.claude
+# path a command names has to be a script the claude package ships, executable,
+# except the five slot hooks, which agent-slot's install links. Under onFailure
 # "block" a missing script blocks every call its matcher names, so a blocking
 # hook names such a script and nothing else.
 @test "every ~/.claude script a command names is an executable the claude package ships" {
@@ -313,6 +313,7 @@ REPO="$BATS_TEST_DIRNAME/.."
     # ~/.claude/skills is a symlink to the separate agent-skills clone, not part of the package.
     # shellcheck disable=SC2088 # settings.json names scripts by the literal ~ path
     [[ $path == '~/.claude/skills/'* ]] && continue
+    [[ $path =~ ^~/\.claude/slot-(context|review-cap|scope-guard|status|unattended)\.sh$ ]] && continue
     file="$REPO/stow/claude/dot-claude/${path#\~/.claude/}"
     [[ -f $file && -x $file ]] || missing+=("$path")
   done < <(grep -oE "[~]/\.claude/[^[:space:]\"';|&)]+" <<<"$output" | sort -u)

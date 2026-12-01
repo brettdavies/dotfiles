@@ -1,13 +1,12 @@
 #!/usr/bin/env bats
 # The skill sets as they ship. A set turns skills on in one slot through settings.local.json, which outranks the user
 # file, so a name the user file does not turn off is on in every session already and the set is dead weight, and a set
-# whose names have drifted from that file turns on nothing a launch would not have had. Launching with --skills is
-# covered by tests/agent-slot-launch.bats.
+# whose names have drifted from that file turns on nothing a launch would not have had.
 #
 # Run: bats tests/agent-slot-skill-sets.bats
 # run-tests: parallel
 
-SETS=$BATS_TEST_DIRNAME/../config/agent-slot/skill-sets
+SETS=$BATS_TEST_DIRNAME/../stow/agent-slot-config/dot-config/agent-slot/skill-sets
 SETTINGS=$BATS_TEST_DIRNAME/../stow/claude/dot-claude/settings.json
 
 # names_of FILE: the skill names a set file holds, one per line.

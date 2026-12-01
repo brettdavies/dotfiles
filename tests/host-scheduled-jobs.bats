@@ -26,10 +26,10 @@ HOST_JOBS=(
   "$LOCAL_UNITS/agent-slot-sweep"
   "$LOCAL_UNITS/agent-slot-reconcile"
   "$LOCAL_UNITS/skill-listing-refresh"
-  "$LOCAL_UNITS/agent-slot-save"
+  "$LOCAL_UNITS/rexurrect-save"
 )
 RECONCILE="$LOCAL_UNITS/agent-slot-reconcile"
-SAVE="$LOCAL_UNITS/agent-slot-save"
+SAVE="$LOCAL_UNITS/rexurrect-save"
 
 setup() {
   STUBS="$BATS_TEST_TMPDIR/stubs"
@@ -220,17 +220,18 @@ EOF
   script=${script//\/usr\/bin\/systemctl/$bin/systemctl}
   script=${script//\/usr\/bin\/timeout/$bin/timeout}
   mkdir -p "$home/.local/bin" "$bin"
-  printf '#!/bin/sh\necho "$*" >>"%s"\n' "$saves" >"$home/.local/bin/agent-slot-rex"
+  mkdir -p "$home/dotfiles/scripts"
+  printf '#!/bin/sh\necho "save $*" >>"%s"\n' "$saves" >"$home/dotfiles/scripts/rexurrect-save.sh"
   printf '#!/bin/sh\n[ "$*" = "--user is-system-running" ] && echo "$STUB_MANAGER_STATE"\n' >"$bin/systemctl"
   printf '#!/bin/sh\n[ -z "$STUB_TIMED_OUT" ] || exit 124\nshift\nexec "$@"\n' >"$bin/timeout"
-  chmod 755 "$home/.local/bin/agent-slot-rex" "$bin/systemctl" "$bin/timeout"
+  chmod 755 "$home/dotfiles/scripts/rexurrect-save.sh" "$bin/systemctl" "$bin/timeout"
   STUB_MANAGER_STATE=degraded sh -c "$script"
-  [ "$(cat "$saves")" = "save --output json" ]
+  [ "$(cat "$saves")" = "save " ]
   : >"$saves"
   STUB_MANAGER_STATE=stopping sh -c "$script"
   [ ! -s "$saves" ]
   STUB_MANAGER_STATE=stopping STUB_TIMED_OUT=1 sh -c "$script"
-  [ "$(cat "$saves")" = "save --output json" ]
+  [ "$(cat "$saves")" = "save " ]
 }
 
 @test "the save service gives up on a save that outlasts the timer's interval" {
@@ -282,8 +283,8 @@ EOF
   [[ $output != *"agent-slot-reconcile."* ]]
 }
 
-@test "the save timer runs the helper's save every 2 minutes, with no sandboxing" {
-  [ "$(_unit_key "$SAVE.service" Service ExecStart)" = '%h/.local/bin/agent-slot-rex save --output json' ]
+@test "the save timer runs the gated rexurrect save every 2 minutes, with no sandboxing" {
+  [ "$(_unit_key "$SAVE.service" Service ExecStart)" = '%h/dotfiles/scripts/rexurrect-save.sh' ]
   [ "$(_unit_key "$SAVE.timer" Timer OnCalendar)" = '*:0/2' ]
   run grep -nE '^(PrivateTmp|ProtectHome|PrivateDevices|NoNewPrivileges)=' "$SAVE.service"
   [ "$status" -eq 1 ]
@@ -291,12 +292,12 @@ EOF
 
 @test "systemd accepts the save units" {
   command -v systemd-analyze >/dev/null 2>&1 || skip "systemd-analyze not installed"
-  [ -x "$HOME/.local/bin/agent-slot-rex" ] || skip "agent-slot-rex not deployed"
+  [ -x "$HOME/dotfiles/scripts/rexurrect-save.sh" ] || skip "rexurrect-save.sh not in ~/dotfiles"
   local runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
   [ -d "$runtime" ] || skip "no user runtime directory"
   run env XDG_RUNTIME_DIR="$runtime" systemd-analyze --user verify "$SAVE.service" "$SAVE.timer"
   [ "$status" -eq 0 ]
-  [[ $output != *"agent-slot-save."* ]]
+  [[ $output != *"rexurrect-save."* ]]
 }
 
 @test "the tab-number watcher runs with the Rex server, restarting every 5 s with no start limit" {

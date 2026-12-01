@@ -40,7 +40,7 @@ TIMERS=(
   agent-slot-warm.timer
   agent-slot-reconcile.timer
   skill-listing-refresh.timer
-  agent-slot-save.timer
+  rexurrect-save.timer
 )
 SERVICES=(
   rex-server.service

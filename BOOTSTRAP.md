@@ -113,18 +113,19 @@ cd ~/dotfiles/stow
 # macOS (shared + desktop). The Linux-only packages are omitted: stow-deploy
 # skips rclone, obsidian, codex-proxy, and cargo on Darwin.
 # --ignore drops the systemd units that cross-platform packages carry, the Linux
-# server's Rex start-up step and tab-number watcher, and the .DS_Store Finder
-# leaves in a package, which collides with ~/.DS_Store.
+# server's Rex tab-number watcher, and the .DS_Store Finder leaves in a package,
+# which collides with ~/.DS_Store.
 stow --dotfiles --no-folding --target="$HOME" --ignore='\.(service|timer)$' \
-  --ignore='(^|/)(slot-startup|tab-numbers)\.lua$' --ignore='\.DS_Store$' \
+  --ignore='(^|/)tab-numbers\.lua$' --ignore='\.DS_Store$' \
   secrets shell zsh bash git ssh gh github local claude codex opencode pip bun brew \
-  rust tmux lazygit micro yazi qmd caddy gogcli ghostty cursor launchagent rex hex
+  rust tmux lazygit micro yazi qmd caddy gogcli ghostty cursor launchagent rex \
+  agent-slot-config hex
 
 # Headless (shared only)
 stow --dotfiles --no-folding --target="$HOME" \
   secrets shell zsh bash git ssh gh github local claude codex opencode pip bun brew \
   cargo rust tmux lazygit micro yazi rclone qmd obsidian caddy \
-  gogcli codex-proxy rex
+  gogcli codex-proxy rex agent-slot-config
 ```
 
 `ollama` is deliberately absent from both lists: it targets `/etc`, not `$HOME` (see
@@ -136,8 +137,8 @@ stow --dotfiles --no-folding --target="$HOME" \
 cd ~/dotfiles && scripts/stow-deploy --only <package>
 ```
 
-`stow-deploy` applies each platform's ignores, such as the Linux-only units and Rex start-up step it leaves off the Mac,
-in one place; a hand-run `stow -R` skips them.
+`stow-deploy` applies each platform's ignores, such as the Linux-only units and Rex tab-number watcher it leaves off the
+Mac, in one place; a hand-run `stow -R` skips them.
 
 ## Install Packages from Brewfile
 
@@ -376,12 +377,13 @@ AppCleaner), which would otherwise close mid-session. A manual `bu` still upgrad
 
 ### Rex config and agent slots
 
-The `rex` package deploys `~/.config/rex/init.lua`, `layout.lua` (the dev layout actions), and `agent-slots.lua` (the
-agent-slot actions and keys) to both machines, and on the Linux server also `slot-startup.lua`, the start-up step that
-restores the operator's own tabs with rexurrect and then gives every live slot and running prime its tab. Without that
-file, as on the Mac, `init.lua` runs `rexurrect auto-restore` itself. Rex reads `init.lua` only when it starts and on
-`rex config reload`, so `scripts/stow-deploy` runs `rex config reload` after it stows the package; with no rex CLI
-found, or Rex not running, it says so and the deploy still succeeds.
+The `rex` package deploys `~/.config/rex/init.lua` and `layout.lua` (the dev layout actions) to both machines, and on
+the Linux server also `tab-numbers.lua`, the watcher that keeps each tab's position number at the start of its label.
+agent-slot's own Lua comes from its install ([Agent slots](#agent-slots)): where it linked `slot-startup.lua`,
+`init.lua` loads `agent-slots.lua` and the start-up step, which restores the operator's own tabs with rexurrect and then
+gives every live slot and running prime its tab; elsewhere `init.lua` runs `rexurrect auto-restore` itself. Rex reads
+`init.lua` only when it starts and on `rex config reload`, so `scripts/stow-deploy` runs `rex config reload` after it
+stows the package; with no rex CLI found, or Rex not running, it says so and the deploy still succeeds.
 
 Stow does not replace a plain file with a link, so move hand-written copies aside before the first deploy:
 
@@ -393,44 +395,35 @@ cd ~/dotfiles && scripts/stow-deploy rex
 
 Left in place, the plain files are adopted: `stow-deploy` moves each one into `stow/rex/dot-config/rex/` over the repo's
 version, links it back, and prints the diff (with `--headless`, it restores the repo's version itself). The reload that
-follows then loads the old files, which define no agent-slot actions. To recover, run `git checkout -- stow/rex/` in
-`~/dotfiles`, then `rex config reload` from a Rex terminal.
+follows then loads the old files. To recover, run `git checkout -- stow/rex/` in `~/dotfiles`, then `rex config reload`
+from a Rex terminal.
 
 Every slot and every repo session lives on the Linux server's Rex server, and Rex.app and the Rex iOS app connect to it
 through the Rex login server. On the Linux server, `scripts/stow-deploy --headless --all` deploys the package, and
-`bash scripts/host-jobs-enable.sh` enables and starts the units that run the slot layer:
+`bash scripts/host-jobs-enable.sh` enables and starts the units that run the Rex side of the slot layer:
 
 - `rex-server.service` keeps the account's Rex server running with no client connected, and saves the operator's own
   tabs each time it stops, except at host shutdown.
 - `rex-tab-numbers.service` keeps each tab's position number at the start of its label.
 - `agent-slot-reconcile.timer` matches slot tabs to the live slots every minute.
-- `agent-slot-save.timer` saves the operator's own tabs every 2 minutes, once the start-up step has restored them.
+- `rexurrect-save.timer` saves the operator's own tabs every 2 minutes, once the start-up step has restored them.
 
 `scripts/rexurrect-deploy.sh` installs the pinned rexurrect and its zsh recorder, after checking the release's SHA-256
 and GitHub attestation.
 
-Then run the checklist, which names each missing piece with the command that adds it:
-
-```bash
-agent-slot-rex doctor
-```
-
 A planned restart of the Rex server, such as applying a new preview, needs no save first: `rex-server.service` saves the
-operator's own tabs as it stops, and the start-up step restores them when the server starts again. While saves are
-paused, which `agent-slot-rex doctor` reports, the restart brings back the newest snapshot instead, and a tab opened
-after it does not come back:
+operator's own tabs as it stops, and the start-up step restores them when the server starts again. While the save fails
+because rexurrect never restored into the running server, which the failed-units notice at each Claude session start
+names as `rexurrect-save.service`, the restart brings back the newest snapshot instead, and a tab opened after it does
+not come back:
 
 ```bash
 systemctl --user restart rex-server.service
 ```
 
-`cmd+alt+n` opens the session's repo prime or starts an agent on the repo in a new tab (README.md, "Keys and tab
-labels"), `cmd+alt+r` gives every live slot and running prime its tab back, and `cmd+alt+f` finishes the focused tab's
-task. On the Mac each forwards to the Linux server's helper through the ssh alias the `ssh` package defines for it;
-`AGENT_SLOT_REX_SERVER` names another. The Mac's dev ports reach the Linux server through the `com.user.bd-tunnel`
-LaunchAgent, which `launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.user.bd-tunnel.plist` loads. The
-helper logs to `~/.local/state/agent-slot-rex/` on the server: `restore.log` holds the start-up step Rex runs when it
-loads, and `reconcile.log` one line for each pass over the tabs.
+agent-slot's README covers its keys ("Keys and tab labels") and the logs its Rex helper writes under
+`~/.local/state/agent-slot-rex/`. The Mac's dev ports reach the Linux server through the `com.user.bd-tunnel`
+LaunchAgent, which `launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.user.bd-tunnel.plist` loads.
 
 ### Hex dictation settings
 
@@ -654,23 +647,61 @@ both as success, so the failed-unit list stays meaningful.
 
 ### Agent slots
 
-`agent-slot` hands out clones of a repo for parallel Claude agents ([README](README.md#parallel-agents)). After the
-`tmux` and `local` packages are deployed, enable the slot tmux server's prune timer, check the prerequisites, and trust
-the slot paths of the repos you start agents on. `warm` trusts slot paths only for a repo whose prime checkout you have
-already trusted in Claude, which the new-agent key's first press in the repo's Rex session lets you do, by opening its
-prime and showing Claude's trust dialog:
+agent-slot hands out clones of a repo for parallel Claude agents ([README](README.md#parallel-agents)). It lives in a
+repo of its own, and its checkout at `~/dev/agent-slot` is the live install. Clone it there from GitHub on the Linux
+server, or from the Mac's own hub on the work Mac, after the dotfiles packages are deployed, since its `slots.conf`
+sources the `tmux` package's `base.conf` and its commands read `~/.config/agent-slot/` from `agent-slot-config`:
+
+```bash
+git clone git@github.com:brettdavies/agent-slot.git ~/dev/agent-slot   # the Linux server
+git clone ~/git/agent-slot.git ~/dev/agent-slot                        # the work Mac
+```
+
+agent-slot pins its own `PATH` to `~/.local/bin`, Homebrew's `/opt/homebrew`, `/usr/local/bin`, and the system folders,
+with no Linuxbrew. On the Linux server, every tool it runs has to be in one of those folders, and `tmux` must be the
+Linuxbrew binary that runs the `agent-slots` server. This prints a path for each, or `MISSING`:
+
+```bash
+env -i HOME="$HOME" PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" \
+  sh -c 'for t in jaq jq tmux trash lsof gh; do printf "%s " "$t"; command -v "$t" || echo MISSING; done'
+```
+
+Then run its install, which links the two commands into `~/.local/bin`, the five slot hooks into `~/.claude/`, the Rex
+Lua into `~/.config/rex/`, `slots.conf` into `~/.config/tmux/`, and the skill into `~/.claude/skills/agent-slot`. It
+leaves alone any path that already holds something else and names it (`path-foreign`); `--check` changes nothing and
+reports what is not in place. Rex loads the Lua it linked at its next config reload:
+
+```bash
+~/dev/agent-slot/scripts/install
+~/dev/agent-slot/scripts/install --check
+rex --autostart=false config reload
+```
+
+`stow/claude/dot-claude/settings.json` already holds the slot hooks' entries and `skipDangerousModePermissionPrompt`,
+and `init.lua` already requires the two modules, so the install's closing reminders about both need nothing more here.
+Update with `git -C ~/dev/agent-slot pull --ff-only`, then `~/dev/agent-slot/scripts/install --check`, and run the
+install again after a pull that adds a file.
+
+On the Linux server, `scripts/install` links no LaunchAgents, so this repo's systemd user units run agent-slot instead.
+`bash scripts/host-jobs-enable.sh` enables the reconcile, sweep, warm, and save timers (see
+[Rex config and agent slots](#rex-config-and-agent-slots)); enable the slot tmux server's prune timer by hand, check the
+prerequisites, and trust the slot paths of the repos you start agents on. `warm` trusts slot paths only for a repo whose
+prime checkout you have already trusted in Claude, which the new-agent key's first press in the repo's Rex session lets
+you do, by opening its prime and showing Claude's trust dialog:
 
 ```bash
 systemctl --user daemon-reload
 systemctl --user enable --now tmux-prune-orphans-slots.timer
 agent-slot doctor
+agent-slot-rex doctor
 agent-slot warm <repo>
 ```
 
-The timer prunes orphaned clients on the `agent-slots` tmux server daily, as `tmux-prune-orphans.timer` does for the
-default server. `agent-slot doctor` names anything else that is missing, each with the command that fixes it. The Rex
-layer that gives each slot its tab, on this server, and the Mac's forwarding keys are under
-[Rex config and agent slots](#rex-config-and-agent-slots).
+The prune timer prunes orphaned clients on the `agent-slots` tmux server daily, as `tmux-prune-orphans.timer` does for
+the default server. `agent-slot doctor` names anything else that is missing, each with the command that fixes it.
+`agent-slot-rex doctor` checks the reconcile LaunchAgent through `launchctl`, which the Linux server does not have, so
+there it always reports `reconcile-timer-inactive`; `systemctl --user is-active agent-slot-reconcile.timer` is the check
+that holds on this server.
 
 ### Scheduled brew and uv upgrades (systemd)
 

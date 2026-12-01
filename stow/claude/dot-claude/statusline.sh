@@ -25,7 +25,7 @@ context_remaining_pct=$(echo "$input" | jq -r '.context_window.remaining_percent
 # Usage: prime_task <branch> <cwd>; prints the label, or nothing. Any failure leaves the line without one.
 prime_task() {
   local as_home lib repo pr top origin
-  as_home=$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../scripts/agent-slot") || return 0
+  as_home=${AGENT_SLOT_HOME:-$HOME/dev/agent-slot}/scripts/agent-slot
   # shellcheck source=/dev/null
   source "$as_home/lib/worktitle.sh" || return 0
   worktitle_base_branch "$1" "$2" && return 0
@@ -37,8 +37,9 @@ prime_task() {
   top=$(git -C "$2" rev-parse --show-toplevel) || return 0
   origin=$(git -C "$top" config --get remote.origin.url 2>/dev/null || true)
   worktitle_is_prime "$top" "$origin" || return 0
-  IFS=$'\037' read -r repo pr < <(echo "$input" | jq -r '[(.workspace.repo | if . then "\(.owner)/\(.name)" else "" end),
-    (.pr.number // "" | tostring)] | join("\u001f")') || true
+  # agent_slot_env has pinned PATH, so the payload is read with the JSON tool it resolved.
+  IFS=$'\037' read -r repo pr < <(contract_json -r '[(.workspace.repo | if . then "\(.owner)/\(.name)" else "" end),
+    (.pr.number // "" | tostring)] | join("\u001f")' <<<"$input") || true
   [ -n "$repo" ] || repo=${top##*/}
   worktitle_name "$repo" "$1" "$pr" "$1"
 }

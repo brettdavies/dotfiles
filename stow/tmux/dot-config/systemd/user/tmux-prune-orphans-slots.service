@@ -4,6 +4,9 @@ ConditionPathExists=/tmp/tmux-1000/agent-slots
 
 [Service]
 Type=oneshot
-ExecStart=%h/dotfiles/scripts/tmux/prune-orphans.sh -L agent-slots
+# The script finds tmux on PATH or under a macOS Homebrew prefix and exits 0 without one, and the user manager's PATH
+# holds no Linuxbrew, where the tmux that runs the agent-slots server lives.
+Environment=PATH=/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/dev/agent-slot/scripts/tmux/prune-orphans.sh -L agent-slots
 NoNewPrivileges=true
 PrivateTmp=false
