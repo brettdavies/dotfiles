@@ -200,6 +200,167 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   assert_rebuilt 'rm a; ssh h "rm b" && find . -delete' 'trash a; ssh h "trash b" && find . -exec trash {} + -prune'
 }
 
+@test "an rm behind coproc, flock, setsid, noglob or busybox is denied, and the wrapper stays" {
+  assert_rebuilt 'coproc rm x' 'coproc trash x'
+  assert_rebuilt 'coproc NAME { rm x; }' 'coproc NAME { trash x; }'
+  assert_rebuilt 'flock -w 5 /tmp/l rm x' 'flock -w 5 /tmp/l trash x'
+  assert_rebuilt 'setsid -f rm x && noglob rm y && busybox rm z' 'setsid -f trash x && noglob trash y && busybox trash z'
+}
+
+@test "the command string of flock -c and sg is read as a script" {
+  assert_rebuilt "flock /tmp/l -c 'rm x'" "flock /tmp/l -c 'trash x'"
+  assert_rebuilt "sg wheel -c 'rm x'" "sg wheel -c 'trash x'"
+  assert_rebuilt "sg - wheel 'rm x'" "sg - wheel 'trash x'"
+}
+
+@test "the string env -S splits is read as a script, to be edited by hand" {
+  decide "env -S 'rm -rf x'"
+  [ "$DECISION" = DENY ]
+  [[ "$TEXT" == *$'\n  rm -rf x (inside env -S)\n'* ]]
+  [[ "$TEXT" == *"edit it by hand."* ]]
+  decide "env -iS 'rm x'"
+  [ "$DECISION" = DENY ]
+  decide "env --split-string='rm' x"
+  [ "$DECISION" = DENY ]
+}
+
+@test "the RemoteCommand that ssh -o sets is read as a script" {
+  decide "ssh -o RemoteCommand='rm x' h"
+  [ "$DECISION" = DENY ]
+  [[ "$TEXT" == *$'\n  rm x (inside ssh RemoteCommand)\n'* ]]
+  decide "ssh -oremotecommand='rm x' h"
+  [ "$DECISION" = DENY ]
+  decide "ssh -v -o 'RemoteCommand rm x' h"
+  [ "$DECISION" = DENY ]
+}
+
+@test "git --attr-source takes a value, so the rm after it is still found" {
+  decide 'git --attr-source HEAD rm x'
+  [ "$DECISION" = DENY ]
+  [[ "$TEXT" == *"edit it by hand."* ]]
+}
+
+@test "an rm in a function body is denied, with or without the function keyword" {
+  assert_rebuilt 'function f { rm x; }' 'function f { trash x; }'
+  assert_rebuilt 'f() { rm x; }' 'f() { trash x; }'
+}
+
+@test "an rm in a substitution inside \${...} or \$(( )) is denied" {
+  assert_rebuilt 'echo ${x:-$(rm -rf y)}' 'echo ${x:-$(trash y)}'
+  assert_rebuilt 'echo $(( $(rm -rf y) + 1 ))' 'echo $(( $(trash y) + 1 ))'
+  assert_rebuilt '(( $(rm -rf y) ))' '(( $(trash y) ))'
+}
+
+@test "a case statement inside a \$( ) does not end the body at its patterns" {
+  assert_rebuilt 'echo "$(case $y in a) rm -rf z;; esac)"' 'echo "$(case $y in a) trash z;; esac)"'
+  assert_rebuilt 'x="$(case $y in (a) echo;; b) rm z;; esac)"' 'x="$(case $y in (a) echo;; b) trash z;; esac)"'
+}
+
+@test "a (( or \$(( that bash reads as subshells is read as commands" {
+  assert_rebuilt '((cd x && rm y) && ls)' '((cd x && trash y) && ls)'
+  assert_rebuilt 'echo $((cd x && rm y) )' 'echo $((cd x && trash y) )'
+}
+
+@test "an rm whose name is split by quotes or backslashes is denied" {
+  assert_rebuilt "r''m x" 'trash x'
+  assert_rebuilt '"r"m -f x' 'trash x'
+  assert_rebuilt '\r\m x' 'trash x'
+  assert_rebuilt 'find . -de""lete' 'find . -exec trash {} + -prune'
+}
+
+@test "a script a shell reads from a heredoc or a here-string is read" {
+  assert_rebuilt $'bash <<EOF\nrm x\nEOF' $'bash <<EOF\ntrash x\nEOF'
+  assert_rebuilt $'sudo bash -s <<\'EOF\'\nset -e\nrm -rf x\nEOF' $'sudo bash -s <<\'EOF\'\nset -e\ntrash x\nEOF'
+  assert_rebuilt "sh <<<'rm x'" "sh <<<'trash x'"
+  assert_rebuilt $'ssh h <<\'EOF\'\nrm -rf x\nEOF' $'ssh h <<\'EOF\'\ntrash x\nEOF'
+  assert_rebuilt $'ssh h bash -s <<\'EOF\'\nrm -rf x\nEOF' $'ssh h bash -s <<\'EOF\'\ntrash x\nEOF'
+}
+
+@test "a script piped to a shell from a cat heredoc, echo or printf is read" {
+  assert_rebuilt $'cat <<\'EOF\' | bash\nrm x\nEOF' $'cat <<\'EOF\' | bash\ntrash x\nEOF'
+  decide "echo 'rm x' | sh"
+  [ "$DECISION" = DENY ]
+  decide "printf 'rm -f %s\n' x | bash"
+  [ "$DECISION" = DENY ]
+}
+
+@test "a substitution in an unquoted heredoc body runs, so its rm is denied" {
+  assert_rebuilt $'cat <<EOF\n$(rm -rf x)\nEOF' $'cat <<EOF\n$(trash x)\nEOF'
+  assert_rebuilt $'cat <<EOF\n`rm -rf x`\nEOF' $'cat <<EOF\n`trash x`\nEOF'
+}
+
+@test "a redirection between rm and its options stays in the rebuilt command" {
+  assert_rebuilt 'rm 2>/dev/null -f x' 'trash 2>/dev/null x'
+}
+
+@test "an rm or -delete spelled in \$'...' escapes is denied" {
+  assert_rebuilt "\$'\\x72m' x" 'trash x'
+  assert_rebuilt "\$'\\162\\155' -f x" 'trash x'
+  assert_rebuilt "\$'r\\u006d' x" 'trash x'
+  decide "\$'rm\\0y' x"
+  [ "$DECISION" = DENY ]
+  decide "find . \$'-\\x64elete'"
+  [ "$DECISION" = DENY ]
+}
+
+@test "a script a shell or source reads from a process substitution is read" {
+  assert_rebuilt $'bash <(cat <<\'EOF\'\nrm x\nEOF\n)' $'bash <(cat <<\'EOF\'\ntrash x\nEOF\n)'
+  decide "bash <(echo 'rm x')"
+  [ "$DECISION" = DENY ]
+  [[ "$TEXT" == *$'\n  rm x (inside bash)\n'* ]]
+  decide "source <(printf 'r%s x' m)"
+  [ "$DECISION" = DENY ]
+  decide ". <(echo 'rm x')"
+  [ "$DECISION" = DENY ]
+  decide "sh -x < <(echo 'rm x')"
+  [ "$DECISION" = DENY ]
+}
+
+@test "what a cat heredoc, echo or printf writes into a \$( ) is read where it runs" {
+  assert_rebuilt $'bash -c "$(cat <<\'EOF\'\nrm -rf x\nEOF\n)"' $'bash -c "$(cat <<\'EOF\'\ntrash x\nEOF\n)"'
+  [[ "$TEXT" == *$'\n  rm -rf x (inside bash -c)\n'* ]]
+  decide "ssh h \"\$(printf 'r%s x' m)\""
+  [ "$DECISION" = DENY ]
+  decide 'eval "$(echo rm x)"'
+  [ "$DECISION" = DENY ]
+  decide '$(echo rm) -f x'
+  [ "$DECISION" = DENY ]
+  [[ "$TEXT" == *$'\n  rm -f x (from a substitution\'s output)\n'* ]]
+  decide '`echo r`m x'
+  [ "$DECISION" = DENY ]
+  decide '"$(echo r)$(echo m)" x'
+  [ "$DECISION" = DENY ]
+  decide 'find . $(date) $(echo -de)lete'
+  [ "$DECISION" = DENY ]
+  decide "printf 'r\\x6d x' | bash"
+  [ "$DECISION" = DENY ]
+}
+
+@test "an rm behind stdbuf, ionice, chrt, taskset, caffeinate, arch, doas, chronic or unbuffer is denied" {
+  assert_rebuilt 'stdbuf -oL rm x' 'stdbuf -oL trash x'
+  assert_rebuilt 'ionice -c 3 rm x' 'ionice -c 3 trash x'
+  assert_rebuilt 'chrt -f 10 rm x && taskset -c 0 rm y' 'chrt -f 10 trash x && taskset -c 0 trash y'
+  assert_rebuilt 'caffeinate -i rm x && arch -arm64 rm y' 'caffeinate -i trash x && arch -arm64 trash y'
+  assert_rebuilt 'doas -u bob rm x && chronic rm y && unbuffer rm z' 'doas -u bob trash x && chronic trash y && unbuffer trash z'
+}
+
+@test "the command watch, su -c, runuser and an alias run is read as a script" {
+  assert_rebuilt "watch -n 5 'rm x'" "watch -n 5 'trash x'"
+  assert_rebuilt "su -c 'rm x' bob" "su -c 'trash x' bob"
+  assert_rebuilt "runuser -u bob -- rm x" "runuser -u bob -- trash x"
+  assert_rebuilt "alias d='rm -rf'" "alias d='trash'"
+}
+
+@test "the command git submodule foreach, rebase --exec, bisect run and an alias run is read" {
+  assert_rebuilt "git submodule foreach --recursive 'rm -rf build'" "git submodule foreach --recursive 'trash build'"
+  assert_rebuilt "git rebase -x 'rm x' main" "git rebase -x 'trash x' main"
+  decide "git rebase --exec='rm x' main"
+  [ "$DECISION" = DENY ]
+  assert_rebuilt 'git bisect run rm x' 'git bisect run trash x'
+  decide "git -c 'alias.x=!rm y' x"
+  [ "$DECISION" = DENY ]
+}
+
 # ---------------------------------------------------------------------------
 # Denied: the forms the deny rules cannot see
 # ---------------------------------------------------------------------------
@@ -342,6 +503,59 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   [ "$DECISION" = ALLOW ]
 }
 
+@test "a function named rm, a find value spelled -delete, and a case pattern rm in any form pass" {
+  decide 'rm() { echo; }'
+  [ "$DECISION" = ALLOW ]
+  decide 'find . -name -delete -print'
+  [ "$DECISION" = ALLOW ]
+  decide 'case $x in (rm) echo ;; esac'
+  [ "$DECISION" = ALLOW ]
+  decide $'case $op in\n  rm|mv) echo;;\nesac'
+  [ "$DECISION" = ALLOW ]
+  decide $'case $op in\n  a) echo;;\n  (b|rm) echo;;\nesac'
+  [ "$DECISION" = ALLOW ]
+}
+
+@test "a substitution in a heredoc body passes when the delimiter is quoted or the \$ escaped" {
+  decide $'cat <<\'EOF\'\n$(rm -rf x)\nEOF'
+  [ "$DECISION" = ALLOW ]
+  decide $'cat <<EOF\n\\$(rm -rf x)\nEOF'
+  [ "$DECISION" = ALLOW ]
+}
+
+@test "a heredoc or echo that only feeds a program data passes" {
+  decide $'cat <<\'EOF\' | grep x\nrm x\nEOF'
+  [ "$DECISION" = ALLOW ]
+  decide "echo 'rm x' | cat"
+  [ "$DECISION" = ALLOW ]
+  decide $'bash x.sh <<\'EOF\'\nrm x\nEOF'
+  [ "$DECISION" = ALLOW ]
+  decide "bash -c 'cat' <<<'rm x'"
+  [ "$DECISION" = ALLOW ]
+}
+
+@test "a (( )) that bash reads as arithmetic runs nothing, so a name in it passes" {
+  decide '((cd x && rm y))'
+  [ "$DECISION" = ALLOW ]
+  decide 'echo ${x:-rm}'
+  [ "$DECISION" = ALLOW ]
+}
+
+@test "an escape bash keeps as written, and output that runs no deletion, pass" {
+  decide "\$'r\\m' x"
+  [ "$DECISION" = ALLOW ]
+  decide '$(echo ls) rm.txt'
+  [ "$DECISION" = ALLOW ]
+  decide $'bash -c "$(cat <<\'EOF\'\necho rm\nEOF\n)"'
+  [ "$DECISION" = ALLOW ]
+  decide "bash <(echo 'echo rm')"
+  [ "$DECISION" = ALLOW ]
+  decide 'find "$(pwd)" -name rm -print'
+  [ "$DECISION" = ALLOW ]
+  decide "alias rm='trash'"
+  [ "$DECISION" = ALLOW ]
+}
+
 @test "an indented delimiter ends only a <<- heredoc, so a line under a << one stays body" {
   decide $'cat <<EOF\n  EOF\nrm -f x is text here\nEOF'
   [ "$DECISION" = ALLOW ]
@@ -412,6 +626,20 @@ os.execv(sys.argv[1], sys.argv[1:2])'
   echo "status=$status stdout=${output:0:300} stderr=$stderr"
   [ "$status" -eq 0 ]
   [ "$(jaq -r '.systemMessage' <<<"$output")" = 'rm-guard denied [permanent-delete]: rm -f x' ]
+}
+
+@test "the scripts found at one depth are tokenized in one awk run" {
+  local cmd="echo" k real
+  for ((k = 0; k < 40; k++)); do cmd+=" \$(echo $k)"; done
+  cmd+="; rm x"
+  real=$(command -v awk)
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/usr/bin/env bash\necho run >>"%s"\nexec "%s" "$@"\n' "$BATS_TEST_TMPDIR/awk.log" "$real" >"$BATS_TEST_TMPDIR/bin/awk"
+  chmod +x "$BATS_TEST_TMPDIR/bin/awk"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" decide "$cmd"
+  echo "decision=$DECISION awk runs=$(wc -l <"$BATS_TEST_TMPDIR/awk.log")"
+  [ "$DECISION" = DENY ]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/awk.log")" -eq 2 ]
 }
 
 @test "with neither jaq nor jq, a call holding rm is blocked naming the fix" {
