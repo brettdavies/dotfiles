@@ -399,7 +399,7 @@ os.execv(sys.argv[1], sys.argv[1:2])'
   [ $(((end - start) / 1000000)) -lt 2500 ]
 }
 
-@test "a command over the 128 KiB a single argument may hold is denied as a deletion" {
+@test "a command over the 128 KiB a single argument may hold is denied as a deletion, with the guard's names exported" {
   {
     printf 'echo '
     head -c 140000 /dev/zero | tr '\0' x
@@ -407,6 +407,7 @@ os.execv(sys.argv[1], sys.argv[1:2])'
   } >"$BATS_TEST_TMPDIR/cmd.txt"
   # shellcheck disable=SC2016 # $c is a jaq variable
   jaq -nc --rawfile c "$BATS_TEST_TMPDIR/cmd.txt" '{tool_name: "Bash", tool_input: {command: $c}}' >"$BATS_TEST_TMPDIR/payload.json"
+  export INPUT=x CMD=sudo TX=x text=x
   run --separate-stderr "$HOOK" <"$BATS_TEST_TMPDIR/payload.json"
   echo "status=$status stdout=${output:0:300} stderr=$stderr"
   [ "$status" -eq 0 ]

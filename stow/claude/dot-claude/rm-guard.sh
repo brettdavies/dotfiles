@@ -87,6 +87,13 @@ case $INPUT in
   *[![:alnum:]_.-]-delete[![:alnum:]_.-]* | *\\[nt]-delete[![:alnum:]_.-]*) ;;
   *) exit 0 ;;
 esac
+# A name the caller exports stays exported when the guard assigns it, a local
+# included, and Linux refuses jq or awk an environment string over 128 KiB
+# (E2BIG); bats-core/bats-action exports CMD, for one. Neither needs the
+# caller's environment.
+# shellcheck disable=SC2046  # exported names hold no spaces or glob characters
+export -n $(compgen -e)
+export LC_ALL
 JQ=$(command -v jaq || command -v jq) \
   || block 'blocked [json-parser-missing]: neither jaq nor jq is on PATH, so this call could not be checked. It did not run; install jaq, then rerun it.\ndocs: ~/dotfiles/BOOTSTRAP.md § \"Install Packages from Brewfile\"\nnext_step [install-jaq]:\nbrew install jaq' \
     'blocked the call: neither jaq nor jq is installed (brew install jaq)'
