@@ -841,3 +841,16 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *"ok 1 signing probe"* ]]
 }
+
+# git reads GIT_CONFIG_COUNT in base 10; bash arithmetic reads a leading 0 as octal, where 08 is no number.
+@test "a caller's GIT_CONFIG_COUNT with a leading zero is read as git reads it, in base 10" {
+  _sandbox
+  _probe "$SANDBOX/tests/a.bats" "count probe" \
+    '[ "$(git config guard.caller7)" = kept7 ] && [[ "$(git config gpg.ssh.program)" == */tests/lib/signing-guard ]]'
+  local vars=(GIT_CONFIG_COUNT=08) i
+  for i in 0 1 2 3 4 5 6 7; do vars+=("GIT_CONFIG_KEY_$i=guard.caller$i" "GIT_CONFIG_VALUE_$i=kept$i"); done
+  run env "${vars[@]}" "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok 1 count probe"* ]]
+}

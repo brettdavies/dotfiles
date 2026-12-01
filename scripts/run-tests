@@ -205,7 +205,7 @@ source "$REPO_ROOT/tests/lib/processes.bash"
 #
 # Returns 1 when bats failed, 2 when only the leak check failed, 3 when both did.
 _bats_run() {
-  local run="$$.$BASHPID.$RANDOM" rc=0 n=${GIT_CONFIG_COUNT:-0}
+  local run="$$.$BASHPID.$RANDOM" rc=0 n=$((10#${GIT_CONFIG_COUNT:-0}))
   # shellcheck disable=SC2016 # the $SIG and $ARGV in single quotes are perl's
   env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE \
     -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE \
