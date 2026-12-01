@@ -2,6 +2,9 @@
 # per line: path, enclosing @test or function name ("-" for top level), and
 # the reason. Read by scripts/core-env-guard.sh; a sweep fails on an entry
 # that matches no finding.
+tests/agent-slot-hook.bats	with no agent-slot installed, or only a dangling link to it, the hook does not run and the wrapper exits 0 silently	the wrapper decides on $HOME/.local/bin/agent-slot alone, so a sandbox HOME is the only way to make agent-slot absent or present without touching the operator's install
+tests/agent-slot-hook.bats	with agent-slot installed, the hook reads the payload and its exit status comes through, a deny's 2 included	the wrapper decides on $HOME/.local/bin/agent-slot alone, so a sandbox HOME is the only way to make agent-slot absent or present without touching the operator's install
+tests/agent-slot-hook.bats	with agent-slot installed, a hook that is missing fails the run and names it	the wrapper decides on $HOME/.local/bin/agent-slot alone, so a sandbox HOME is the only way to make agent-slot absent or present without touching the operator's install
 tests/auto-format-ignores.bats	setup	the hook skips a scratch-path file outside a git work tree, so the sandbox sits under ~/.cache with TMPDIR cleared, and the hook finds its helpers and global markdownlint config under HOME with no override
 tests/auto-format-scratch-paths.bats	setup	the hook finds its helpers and global markdownlint config under HOME with no override, so a scratch HOME supplies them on a host that never deployed them
 tests/auto-format-config-resolution.bats	setup	the hook skips a scratch-path file outside a git work tree, so the sandbox sits under ~/.cache with TMPDIR cleared, and the hook finds its helpers and global markdownlint config under HOME with no override

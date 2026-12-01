@@ -130,9 +130,9 @@ stow --dotfiles --no-folding --target="$HOME" \
 `ollama` is deliberately absent from both lists: it targets `/etc`, not `$HOME` (see
 [stow/ollama/README.md](stow/ollama/README.md)).
 
-The `claude` package's `settings.json` names agent-slot's five slot hooks, which agent-slot's own install links
-([Agent slots](#agent-slots)). Until a host has that install, every Claude session there logs a hook error on each event
-those hooks run on; none of them blocks a call.
+The `claude` package's `settings.json` runs agent-slot's five slot hooks, which agent-slot's own install links
+([Agent slots](#agent-slots)), through `~/.claude/agent-slot-hook.sh`. On a host where `~/.local/bin/agent-slot` does not
+exist, the wrapper exits 0 and the hooks do not run.
 
 ### Restow After Changes
 
