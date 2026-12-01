@@ -170,7 +170,7 @@ knowing where the underlying implementation lives.
 `SendMessage` reaches only sessions signed in to the same claude.ai account, and `msg-prime` covers the case where the
 Mac and the Linux server use different ones. Whether a session on the Mac reaches the server's primes with
 `SendMessage` directly is untested: try that first, and use `msg-prime` when it fails. `msg-prime` reaches the server
-through `AGENT_SLOT_REX_SERVER`, the same alias `agent-slot-rex` uses, set in `scripts/agent-slot-rex/lib/settings.sh`.
+through `AGENT_SLOT_REX_SERVER`, the variable `scripts/agent-slot-rex/lib/settings.sh` reads, with the same default.
 
 ### Yazi Hand-off to the Mac
 
