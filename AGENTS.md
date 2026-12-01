@@ -556,8 +556,9 @@ outranks every config file and follows any entries the caller's own `GIT_CONFIG_
 repository signs a commit or tag with an SSH key, the format the stowed gitconfig sets, fails at once with
 `run-tests: a test tried to sign …`, instead of signing with the real key (through 1Password on the Mac,
 `ssh-keygen -Y sign` on a server). A repository that signs with openpgp or x509 goes through `gpg.program` or
-`gpg.x509.program`, which the guard leaves alone. A test repository turns off `commit.gpgsign` and `tag.gpgsign`; a test
-that needs a signature passes `-c gpg.ssh.program=<stub>`, which outranks the guard.
+`gpg.x509.program`, which the guard leaves alone. Verifying a signature runs the same program, so the guard hands every
+call but `-Y sign` to `ssh-keygen`. A test repository turns off `commit.gpgsign` and `tag.gpgsign`; a test that needs a
+signature passes `-c gpg.ssh.program=<stub>`, which outranks the guard.
 
 ### Test cost
 

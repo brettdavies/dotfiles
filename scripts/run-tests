@@ -74,9 +74,10 @@
 # through GIT_CONFIG_COUNT, which outranks every config file, so a test that
 # signs with an SSH key fails at once instead of signing with the real key
 # through 1Password. A repository that signs with openpgp or x509 goes through
-# gpg.program or gpg.x509.program, which the guard leaves alone.
-# A test that needs a signature passes -c gpg.ssh.program=<stub>, which
-# outranks it.
+# gpg.program or gpg.x509.program, which the guard leaves alone. Verifying a
+# signature runs the same program, so the guard hands every call but -Y sign to
+# ssh-keygen. A test that needs a signature passes -c gpg.ssh.program=<stub>,
+# which outranks it.
 #
 # The split modes exist so .githooks/pre-push can hold the machine quiet for
 # the perf suite and then overlap the main suite with its lint gates.

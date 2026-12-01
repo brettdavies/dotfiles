@@ -854,3 +854,29 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *"ok 1 count probe"* ]]
 }
+
+# git runs gpg.ssh.program to verify a signature as well as to make one, with no key involved.
+@test "the signing guard fails a signature and passes a verification through to ssh-keygen" {
+  _sandbox
+  command -v ssh-keygen >/dev/null 2>&1 || skip "ssh-keygen not installed"
+  cat >"$SANDBOX/tests/a.bats" <<'PROBE'
+@test "verify probe" {
+  d=$BATS_TEST_TMPDIR/r
+  git init -q "$d"
+  ssh-keygen -q -t ed25519 -N '' -C probe -f "$BATS_TEST_TMPDIR/key"
+  printf 'probe %s\n' "$(cut -d' ' -f1,2 "$BATS_TEST_TMPDIR/key.pub")" >"$BATS_TEST_TMPDIR/allowed"
+  git -C "$d" config gpg.format ssh
+  git -C "$d" config user.signingkey "$BATS_TEST_TMPDIR/key.pub"
+  git -C "$d" config gpg.ssh.allowedSignersFile "$BATS_TEST_TMPDIR/allowed"
+  git -C "$d" -c user.name=t -c user.email=t@example.com -c gpg.ssh.program=ssh-keygen commit -q --allow-empty -S -m x
+  [ "$(git -C "$d" log -1 --format='%G?')" = G ]
+  git -C "$d" verify-commit HEAD
+  run git -C "$d" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -S -m y
+  [[ "$output" == *"run-tests: a test tried to sign"* ]]
+}
+PROBE
+  run env -u GIT_CONFIG_COUNT "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok 1 verify probe"* ]]
+}
