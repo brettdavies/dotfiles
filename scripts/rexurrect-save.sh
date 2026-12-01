@@ -46,6 +46,10 @@ if [[ ${recorded:-} != "$instance" ]]; then
   echo "NOTE: the start-up step has not yet restored the operator's tabs into Rex server instance $instance; the next save tries again"
   exit 0
 fi
+if [[ ! -x $REXURRECT ]]; then
+  echo "ERROR: rexurrect is not installed at $REXURRECT; install it with: cd ~/dotfiles && scripts/rexurrect-deploy.sh" >&2
+  exit 1
+fi
 if ! awk -v i="$instance" '$1 == i { found = 1 } END { exit !found }' "$RESTORED" 2>/dev/null; then
   echo "ERROR: the start-up step recorded rexurrect's restore into Rex server instance $instance as ${outcome:-unknown}, \
 and rexurrect never restored into it, so a save would open a second copy of every session beside the open ones. A \
@@ -53,10 +57,6 @@ restart of the Rex server runs the step again: systemctl --user restart rex-serv
   exit 1
 fi
 
-if [[ ! -x $REXURRECT ]]; then
-  echo "ERROR: rexurrect is not installed at $REXURRECT; install it with: cd ~/dotfiles && scripts/rexurrect-deploy.sh" >&2
-  exit 1
-fi
 save_status=0
 timeout --kill-after=2 "$SAVE_BOUND" "$REXURRECT" save </dev/null || save_status=$?
 case $save_status in

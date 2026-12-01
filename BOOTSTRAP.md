@@ -130,6 +130,10 @@ stow --dotfiles --no-folding --target="$HOME" \
 `ollama` is deliberately absent from both lists: it targets `/etc`, not `$HOME` (see
 [stow/ollama/README.md](stow/ollama/README.md)).
 
+The `claude` package's `settings.json` names agent-slot's five slot hooks, which agent-slot's own install links
+([Agent slots](#agent-slots)). Until a host has that install, every Claude session there logs a hook error on each event
+those hooks run on; none of them blocks a call.
+
 ### Restow After Changes
 
 ```bash
@@ -656,6 +660,9 @@ git clone git@github.com:brettdavies/agent-slot.git ~/dev/agent-slot   # the Lin
 git clone ~/git/agent-slot.git ~/dev/agent-slot                        # the work Mac
 ```
 
+The work Mac's hub is the bare repository it keeps at `~/git/agent-slot.git`; a Mac without one clones from GitHub, as
+the Linux server does.
+
 On the Linux server, agent-slot also needs `lsof`:
 
 ```bash
@@ -665,18 +672,22 @@ sudo apt install lsof
 Then run its install, which links the two commands into `~/.local/bin`, the five slot hooks into `~/.claude/`, the Rex
 Lua into `~/.config/rex/`, `slots.conf` into `~/.config/tmux/`, and the skill into `~/.claude/skills/agent-slot`. It
 leaves alone any path that already holds something else and names it (`path-foreign`); `--check` changes nothing and
-reports what is not in place. Rex loads the Lua it linked at its next config reload:
+reports what is not in place:
 
 ```bash
 ~/dev/agent-slot/scripts/install
 ~/dev/agent-slot/scripts/install --check
-rex --autostart=false config reload
 ```
+
+Rex loads the Lua it linked at its next config reload. `cd ~/dotfiles && scripts/stow-deploy rex` runs one and finds the
+rex CLI on either machine; on the Mac, where that CLI is not on `PATH`, a bare `rex config reload` works only from a Rex
+terminal.
 
 `stow/claude/dot-claude/settings.json` already holds the slot hooks' entries and `skipDangerousModePermissionPrompt`,
 and `init.lua` already requires the two modules, so the install's closing reminders about both need nothing more here.
 Update with `git -C ~/dev/agent-slot pull --ff-only`, then `~/dev/agent-slot/scripts/install --check`, and run the
-install again after a pull that adds a file.
+install again after a pull that adds a file. On the Linux server, run `systemctl --user daemon-reload` after a pull that
+changes one of agent-slot's units.
 
 On the Linux server, the install also links agent-slot's systemd user units into `~/.config/systemd/user/` and enables
 their timers: the reconcile, sweep, and warm passes, and the daily prune of orphaned clients on the `agent-slots` tmux

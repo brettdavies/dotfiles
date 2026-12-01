@@ -102,9 +102,14 @@ restored() {
   [[ $output == "ERROR: rexurrect save exited 3; its log is $REXURRECT_STATE_DIR/rexurrect.log" ]]
 }
 
-@test "a missing rexurrect fails the run with the deploy that installs it" {
+@test "a missing rexurrect fails the run with the deploy that installs it, also when the step skipped its restore" {
   record "$INSTANCE" "done"
   restored "$INSTANCE"
+  AGENT_SLOT_REX_REXURRECT=$T/missing run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ $output == *"rexurrect is not installed at $T/missing"*"scripts/rexurrect-deploy.sh" ]]
+  record "$INSTANCE" skipped
+  restored previous-instance
   AGENT_SLOT_REX_REXURRECT=$T/missing run "$SCRIPT"
   [ "$status" -eq 1 ]
   [[ $output == *"rexurrect is not installed at $T/missing"*"scripts/rexurrect-deploy.sh" ]]
