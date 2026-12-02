@@ -309,6 +309,21 @@ bash ~/dotfiles/scripts/rectangle-defaults.sh
 Hotkeys after setup: `⌃⌥←/→/↑/↓` for halves, `⌃⌥U/I/J/K` for quarters, `⌃⌥↵` maximize, `⌃⌥⌫` restore previous size.
 Repeat the same arrow to cycle 1/2 → 2/3 → 1/3 width.
 
+### Rex app preferences
+
+The defaults script writes every Rex app preference that differs from Rex's defaults, including MesloLGSDZ Nerd Font
+Mono at 12 pt, ligatures off, font smoothing on, Display P3 off, a yellow edge on the focused pane, inactive panes
+faded, remote control and developer mode on, and the 1Password SSH agent. Rex reads them at launch.
+
+```bash
+bash ~/dotfiles/scripts/rex-defaults.sh   # idempotent; quit and reopen Rex afterwards
+```
+
+Rex has no setting to tint unfocused panes. `config/shell/rex-focus-tint.zsh`, sourced from `.zshrc`, paints a pane dark
+amber while it is unfocused and zsh sits at the prompt. It reads the amber from the `window-style` line of the `tmux`
+package's `base.conf` and stays off when that file is missing. Focus reports are off while a command, a Ctrl-R search, or
+a completion menu runs, so a focus change then does not move the tint until the next one.
+
 ### cswap auto-switching (launchd)
 
 The `launchagent` package ships `com.user.cswap-auto.plist`, which runs the same minutely check as the Linux timer.
@@ -400,9 +415,14 @@ Every slot and every repo session lives on the Linux server's Rex server, and Re
 through the Rex login server. On the Linux server, `scripts/stow-deploy --headless --all` deploys the package, and
 `bash scripts/host-jobs-enable.sh` enables and starts the units that run the slot layer:
 
-- `rex-server.service` keeps the account's Rex server running with no client connected.
+- `rex-server.service` keeps the account's Rex server running with no client connected, and saves the operator's own
+  tabs each time it stops, except at host shutdown.
 - `rex-tab-numbers.service` keeps each tab's position number at the start of its label.
 - `agent-slot-reconcile.timer` matches slot tabs to the live slots every minute.
+- `agent-slot-save.timer` saves the operator's own tabs every 2 minutes, once the start-up step has restored them.
+
+`scripts/rexurrect-deploy.sh` installs the pinned rexurrect and its zsh recorder, after checking the release's SHA-256
+and GitHub attestation.
 
 Then run the checklist, which names each missing piece with the command that adds it:
 
@@ -410,11 +430,13 @@ Then run the checklist, which names each missing piece with the command that add
 agent-slot-rex doctor
 ```
 
-Before a planned restart of the Rex server, such as applying a new preview, save the operator's own tabs first, so a tab
-opened since the last automatic save is not lost; the start-up step restores them when the server starts again:
+A planned restart of the Rex server, such as applying a new preview, needs no save first: `rex-server.service` saves the
+operator's own tabs as it stops, and the start-up step restores them when the server starts again. While saves are
+paused, which `agent-slot-rex doctor` reports, the restart brings back the newest snapshot instead, and a tab opened
+after it does not come back:
 
 ```bash
-rexurrect save && systemctl --user restart rex-server.service
+systemctl --user restart rex-server.service
 ```
 
 `cmd+alt+n` opens the session's repo prime or starts an agent on the repo in a new tab (README.md, "Keys and tab
