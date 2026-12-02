@@ -716,7 +716,8 @@ agent-slot-rex doctor
 agent-slot warm <repo>
 ```
 
-`agent-slot doctor` names anything else that is missing, each with the command that fixes it.
+Each doctor names what else is missing, with the command that fixes it, and `~/dev/agent-slot/scripts/install --check`
+names any of agent-slot's timers that is not running.
 
 ### Scheduled brew and uv upgrades (systemd)
 
