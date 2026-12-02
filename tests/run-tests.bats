@@ -39,6 +39,7 @@ _sandbox() {
   cp "$SCRIPT" "$SANDBOX/scripts/run-tests"
   cp "$BATS_TEST_DIRNAME/lib/processes.bash" "$SANDBOX/tests/lib/"
   cp "$BATS_TEST_DIRNAME/../scripts/test-cost-guard.sh" "$SANDBOX/scripts/"
+  cp "$BATS_TEST_DIRNAME/lib/signing-guard" "$SANDBOX/tests/lib/"
 }
 
 # _probe <path> <name> <assertion>
@@ -806,4 +807,76 @@ _default_budget() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"tests/a.bats:2: true || fixture_repo"* ]]
   [[ "$output" == *"ok 1 b probe"* ]]
+}
+
+# ---------------------------------------------------------------------------
+# Signing
+# ---------------------------------------------------------------------------
+
+# The probe's repository names a recorder as its signer, so a run without the
+# guard signs through the recorder, never through the real key. The caller
+# brings a GIT_CONFIG_COUNT of its own, which the guard is added to, not set over.
+@test "a test that signs fails at the signing guard, past its repository's own signer and the caller's own GIT_CONFIG_COUNT" {
+  _sandbox
+  cat >"$SANDBOX/tests/a.bats" <<'EOF'
+@test "signing probe" {
+  d=$BATS_TEST_TMPDIR/r
+  git init -q "$d"
+  printf '#!/bin/sh\ntouch "$SIGNED"\n' >"$BATS_TEST_TMPDIR/recorder"
+  chmod +x "$BATS_TEST_TMPDIR/recorder"
+  git -C "$d" config gpg.format ssh
+  git -C "$d" config gpg.ssh.program "$BATS_TEST_TMPDIR/recorder"
+  git -C "$d" config user.signingkey "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGuardProbeKey"
+  export SIGNED=$BATS_TEST_TMPDIR/signed
+  [ "$(git config guard.caller)" = kept ]
+  run git -C "$d" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -S -m x
+  echo "$output"
+  [[ "$output" == *"run-tests: a test tried to sign"* ]]
+  [ ! -e "$SIGNED" ]
+}
+EOF
+  # This suite's own run-tests passes its guard down in GIT_CONFIG_COUNT; the caller's entry replaces it, so the sandbox's guard is the one under test.
+  run env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=guard.caller GIT_CONFIG_VALUE_0=kept "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok 1 signing probe"* ]]
+}
+
+# git reads GIT_CONFIG_COUNT in base 10; bash arithmetic reads a leading 0 as octal, where 08 is no number.
+@test "a caller's GIT_CONFIG_COUNT with a leading zero is read as git reads it, in base 10" {
+  _sandbox
+  _probe "$SANDBOX/tests/a.bats" "count probe" \
+    '[ "$(git config guard.caller7)" = kept7 ] && [[ "$(git config gpg.ssh.program)" == */tests/lib/signing-guard ]]'
+  local vars=(GIT_CONFIG_COUNT=08) i
+  for i in 0 1 2 3 4 5 6 7; do vars+=("GIT_CONFIG_KEY_$i=guard.caller$i" "GIT_CONFIG_VALUE_$i=kept$i"); done
+  run env "${vars[@]}" "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok 1 count probe"* ]]
+}
+
+# git runs gpg.ssh.program to verify a signature as well as to make one, with no key involved.
+@test "the signing guard fails a signature and passes a verification through to ssh-keygen" {
+  _sandbox
+  command -v ssh-keygen >/dev/null 2>&1 || skip "ssh-keygen not installed"
+  cat >"$SANDBOX/tests/a.bats" <<'PROBE'
+@test "verify probe" {
+  d=$BATS_TEST_TMPDIR/r
+  git init -q "$d"
+  ssh-keygen -q -t ed25519 -N '' -C probe -f "$BATS_TEST_TMPDIR/key"
+  printf 'probe %s\n' "$(cut -d' ' -f1,2 "$BATS_TEST_TMPDIR/key.pub")" >"$BATS_TEST_TMPDIR/allowed"
+  git -C "$d" config gpg.format ssh
+  git -C "$d" config user.signingkey "$BATS_TEST_TMPDIR/key.pub"
+  git -C "$d" config gpg.ssh.allowedSignersFile "$BATS_TEST_TMPDIR/allowed"
+  git -C "$d" -c user.name=t -c user.email=t@example.com -c gpg.ssh.program=ssh-keygen commit -q --allow-empty -S -m x
+  [ "$(git -C "$d" log -1 --format='%G?')" = G ]
+  git -C "$d" verify-commit HEAD
+  run git -C "$d" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -S -m y
+  [[ "$output" == *"run-tests: a test tried to sign"* ]]
+}
+PROBE
+  run env -u GIT_CONFIG_COUNT "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok 1 verify probe"* ]]
 }
