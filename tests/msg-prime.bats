@@ -115,6 +115,17 @@ setup() {
   PATH="$BATS_FILE_TMPDIR/stubs:$PATH"
 }
 
+# A bin directory that holds the ssh and tmux stubs and links to the few tools
+# the script and the stubs run, and no timeout: the real one sits in /usr/bin
+# on a Linux host, where the stubs directory alone cannot hide it.
+path_without_timeout() {
+  local bin="$BATS_TEST_TMPDIR/no-timeout" tool
+  mkdir -p "$bin"
+  for tool in ssh tmux; do ln -s "$BATS_FILE_TMPDIR/stubs/$tool" "$bin/$tool"; done
+  for tool in bash cat env grep od tail tr zsh; do ln -s "$(type -P "$tool")" "$bin/$tool"; done
+  printf '%s\n' "$bin"
+}
+
 @test "a call without exactly two arguments prints the usage and exits 2" {
   run --separate-stderr "$SCRIPT"
   [ "$status" -eq 2 ]
@@ -254,4 +265,24 @@ setup() {
   PANE_FILE="$BATS_FILE_TMPDIR/panes/idle" SEND_REPLY="" SEND_ERR="ssh: connect to host linux-server.invalid port 22: Connection refused" SEND_EXIT=255 run --separate-stderr "$SCRIPT" widgets hello
   [ "$status" -eq 1 ]
   [ "$stderr" = "msg-prime: the send to widgets-prime failed: ssh: connect to host linux-server.invalid port 22: Connection refused. A send that timed out may still arrive: check with widgets-prime before sending again." ]
+}
+
+@test "with gtimeout on PATH and no timeout, the state probe and the send both run under gtimeout" {
+  bin=$(path_without_timeout)
+  printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$1" >>"$GTIMEOUT_CALLS"' 'shift' 'exec "$@"' >"$bin/gtimeout"
+  chmod 555 "$bin/gtimeout"
+  export GTIMEOUT_CALLS="$BATS_TEST_TMPDIR/gtimeout-calls.log"
+  PANE_FILE="$BATS_FILE_TMPDIR/panes/idle" run env PATH="$bin" "$SCRIPT" widgets hello
+  [ "$status" -eq 0 ]
+  [ "${lines[1]}" = "Sent to widgets-prime." ]
+  [ "$(<"$GTIMEOUT_CALLS")" = $'30\n180' ]
+}
+
+@test "with neither timeout nor gtimeout on PATH it exits 1 naming brew install coreutils, before any ssh call" {
+  bin=$(path_without_timeout)
+  PANE_FILE="$BATS_FILE_TMPDIR/panes/idle" run --separate-stderr env PATH="$bin" "$SCRIPT" widgets hello
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "ERROR: msg-prime: neither timeout nor gtimeout is on PATH. Install it with: brew install coreutils" ]
+  [ -z "$output" ]
+  [ ! -s "$SSH_CALLS" ]
 }
