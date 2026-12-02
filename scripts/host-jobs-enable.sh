@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # One-shot enable script for the Linux server's scheduled jobs and long-running user services. The timers run the vault
-# agent-workspace mirror and its health check, the GitHub stars sync, the daily brew and uv tool upgrades, the automatic
-# agent slot sweep, the pass that trusts new slot paths in Claude, the minute pass that keeps agent slot tabs matched
-# to the slots, the save of the operator's own Rex tabs every 2 minutes, the daily NVIDIA check, and the daily watch for
-# the 620-server NVIDIA driver. The services keep the account's Rex server running with no client connected, and number
-# its tabs.
+# agent-workspace mirror and its health check, the GitHub stars sync, the daily brew and uv tool upgrades, the save of
+# the operator's own Rex tabs every 2 minutes, the daily NVIDIA check, and the daily watch for the 620-server NVIDIA
+# driver. The service keeps the account's Rex server running with no client connected. agent-slot's install links and
+# enables agent-slot's own timers.
 #
 # The units ship in the shared `obsidian` and `local` packages and carry ConditionHost=bigdaddy, so a deploy on any
 # other host leaves them inert. This script enables them on that host and retires the crontab lines the timers replace.
@@ -37,17 +36,13 @@ TIMERS=(
   github-stars-clone.timer
   brew-upgrade.timer
   uv-tools-upgrade.timer
-  agent-slot-sweep.timer
-  agent-slot-warm.timer
-  agent-slot-reconcile.timer
   skill-listing-refresh.timer
-  agent-slot-save.timer
+  rexurrect-save.timer
   nvidia-gpu-verify.timer
   nvidia-lts-watch.timer
 )
 SERVICES=(
   rex-server.service
-  rex-tab-numbers.service
 )
 RETIRED_CRON='(sync-to-pool|pool-sync-check|github-stars)[.]sh'
 OP_SKILL="${OP_SKILL:-$HOME/.claude/skills/1password/scripts}"

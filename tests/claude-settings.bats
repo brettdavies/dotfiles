@@ -105,14 +105,17 @@ REPO="$BATS_TEST_DIRNAME/.."
   run jaq -c '["SessionStart", "UserPromptSubmit", "PostToolUse", "PermissionRequest", "Elicitation", "PreToolUse",
       "Notification", "Stop", "StopFailure", "SessionEnd"]
     - [.hooks | to_entries[]
-       | select(any(.value[]; any(.hooks[]; .command == "~/.claude/slot-status.sh" and .async == true)))
+       | select(any(.value[];
+           any(.hooks[]; .command == "~/.claude/agent-slot-hook.sh slot-status.sh" and .async == true)))
        | .key]' "$SETTINGS"
   echo "events without an async slot-status.sh: $output"
   [ "$output" = "[]" ]
-  run jaq -c '[.hooks.PreToolUse[] | select(any(.hooks[]; .command == "~/.claude/slot-status.sh")) | .matcher]' \
+  run jaq -c '[.hooks.PreToolUse[]
+    | select(any(.hooks[]; .command == "~/.claude/agent-slot-hook.sh slot-status.sh")) | .matcher]' \
     "$SETTINGS"
   [ "$output" = '["AskUserQuestion"]' ]
-  run jaq -c '[.hooks.SessionStart[] | .hooks[] | select(.command == "~/.claude/slot-context.sh")] | length' "$SETTINGS"
+  run jaq -c '[.hooks.SessionStart[] | .hooks[] | select(.command == "~/.claude/agent-slot-hook.sh slot-context.sh")]
+    | length' "$SETTINGS"
   [ "$output" = 1 ]
 }
 
@@ -123,7 +126,8 @@ REPO="$BATS_TEST_DIRNAME/.."
 @test "slot-unattended.sh answers each dialog a slot raises, and a failed run leaves the dialog to show" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
   run jaq -c '[.hooks | to_entries[] | .key as $event | .value[]
-    | {event: $event, matcher: (.matcher // ""), hook: (.hooks[] | select(.command == "~/.claude/slot-unattended.sh"))}
+    | {event: $event, matcher: (.matcher // ""),
+       hook: (.hooks[] | select(.command == "~/.claude/agent-slot-hook.sh slot-unattended.sh"))}
     | {event, matcher, async: (.hook.async // false), onFailure: (.hook.onFailure // "unset")}] | sort_by(.event)' \
     "$SETTINGS"
   echo "slot-unattended.sh registrations: $output"
@@ -138,7 +142,8 @@ REPO="$BATS_TEST_DIRNAME/.."
 @test "slot-review-cap.sh runs on the Skill and Bash tools only and lets the call through when it fails" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
   run jaq -c '[.hooks | to_entries[] | .key as $event | .value[]
-    | {event: $event, matcher: (.matcher // ""), hook: (.hooks[] | select(.command == "~/.claude/slot-review-cap.sh"))}
+    | {event: $event, matcher: (.matcher // ""),
+       hook: (.hooks[] | select(.command == "~/.claude/agent-slot-hook.sh slot-review-cap.sh"))}
     | {event, matcher, async: (.hook.async // false), onFailure: (.hook.onFailure // "unset")}]' "$SETTINGS"
   echo "slot-review-cap.sh registrations: $output"
   [ "$output" = '[{"event":"PreToolUse","matcher":"Skill|Bash","async":false,"onFailure":"unset"}]' ]
@@ -150,7 +155,8 @@ REPO="$BATS_TEST_DIRNAME/.."
 @test "slot-scope-guard.sh runs on the Bash tool only and lets the call through when it fails" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
   run jaq -c '[.hooks | to_entries[] | .key as $event | .value[]
-    | {event: $event, matcher: (.matcher // ""), hook: (.hooks[] | select(.command == "~/.claude/slot-scope-guard.sh"))}
+    | {event: $event, matcher: (.matcher // ""),
+       hook: (.hooks[] | select(.command == "~/.claude/agent-slot-hook.sh slot-scope-guard.sh"))}
     | {event, matcher, async: (.hook.async // false), onFailure: (.hook.onFailure // "unset")}]' "$SETTINGS"
   echo "slot-scope-guard.sh registrations: $output"
   [ "$output" = '[{"event":"PreToolUse","matcher":"Bash","async":false,"onFailure":"unset"}]' ]
@@ -280,8 +286,9 @@ REPO="$BATS_TEST_DIRNAME/.."
   # shellcheck disable=SC2088 # settings.json names hooks by the literal ~ path
   # slot-unattended.sh denies only in a slot, and a failed run there leaves the dialog to show; slot-review-cap.sh denies
   # only in a slot, and a failed run there leaves the call allowed; slot-scope-guard.sh likewise.
-  local exempt=('~/.claude/slot-status.sh' '~/.claude/skills/1password/hooks/op-skill-nudge.sh'
-    '~/.claude/slot-unattended.sh' '~/.claude/slot-review-cap.sh' '~/.claude/slot-scope-guard.sh')
+  local exempt=('~/.claude/agent-slot-hook.sh slot-status.sh' '~/.claude/skills/1password/hooks/op-skill-nudge.sh'
+    '~/.claude/agent-slot-hook.sh slot-unattended.sh' '~/.claude/agent-slot-hook.sh slot-review-cap.sh'
+    '~/.claude/agent-slot-hook.sh slot-scope-guard.sh')
   local cmd missing=()
   while IFS= read -r cmd; do
     [ -n "$cmd" ] || continue
@@ -291,9 +298,11 @@ REPO="$BATS_TEST_DIRNAME/.."
   echo "add \"onFailure\": \"block\" to each, or add it to this test's exemptions if it never denies or is meant"
   echo "to leave the call to its dialog when it fails"
   [ "${#missing[@]}" -eq 0 ]
-  run jaq -r '.hooks.PreToolUse[].hooks[] | select(.command == "~/.claude/slot-status.sh"
-    or .command == "~/.claude/skills/1password/hooks/op-skill-nudge.sh" or .command == "~/.claude/slot-unattended.sh"
-    or .command == "~/.claude/slot-review-cap.sh" or .command == "~/.claude/slot-scope-guard.sh")
+  run jaq -r '.hooks.PreToolUse[].hooks[] | select(.command == "~/.claude/agent-slot-hook.sh slot-status.sh"
+    or .command == "~/.claude/skills/1password/hooks/op-skill-nudge.sh"
+    or .command == "~/.claude/agent-slot-hook.sh slot-unattended.sh"
+    or .command == "~/.claude/agent-slot-hook.sh slot-review-cap.sh"
+    or .command == "~/.claude/agent-slot-hook.sh slot-scope-guard.sh")
     | .onFailure // "unset"' "$SETTINGS"
   [ "$(sort -u <<<"$output")" = unset ]
 }

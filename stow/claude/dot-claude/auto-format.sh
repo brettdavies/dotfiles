@@ -10,7 +10,7 @@ file=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty')
 [[ ! -f "$file" ]] && exit 0
 
 # Every formatter below can load code from the tree it runs in, and a foreign head's tree has not been reviewed
-# (scripts/agent-slot/lib/foreign.sh). The slot's record decides, so this holds whatever started this Claude.
+# (agent-slot's lib/foreign.sh). The slot's record decides, so this holds whatever started this Claude.
 in_foreign_head() {
   local git_dir
   git_dir=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1

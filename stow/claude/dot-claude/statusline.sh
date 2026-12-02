@@ -23,7 +23,7 @@ IFS=$'\037' read -r -d '' model cwd output_style context_remaining_pct session_n
 # Usage: prime_task <branch> <cwd>; prints the label, or nothing. Any failure leaves the line without one.
 prime_task() {
   local as_home lib repo=$payload_repo top origin
-  as_home=$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../scripts/agent-slot") || return 0
+  as_home=${AGENT_SLOT_HOME:-$HOME/dev/agent-slot}/scripts/agent-slot
   # shellcheck source=/dev/null
   source "$as_home/lib/worktitle.sh" || return 0
   worktitle_base_branch "$1" "$2" && return 0

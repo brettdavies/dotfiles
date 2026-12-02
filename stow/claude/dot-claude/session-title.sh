@@ -19,7 +19,8 @@ if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); 
   exit 1
 fi
 
-AS_HOME=$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../scripts/agent-slot")
+AGENT_SLOT_CHECKOUT=${AGENT_SLOT_HOME:-$HOME/dev/agent-slot}
+AS_HOME=$AGENT_SLOT_CHECKOUT/scripts/agent-slot
 PR_LOOKUP_SECS=3
 PR_LOOKUP_LIMIT=100
 
@@ -38,7 +39,7 @@ title_load() {
   for lib in "$@"; do
     # shellcheck source=/dev/null
     source "$AS_HOME/lib/$lib.sh" && continue
-    title_fail "reason=lib-load-failed lib=$lib.sh next=\"cd ~/dotfiles && scripts/stow-deploy --headless --only claude\""
+    title_fail "reason=lib-load-failed lib=$lib.sh next=\"git -C $AGENT_SLOT_CHECKOUT pull --ff-only\""
     return 1
   done
 }
@@ -66,7 +67,7 @@ title_run() {
   local origin repo number title name
   title_load hook items launch prstate || return 0
   hook_init session-title "$AS_HOME" || {
-    title_fail "reason=hook-init-failed next=\"cd ~/dotfiles && scripts/stow-deploy --headless --only claude\""
+    title_fail "reason=hook-init-failed next=\"agent-slot doctor\""
     return 0
   }
   # A machine with no slot root holds no slot; the Mac is one, and its realpath has no -m, which slot_at needs.

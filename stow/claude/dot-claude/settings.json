@@ -525,13 +525,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-unattended.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-unattended.sh",
             "async": true,
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -561,7 +561,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -658,7 +658,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -669,7 +669,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-unattended.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-unattended.sh",
             "timeout": 15
           }
         ]
@@ -679,7 +679,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-review-cap.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-review-cap.sh",
             "timeout": 15
           }
         ]
@@ -689,7 +689,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-scope-guard.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-scope-guard.sh",
             "timeout": 15
           }
         ]
@@ -700,7 +700,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -710,7 +710,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-unattended.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-unattended.sh",
             "timeout": 15
           }
         ]
@@ -721,7 +721,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -752,7 +752,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -862,7 +862,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-context.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-context.sh",
             "timeout": 15
           }
         ]
@@ -872,7 +872,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -904,7 +904,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -926,7 +926,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -938,7 +938,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }

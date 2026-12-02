@@ -25,7 +25,7 @@ EXIT_PLATFORM=6     # Platform mismatch (launchagent on Linux)
 
 # Package sets — single source of truth
 # Ordering: secrets first (git-crypt dep), shell (PATH/env), then the rest
-SHARED_PACKAGES=(secrets shell zsh bash git ssh gh github local claude codex opencode pip bun brew cargo rust tmux lazygit micro yazi rclone qmd obsidian caddy gogcli codex-proxy cswap rex)
+SHARED_PACKAGES=(secrets shell zsh bash git ssh gh github local claude codex opencode pip bun brew cargo rust tmux lazygit micro yazi rclone qmd obsidian caddy gogcli codex-proxy cswap rex agent-slot-config)
 DESKTOP_PACKAGES=(ghostty cursor launchagent hex)
 
 # Usage: is_desktop_package <package>
@@ -303,10 +303,6 @@ STOW_FLAGS+=(--ignore='\.DS_Store$')
 # extension pattern is safe to apply broadly. No-op on Linux.
 if [ "$PLATFORM" = "Darwin" ]; then
   STOW_FLAGS+=(--ignore='\.(service|timer)$')
-  # The start-up step that restores the slot tabs and the watcher that numbers every tab run only beside the slots, on
-  # the Linux server. Stow matches an ignore against the end of the node's path under the target
-  # (.config/rex/slot-startup.lua), so a name anchored with ^ never matches a nested file.
-  STOW_FLAGS+=(--ignore='(^|/)(slot-startup|tab-numbers)\.lua$')
 fi
 
 cd "$STOW_DIR"

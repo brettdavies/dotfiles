@@ -224,6 +224,18 @@ no script step. `svc:openseo` binds to `127.0.0.1:8946` only once OpenSEO is hea
 `tests/openseo-deploy.bats` stubs `uname`, `tailscale`, `curl`, `docker`, and the 1Password helper. Runbook:
 `docs/runbooks/openseo.md`.
 
+### agent-slot (`~/dev/agent-slot`)
+
+agent-slot's commands, its five slot hooks, its Rex Lua, `slots.conf`, its skill, and on Linux its systemd user units
+live in a repo of their own, checked out at `~/dev/agent-slot`. That checkout is the live install: its `scripts/install`
+links each of them into place, and it moves only by `git -C ~/dev/agent-slot pull --ff-only`, so a change to agent-slot
+itself is made in its repo, not here. This repo keeps the operator's settings, `stow/agent-slot-config` (deployed to
+`~/.config/agent-slot/`), and the lines that hook agent-slot in: the slot hook entries in `settings.json` and the
+`agent-slot-hook.sh` wrapper they run through, which skips them on a host without agent-slot, the two requires in
+`init.lua`, `base.conf`, and `config/shell/supply-chain.sh` (README § Parallel Agents). `session-title.sh` and
+`statusline.sh` load its libraries from `${AGENT_SLOT_HOME:-$HOME/dev/agent-slot}`, and their suites skip each test that
+needs them where that checkout is absent, as on CI, which cannot clone the private repo.
+
 ---
 
 ## Shell Config Chain
@@ -535,9 +547,7 @@ pid from a stub and kills it in `teardown` before the guard, as `tests/mac-open-
 `scripts/run-tests` covers every suite, guard or not: each bats process it starts carries a `RUN_TESTS_RUN` value of its
 own, and once bats exits, any process still carrying it fails the run, named and killed after 3 s. A leak that exits
 before its suite ends gets past this scan, which is what the per-test guard is for. `tests/leak-guard.bats` covers both
-guards, and runs the release suite's tests that start a process of each shape from a scratch directory to check that
-they leave nothing behind there. A whole nested run of the suite outlasts the time limit on a loaded CI shard, so the
-case names those tests in `RELEASE_PROCESS_TESTS` and fails when a name no longer matches a passing test.
+guards.
 
 Every test runs under a time limit: `scripts/run-tests` hands bats `BATS_TEST_TIMEOUT`, 60 s unless the environment sets
 it. A test that outlives it fails as `not ok N <name> # in <ms> ms # timeout after 60 s`: bats sends SIGTERM to it and

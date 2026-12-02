@@ -7,9 +7,12 @@
 # session-title.sh gives a generic session, from the branch or the open PR, and nothing on a base branch. A prime is a
 # session named *-prime in a prime checkout, a clone with an origin directly under the dev root, which these tests put
 # at BATS_TEST_TMPDIR. Every other session's line is unchanged. The checkouts are real git repos, and stderr is dropped.
+# The task comes from agent-slot's libraries, in the checkout at AGENT_SLOT_HOME (~/dev/agent-slot); a test that reaches
+# them skips where that checkout is absent, as on CI, which cannot clone the private repo.
 # run-tests: parallel
 
 STATUSLINE="$BATS_TEST_DIRNAME/../stow/claude/dot-claude/statusline.sh"
+AGENT_SLOT_CHECKOUT=${AGENT_SLOT_HOME:-$HOME/dev/agent-slot}
 
 setup() {
   command -v jq >/dev/null 2>&1 || skip "jq not available"
@@ -19,6 +22,11 @@ setup() {
   git config --file "$GIT_CONFIG_GLOBAL" user.name Test
   git config --file "$GIT_CONFIG_GLOBAL" commit.gpgsign false
   export AGENT_SLOT_DEV=$T AGENT_SLOT_EXTRA_PRIMES=
+}
+
+# needs_agent_slot: skips a test that reaches agent-slot's libraries where its checkout is absent.
+needs_agent_slot() {
+  [ -d "$AGENT_SLOT_CHECKOUT/scripts/agent-slot/lib" ] || skip "agent-slot is not checked out at $AGENT_SLOT_CHECKOUT"
 }
 
 # checkout DIR BRANCH: a git checkout on BRANCH with one commit and an origin no one fetches.
@@ -40,6 +48,7 @@ line() {
 }
 
 @test "a prime on a feature branch shows the work it is on after its git segment" {
+  needs_agent_slot
   checkout "$T/widget" fix/login-timeout
   run line widget-prime "$T/widget" "" widget
   [ "$status" -eq 0 ]
@@ -47,6 +56,7 @@ line() {
 }
 
 @test "a prime whose branch has an open PR shows the PR's label" {
+  needs_agent_slot
   checkout "$T/widget" fix/login-timeout
   run line widget-prime "$T/widget" 887 widget
   [ "$status" -eq 0 ]
@@ -54,6 +64,7 @@ line() {
 }
 
 @test "a prime on a base branch shows no task, and its line matches a session that is not a prime's" {
+  needs_agent_slot
   local branch prime other
   for branch in main master dev develop release/2026.11.06; do
     rm -rf "$T/widget"
@@ -66,6 +77,7 @@ line() {
 }
 
 @test "a prime on a detached head shows no task" {
+  needs_agent_slot
   checkout "$T/widget" fix/login-timeout
   git -C "$T/widget" checkout -q --detach
   run line widget-prime "$T/widget" "" widget
@@ -84,6 +96,7 @@ line() {
 }
 
 @test "a prime in a checkout with no repo in the payload is labelled by the directory's name" {
+  needs_agent_slot
   checkout "$T/scratch" feat/try-it
   run line scratch-prime "$T/scratch"
   [ "$status" -eq 0 ]
@@ -99,12 +112,14 @@ line() {
 }
 
 @test "the line is one line however the prime is labelled" {
+  needs_agent_slot
   checkout "$T/widget" fix/login-timeout
   run line widget-prime "$T/widget" 887 widget
   [ "${#lines[@]}" -eq 1 ]
 }
 
 @test "a session named like a prime's, in a checkout that is not a prime's, shows no task" {
+  needs_agent_slot
   checkout "$T/elsewhere/widget" fix/login-timeout
   run line widget-prime "$T/elsewhere/widget" "" widget
   [ "$status" -eq 0 ]
@@ -112,6 +127,7 @@ line() {
 }
 
 @test "a generic session titled from a branch that ends in -prime shows no task" {
+  needs_agent_slot
   checkout "$T/elsewhere/widget" fix/agent-slot-prime
   run line widget-branch-fix-agent-slot-prime "$T/elsewhere/widget" "" widget
   [ "$status" -eq 0 ]
@@ -119,6 +135,7 @@ line() {
 }
 
 @test "a prime on the branch origin's HEAD names shows no task" {
+  needs_agent_slot
   checkout "$T/widget" trunk
   git -C "$T/widget" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
   run line widget-prime "$T/widget" "" widget
