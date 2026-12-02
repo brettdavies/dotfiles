@@ -30,9 +30,6 @@ setup() {
   git config --file "$GIT_CONFIG_GLOBAL" commit.gpgsign false
   export AGENT_SLOT_ROOT=$T/slots AGENT_SLOT_DEV=$T/dev AGENT_SLOT_EXTRA_PRIMES='' AGENT_SLOT_PRIMES=$T/primes.tsv
   export AGENT_SLOT_STATE_DIR=$T/state AGENT_SLOT_GH=$STUBS/gh
-  # agent-slot pins its own PATH, which holds no Linuxbrew, so the JSON tool is named outright.
-  AGENT_SLOT_JQ=$(command -v jaq)
-  export AGENT_SLOT_JQ
   : >"$AGENT_SLOT_PRIMES"
   stub gh 'cat "$STUBS/gh-out" 2>/dev/null || echo "[]"; exit "$(cat "$STUBS/gh-exit" 2>/dev/null || echo 0)"'
 }

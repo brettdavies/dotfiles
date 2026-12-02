@@ -22,9 +22,6 @@ setup() {
   git config --file "$GIT_CONFIG_GLOBAL" user.name Test
   git config --file "$GIT_CONFIG_GLOBAL" commit.gpgsign false
   export AGENT_SLOT_DEV=$T AGENT_SLOT_EXTRA_PRIMES=
-  # agent-slot pins its own PATH, which holds no Linuxbrew, so the JSON tool is named outright.
-  AGENT_SLOT_JQ=$(command -v jaq || command -v jq)
-  export AGENT_SLOT_JQ
 }
 
 # needs_agent_slot: skips a test that reaches agent-slot's libraries where its checkout is absent.
