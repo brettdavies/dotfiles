@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
 # The Linux server's scheduled jobs: the vault agent-workspace sync and its health check, the GitHub stars sync, the
-# daily brew and uv tool upgrades, and the save of the operator's own Rex tabs. They run as systemd user timers shipped
-# in shared stow packages, so every unit carries ConditionHost=bigdaddy: stow-deploy restarts every timer a package
-# ships on each Linux deploy, and `restart` starts a timer whether or not it was enabled.
+# daily brew and uv tool upgrades, the save of the operator's own Rex tabs, the daily NVIDIA check, and the daily watch
+# for the 620-server NVIDIA driver. They run as systemd user timers shipped in shared stow packages, so every unit
+# carries ConditionHost=bigdaddy: stow-deploy restarts every timer a package ships on each Linux deploy, and `restart`
+# starts a timer whether or not it was enabled.
 # scripts/host-jobs-enable.sh enables them on that host and retires the crontab lines they replace. The same script
 # enables the host's long-running user services: the Rex server that keeps the account's tabs up with no client
 # connected.
@@ -24,6 +25,8 @@ HOST_JOBS=(
   "$LOCAL_UNITS/uv-tools-upgrade"
   "$LOCAL_UNITS/skill-listing-refresh"
   "$LOCAL_UNITS/rexurrect-save"
+  "$LOCAL_UNITS/nvidia-gpu-verify"
+  "$LOCAL_UNITS/nvidia-lts-watch"
 )
 SAVE="$LOCAL_UNITS/rexurrect-save"
 
@@ -174,6 +177,21 @@ EOF
   for unit in github-stars github-stars-clone; do
     grep -qx 'EnvironmentFile=-%h/.config/github-stars/env' "$LOCAL_UNITS/$unit.service" || { echo "$unit.service"; return 1; }
   done
+}
+
+@test "the NVIDIA check runs daily, is bounded, and may set its unit's status text for the failed-units notice" {
+  local unit="$LOCAL_UNITS/nvidia-gpu-verify"
+  [ "$(_unit_key "$unit.service" Service ExecStart)" = '%h/.local/bin/nvidia-gpu-verify' ]
+  [ "$(_unit_key "$unit.service" Service NotifyAccess)" = all ]
+  [ "$(_unit_key "$unit.service" Service TimeoutStartSec)" = 5min ]
+  [ "$(_unit_key "$unit.timer" Timer OnCalendar)" = daily ]
+}
+
+@test "the NVIDIA LTS watch runs daily and may set its unit's status text for the failed-units notice" {
+  local unit="$LOCAL_UNITS/nvidia-lts-watch"
+  [ "$(_unit_key "$unit.service" Service ExecStart)" = '%h/.local/bin/nvidia-lts-watch' ]
+  [ "$(_unit_key "$unit.service" Service NotifyAccess)" = all ]
+  [ "$(_unit_key "$unit.timer" Timer OnCalendar)" = daily ]
 }
 
 # --- the Rex server -----------------------------------------------------------
