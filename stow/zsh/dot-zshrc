@@ -253,10 +253,6 @@ fi
 # Added by Antigravity
 export PATH="$HOME/.antigravity/antigravity/bin:$PATH"
 
-# 1Password shell plugins: `op plugin init` writes a wrapper for each plugin here.
-# Only a host with the 1Password desktop app integration has the file.
-[[ -f "$HOME/.config/op/plugins.sh" ]] && source "$HOME/.config/op/plugins.sh"
-
 # rexurrect's recorder keeps each Rex block's last command for a restore. scripts/rexurrect-deploy.sh installs it at
 # this path on the Linux server. A host without it there records no last command, and it records nothing outside a Rex
 # block.
