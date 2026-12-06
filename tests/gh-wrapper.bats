@@ -11,16 +11,23 @@ WRAPPER="$BATS_TEST_DIRNAME/../stow/gh/dot-local/bin/gh"
 # into the run.
 #
 # The alias, and the fake real gh each test puts behind it, are the same for every
-# test and read-only, so they are written once: real/ records that it ran,
-# real-prs/ is _fake_gh_with_prs's. Each test keeps its marker and PR bases under
+# test and read-only, so they are written once: one-remote/ and two-remote/ are the
+# checkouts a stack merge runs from, real/ records that it ran,
+# real-prs/ is _fake_gh_with_prs's, real-stacks/ is _fake_gh_with_stacks's. Each test keeps its marker and PR bases under
 # its own BATS_TEST_TMPDIR.
 setup_file() {
   local d=$BATS_FILE_TMPDIR
-  mkdir -p "$d/alias" "$d/real" "$d/real-prs"
+  mkdir -p "$d/alias" "$d/real" "$d/real-prs" "$d/real-stacks" "$d/one-remote" "$d/two-remote"
+  git -C "$d/one-remote" init -q
+  git -C "$d/one-remote" remote add origin https://github.com/local/here.git
+  git -C "$d/two-remote" init -q
+  git -C "$d/two-remote" remote add origin https://github.com/local/here.git
+  git -C "$d/two-remote" remote add upstream https://github.com/other/there.git
   ln -s "$WRAPPER" "$d/alias/gh"
   printf '%s\n' '#!/usr/bin/env bash' 'touch "${FAKE_GH_MARKER:?}"' 'echo "fake real gh"' >"$d/real/gh"
   _write_fake_gh_with_prs "$d/real-prs/gh"
-  chmod 555 "$d/real/gh" "$d/real-prs/gh"
+  _write_fake_gh_with_stacks "$d/real-stacks/gh"
+  chmod 555 "$d/real/gh" "$d/real-prs/gh" "$d/real-stacks/gh"
 }
 
 setup() {
@@ -173,12 +180,27 @@ _pr_base() {
   printf '%s\n' "$3" >"$TMP/prs/$1/$2"
 }
 
+# The body a test hands the wrapper on stdin: GH_STDIN_PIPE's text, or the file
+# GH_STDIN_FILE names, through a pipe either way, since a pipe is what a caller's
+# stdin usually is and a read of it cannot be repeated.
+_gh_stdin() {
+  if [[ -n ${GH_STDIN_PIPE+set} ]]; then
+    printf '%s\n' "$GH_STDIN_PIPE"
+  else
+    cat "${GH_STDIN_FILE:-/dev/null}"
+  fi
+}
+
 # Prepending the fake is enough: the wrapper stops at the first gh that is not
-# itself, and a merge command line never reads the PR freeze file under HOME.
+# itself, and a merge command line never reads the PR freeze file under HOME. gh's
+# config directory is an empty one of the test's own, so the host's aliases never
+# reach it.
 _gh() {
   gh_status=0
-  gh_output=$(env PATH="$ALIAS:$REAL:$PATH" "$WRAPPER" "$@" 2>&1) || gh_status=$?
-  echo "gh $*: status=$gh_status output=$gh_output"
+  gh_output=$(cd "${GH_CWD:-$BATS_FILE_TMPDIR/one-remote}" && _gh_stdin | env PATH="${GH_PATH_PREFIX:+$GH_PATH_PREFIX:}$ALIAS:$REAL:$PATH" \
+    GH_PR_FREEZE_FILE="${GH_PR_FREEZE_FILE:-$TMP/no-freeze.txt}" GH_CONFIG_DIR="${GH_CONFIG_DIR-$TMP/gh-config}" \
+    "${GH_CMD:-$WRAPPER}" "$@" 2>&1) || gh_status=$?
+  echo "${GH_CMD:-gh} $*: status=$gh_status output=$gh_output"
 }
 
 _assert_refused() {
@@ -422,6 +444,799 @@ _expect_guard_reads_46_here() {
   _assert_forwarded_verbatim pr comment 46 --body merge
   _gh pr --body merge comment 46
   _assert_forwarded_verbatim pr --body merge comment 46
+}
+
+# ---------------------------------------------------------------------------
+# Refusal text
+# ---------------------------------------------------------------------------
+
+@test "merge refusals say that Brett merges into main or master in the GitHub web UI" {
+  _fake_gh_with_prs
+  _pr_base local/here 46 main
+  _gh pr merge 46
+  _assert_refused "merging into main"
+  [[ "$gh_output" == *"Brett merges"*"GitHub web UI"* ]]
+  [[ "$gh_output" != *"Ask the human"* ]]
+  _gh pr merge --flag-from-a-later-gh 46
+  _assert_refused "--flag-from-a-later-gh"
+  [[ "$gh_output" == *"GitHub web UI"* ]]
+  [[ "$gh_output" == *"gh pr merge <number> -R <owner>/<repo>"* ]]
+  _gh pr merge 47
+  _assert_refused "cannot determine"
+  [[ "$gh_output" == *"GitHub web UI"* ]]
+  [[ "$gh_output" != *"ask the human"* ]]
+}
+
+# ---------------------------------------------------------------------------
+# Stack merge
+# ---------------------------------------------------------------------------
+
+# A fake real gh for the stack lookups, answering as gh does: `api
+# repos/{owner}/{repo}/stacks...` reads a body from $TMP/api/<repo>/<key> and
+# filters it with the --jq the wrapper passed, a missing body is GitHub's 404
+# (the JSON body on stdout, `gh: Not Found (HTTP 404)` on stderr, status 1), and
+# <key>.error is a 500. Each lookup is logged to $TMP/lookups and writes the
+# update notice to stderr. Any other call is the command being guarded: it is
+# recorded in the marker, with the stdin it was handed in $TMP/stdin-seen.
+_write_fake_gh_with_stacks() {
+  cat >"$1" <<'EOF'
+#!/usr/bin/env bash
+jq_bin=$(command -v jaq || command -v jq)
+if [[ ${1:-} == api && ${2:-} =~ ^repos/[^/]+/[^/]+/stacks ]]; then
+  [[ $2 =~ ^repos/([^/]+/[^/]+)/(.+)$ ]] || exit 2
+  repo=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
+  [[ $repo == '{owner}/{repo}' ]] && repo=${GH_REPO:-local/here}
+  dir=$TMP/api/${repo//\//_} key=${rest//[\/?=]/_}
+  printf 'api %s\n' "$2" >>"$TMP/lookups"
+  echo "A new release of gh is available" >&2
+  if [[ -e $dir/$key.error ]]; then
+    echo '{"message":"Server Error","status":"500"}'
+    echo "gh: Server Error (HTTP 500)" >&2
+    exit 1
+  fi
+  if [[ ! -e $dir/$key ]]; then
+    echo '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}'
+    echo "gh: Not Found (HTTP 404)" >&2
+    exit 1
+  fi
+  filter=''
+  for ((i = 3; i < $#; i++)); do
+    [[ ${!i} == --jq ]] && filter=${*:i+1:1}
+  done
+  exec "$jq_bin" -r "$filter" <"$dir/$key"
+fi
+printf '%s\n' "$*" >>"${FAKE_GH_MARKER:?}"
+[ -t 0 ] || cat >"$TMP/stdin-seen"
+exit 0
+EOF
+}
+
+_fake_gh_with_stacks() {
+  command -v jaq >/dev/null || command -v jq >/dev/null || skip "neither jaq nor jq installed"
+  REAL="$BATS_FILE_TMPDIR/real-stacks"
+  export TMP
+}
+
+# A body for repository $1 and key $2, where the key is the endpoint under
+# repos/<owner>/<repo>/ with each / ? = written as _.
+_stack_api() {
+  mkdir -p "$TMP/api/${1//\//_}"
+  printf '%s\n' "$3" >"$TMP/api/${1//\//_}/$2"
+}
+
+_stack_api_error() {
+  mkdir -p "$TMP/api/${1//\//_}"
+  : >"$TMP/api/${1//\//_}/$2.error"
+}
+
+_stack_by_number() {
+  _stack_api "$1" "stacks_$2" "{\"number\":$2,\"base\":{\"ref\":\"$3\"},\"open\":true}"
+}
+
+_stacks_of_pr() {
+  _stack_api "$1" "stacks_pull_request_$2" "[{\"number\":9,\"base\":{\"ref\":\"$3\"},\"open\":true}]"
+}
+
+_assert_lookups() {
+  [ "$(cat "$TMP/lookups")" = "$1" ]
+}
+
+_assert_no_lookups() {
+  [ ! -e "$TMP/lookups" ]
+}
+
+@test "stack merge into a dev stack is forwarded untouched after one lookup" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 dev
+  _gh stack merge 7 --squash --yes
+  _assert_forwarded_verbatim stack merge 7 --squash --yes
+  _assert_lookups 'api repos/{owner}/{repo}/stacks/7'
+}
+
+@test "stack merge refuses a stack whose trunk is main" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 main
+  _gh stack merge 7 --squash --yes
+  _assert_refused "merging into main"
+  [[ "$gh_output" == *"Brett merges"*"GitHub web UI"* ]]
+}
+
+@test "stack merge refuses a stack whose trunk is master" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 master
+  _gh stack merge 7 --squash --yes
+  _assert_refused "merging into master"
+}
+
+@test "stack merge reads a number as a pull request when no stack has it, and refuses main" {
+  _fake_gh_with_stacks
+  _stacks_of_pr local/here 42 main
+  _gh stack merge 42 --squash --yes
+  _assert_refused "merging into main"
+  _assert_lookups $'api repos/{owner}/{repo}/stacks/42\napi repos/{owner}/{repo}/stacks?pull_request=42'
+}
+
+@test "stack merge reads a number as a pull request when no stack has it, and forwards dev" {
+  _fake_gh_with_stacks
+  _stacks_of_pr local/here 42 dev
+  _gh stack merge 42 --squash --yes
+  _assert_forwarded_verbatim stack merge 42 --squash --yes
+  _assert_lookups $'api repos/{owner}/{repo}/stacks/42\napi repos/{owner}/{repo}/stacks?pull_request=42'
+}
+
+@test "stack merge takes the trunk from the stack, never from a mid-stack pull request's own base" {
+  _fake_gh_with_stacks
+  _pr_base local/here 42 feat/parent-branch
+  _stacks_of_pr local/here 42 main
+  _gh stack merge 42 --squash --yes
+  _assert_refused "merging into main"
+}
+
+@test "stack merge reads a stack number before a pull request of the same number" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 main
+  _stacks_of_pr local/here 7 dev
+  _gh stack merge 7 --yes
+  _assert_refused "merging into main"
+  _assert_lookups 'api repos/{owner}/{repo}/stacks/7'
+}
+
+@test "stack merge fails closed on a server error for the stack, and never falls through to the pull request" {
+  _fake_gh_with_stacks
+  _stack_api_error local/here stacks_7
+  _stacks_of_pr local/here 7 dev
+  _gh stack merge 7 --squash --yes
+  _assert_refused "cannot determine"
+  [[ "$gh_output" == *"gh: Server Error (HTTP 500)"* ]]
+  _assert_lookups 'api repos/{owner}/{repo}/stacks/7'
+}
+
+@test "stack merge fails closed on a server error for the pull request lookup" {
+  _fake_gh_with_stacks
+  _stack_api_error local/here stacks_pull_request_7
+  _gh stack merge 7 --yes
+  _assert_refused "cannot determine"
+}
+
+@test "stack merge fails closed when no stack and no pull request answers" {
+  _fake_gh_with_stacks
+  _gh stack merge 7 --yes
+  _assert_refused "cannot determine"
+}
+
+@test "stack merge fails closed when the pull request lookup answers with no stack" {
+  _fake_gh_with_stacks
+  _stack_api local/here stacks_pull_request_7 '[]'
+  _gh stack merge 7 --yes
+  _assert_refused "cannot determine"
+}
+
+@test "stack merge refuses when any stack of the pull request is on main" {
+  _fake_gh_with_stacks
+  _stack_api local/here stacks_pull_request_7 '[{"number":3,"base":{"ref":"dev"}},{"number":4,"base":{"ref":"main"}}]'
+  _gh stack merge 7 --yes
+  _assert_refused "merging into main"
+}
+
+@test "stack merge reads the repository from GH_REPO" {
+  _fake_gh_with_stacks
+  _stack_by_number other/there 7 main
+  _stack_by_number local/here 7 dev
+  GH_REPO=other/there _gh stack merge 7 --squash --yes
+  _assert_refused "merging into main"
+  rm -f "$TMP/lookups"
+  _stack_by_number other/there 7 dev
+  _stack_by_number local/here 7 main
+  GH_REPO=other/there _gh stack merge 7 --squash --yes
+  _assert_forwarded_verbatim stack merge 7 --squash --yes
+}
+
+@test "stack merge with no number is refused, and asks for the top PR" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 dev
+  _gh stack merge --squash --yes
+  _assert_refused "names no stack or pull request"
+  [[ "$gh_output" == *"GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"* ]]
+  [[ "$gh_output" == *"GitHub web UI"* ]]
+  _gh stack merge
+  _assert_refused "names no stack or pull request"
+  _assert_no_lookups
+}
+
+@test "stack merge with only flags and their values is read as no number" {
+  _fake_gh_with_stacks
+  _gh stack merge --merge-method squash -y
+  _assert_refused "names no stack or pull request"
+  _assert_no_lookups
+}
+
+@test "stack merge from a clone with more than one remote is refused while GH_REPO is unset" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 dev
+  GH_CWD=$BATS_FILE_TMPDIR/two-remote _gh stack merge 7 --squash --yes
+  _assert_refused "more than one remote"
+  [[ "$gh_output" == *"GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"* ]]
+  [[ "$gh_output" == *"GitHub web UI"* ]]
+  _assert_no_lookups
+}
+
+@test "stack merge from a clone with more than one remote reads the repository from GH_REPO" {
+  _fake_gh_with_stacks
+  _stack_by_number other/there 7 main
+  _stack_by_number local/here 7 dev
+  GH_CWD=$BATS_FILE_TMPDIR/two-remote GH_REPO=other/there _gh stack merge 7 --squash --yes
+  _assert_refused "merging into main"
+  rm -f "$TMP/lookups"
+  _stack_by_number other/there 7 dev
+  GH_CWD=$BATS_FILE_TMPDIR/two-remote GH_REPO=other/there _gh stack merge 7 --squash --yes
+  _assert_forwarded_verbatim stack merge 7 --squash --yes
+}
+
+@test "stack merge from a clone with one remote needs no GH_REPO" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 dev
+  _gh stack merge 7 --squash --yes
+  _assert_forwarded_verbatim stack merge 7 --squash --yes
+}
+
+@test "stack merge help runs from a clone with more than one remote" {
+  _fake_gh_with_stacks
+  GH_CWD=$BATS_FILE_TMPDIR/two-remote _gh stack merge --help
+  _assert_forwarded_verbatim stack merge --help
+  _assert_no_lookups
+}
+
+@test "stack merge is read when it runs through gh extension exec, ext exec, or extensions exec" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 main
+  local word
+  for word in extension ext extensions; do
+    _gh "$word" exec stack merge 7 --squash --yes
+    _assert_refused "merging into main"
+  done
+  _gh extension exec stack merge --squash 7
+  _assert_refused "merging into main"
+  _gh extension exec stack merge --yes
+  _assert_refused "names no stack or pull request"
+  _stack_by_number local/here 7 dev
+  _gh extension exec stack merge 7 --squash --yes
+  _assert_forwarded_verbatim extension exec stack merge 7 --squash --yes
+}
+
+@test "stack merge through gh extension exec lets help, other subcommands, and other extensions through" {
+  _fake_gh_with_stacks
+  _gh extension exec stack merge --help
+  _assert_forwarded_verbatim extension exec stack merge --help
+  _gh extension exec stack view --short
+  _assert_forwarded_verbatim extension exec stack view --short
+  _gh extension exec other merge 7
+  _assert_forwarded_verbatim extension exec other merge 7
+  _gh extension install github/gh-stack
+  _assert_forwarded_verbatim extension install github/gh-stack
+  _gh extension list
+  _assert_forwarded_verbatim extension list
+  _assert_no_lookups
+}
+
+@test "stack merge is read when a stub alias runs gh stack" {
+  _fake_gh_with_stacks
+  mkdir -p "$TMP/stubs"
+  printf '%s\n' '#!/bin/sh' 'exec gh stack "$@"' >"$TMP/stubs/land"
+  chmod +x "$TMP/stubs/land"
+  _stack_by_number local/here 7 main
+  GH_PATH_PREFIX=$TMP/stubs GH_CMD=land _gh merge 7 --squash --yes
+  _assert_refused "merging into main"
+}
+
+@test "stack merge lets help through with no lookup" {
+  _fake_gh_with_stacks
+  _gh stack merge --help
+  _assert_forwarded_verbatim stack merge --help
+  _gh stack merge 7 -h
+  _assert_forwarded_verbatim stack merge 7 -h
+  _gh stack merge -yh
+  _assert_forwarded_verbatim stack merge -yh
+  _assert_no_lookups
+}
+
+@test "stack merge does not read --help as help when it is the value of --merge-method" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 main
+  _gh stack merge 7 --merge-method --help
+  _assert_refused "merging into main"
+}
+
+@test "stack merge does not take the value of --merge-method for the number" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 main
+  _gh stack merge --merge-method squash 7
+  _assert_refused "merging into main"
+  _gh stack merge --merge-method=squash 7
+  _assert_refused "merging into main"
+  _stack_by_number local/here 7 dev
+  _gh stack merge --merge-method squash 7
+  _assert_forwarded_verbatim stack merge --merge-method squash 7
+}
+
+@test "stack merge reads the number after flags and after --" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 main
+  _gh stack merge --squash --yes 7
+  _assert_refused "merging into main"
+  _gh stack merge -y -- 7
+  _assert_refused "merging into main"
+}
+
+@test "stack merge fails closed on a flag it does not know" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 dev
+  _gh stack merge 7 --flag-from-a-later-gh
+  _assert_refused "--flag-from-a-later-gh"
+  [[ "$gh_output" == *"GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"* ]]
+  _gh stack merge 7 -R other/there
+  _assert_refused "-R"
+  _gh stack merge 7 -yz
+  _assert_refused "-yz"
+  _assert_no_lookups
+}
+
+@test "stack merge fails closed on more than one number" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 dev
+  _stack_by_number local/here 8 main
+  _gh stack merge 7 8
+  _assert_refused "8"
+  _assert_no_lookups
+}
+
+@test "stack merge fails closed on a number it does not read as gh-stack does" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 dev
+  local arg
+  for arg in +7 007 abc 7x -7 0; do
+    _gh stack merge -- "$arg"
+    _assert_refused "$arg"
+  done
+  _assert_no_lookups
+}
+
+@test "stack merge finds the number when a flag before stack swallows it" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 main
+  _gh --squash 7 stack merge
+  _assert_refused "merging into main"
+  _gh stack --squash 7 merge
+  _assert_refused "merging into main"
+}
+
+@test "stack merge leaves --version before stack to gh, which reads stack as its value" {
+  _fake_gh_with_stacks
+  _gh --version stack merge 7
+  _assert_forwarded_verbatim --version stack merge 7
+  _assert_no_lookups
+}
+
+@test "stack merge ignores a stack subcommand that is not merge" {
+  _fake_gh_with_stacks
+  _gh stack view --short
+  _assert_forwarded_verbatim stack view --short
+  _gh stack submit --auto
+  _assert_forwarded_verbatim stack submit --auto
+  _gh stack sync
+  _assert_forwarded_verbatim stack sync
+  _assert_no_lookups
+}
+
+@test "stack merge ignores a command line that only mentions stack merge" {
+  _fake_gh_with_stacks
+  _gh issue comment 5 --body 'gh stack merge 7'
+  _assert_forwarded_verbatim issue comment 5 --body 'gh stack merge 7'
+  _gh pr comment 5 --body merge
+  _assert_forwarded_verbatim pr comment 5 --body merge
+  _assert_no_lookups
+}
+
+# ---------------------------------------------------------------------------
+# gh api calls that merge
+# ---------------------------------------------------------------------------
+
+_expect_api_merge_refused() {
+  _fake_gh_with_stacks
+  _gh api "$@"
+  _assert_refused "gh api"
+  [[ "$gh_output" == *"Brett merges"*"GitHub web UI"* ]]
+  [[ "$gh_output" == *"gh pr merge"* ]]
+  _assert_no_lookups
+}
+
+_expect_api_forwarded() {
+  _fake_gh_with_stacks
+  _gh api "$@"
+  _assert_forwarded_verbatim api "$@"
+}
+
+@test "api merge: PUT to a pull request's merge endpoint is refused whatever the base" {
+  _expect_api_merge_refused -X PUT repos/o/r/pulls/5/merge
+}
+
+@test "api merge: the method may be --method, --method=, -X, or -XPUT" {
+  _expect_api_merge_refused --method PUT repos/o/r/pulls/5/merge
+  _expect_api_merge_refused --method=PUT repos/o/r/pulls/5/merge
+  _expect_api_merge_refused repos/o/r/pulls/5/merge -X PUT
+  _expect_api_merge_refused -XPUT repos/o/r/pulls/5/merge
+  _expect_api_merge_refused -X put repos/o/r/pulls/5/merge
+}
+
+@test "api merge: a field with no method is a POST, and so a merge" {
+  _expect_api_merge_refused repos/o/r/pulls/5/merge -f merge_method=squash
+  _expect_api_merge_refused repos/o/r/pulls/5/merge -F merge_method=squash
+  _expect_api_merge_refused repos/o/r/pulls/5/merge --field merge_method=squash
+  _expect_api_merge_refused repos/o/r/pulls/5/merge --input /dev/null
+}
+
+@test "api merge: the merge-async endpoint is refused" {
+  _expect_api_merge_refused -X POST repos/o/r/pulls/5/merge-async
+  _expect_api_merge_refused repos/o/r/pulls/5/merge-async -f merge_method=squash
+}
+
+@test "api merge: a leading slash, a full URL, a placeholder, a query, and a trailing slash are read as the endpoint" {
+  _expect_api_merge_refused -X PUT /repos/o/r/pulls/5/merge
+  _expect_api_merge_refused -X PUT https://api.github.com/repos/o/r/pulls/5/merge
+  _expect_api_merge_refused -X PUT 'repos/{owner}/{repo}/pulls/5/merge'
+  _expect_api_merge_refused -X PUT 'repos/o/r/pulls/5/merge?x=1'
+  _expect_api_merge_refused -X PUT repos/o/r/pulls/5/merge/
+}
+
+@test "api merge: a read of the merge endpoint is forwarded" {
+  _expect_api_forwarded repos/o/r/pulls/5/merge
+  _expect_api_forwarded -X GET repos/o/r/pulls/5/merge
+  _expect_api_forwarded --method=get repos/o/r/pulls/5/merge
+  _expect_api_forwarded -X HEAD repos/o/r/pulls/5/merge
+}
+
+@test "api merge: other pull request endpoints are forwarded" {
+  _expect_api_forwarded -X PATCH repos/o/r/pulls/5 -f state=closed
+  _expect_api_forwarded -X POST repos/o/r/pulls/5/comments -f body=hello
+  _expect_api_forwarded -X PUT repos/o/r/pulls/5/update-branch
+  _expect_api_forwarded -X PUT repos/o/r/pulls/5/merge-requests-note
+  _expect_api_forwarded repos/o/r/pulls/5/reviews
+}
+
+@test "api merge: text that only names the endpoint is forwarded" {
+  _expect_api_forwarded -X POST repos/o/r/issues/5/comments -f body=repos/o/r/pulls/5/merge
+  _expect_api_forwarded -X POST repos/o/r/issues/5/comments -f body='the PUT to pulls/5/merge failed'
+}
+
+@test "api merge: a GraphQL mergePullRequest mutation is refused" {
+  _expect_api_merge_refused graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'
+}
+
+@test "api merge: GraphQL auto-merge and enqueue mutations are refused" {
+  _expect_api_merge_refused graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: "x"}) { clientMutationId } }'
+  _expect_api_merge_refused graphql -f query='mutation { enqueuePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'
+}
+
+@test "api merge: GraphQL is read from /graphql and a full URL too" {
+  _expect_api_merge_refused /graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'
+  _expect_api_merge_refused https://api.github.com/graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'
+}
+
+@test "api merge: a GraphQL mutation read from --input FILE is refused" {
+  printf '%s\n' '{"query":"mutation { mergePullRequest(input: {}) { clientMutationId } }"}' >"$TMP/m.json"
+  _expect_api_merge_refused graphql --input "$TMP/m.json"
+  _expect_api_merge_refused graphql --input="$TMP/m.json"
+}
+
+@test "api merge: a GraphQL mutation read from -F query=@FILE is refused" {
+  printf '%s\n' 'mutation { enqueuePullRequest(input: {}) { clientMutationId } }' >"$TMP/m.graphql"
+  _expect_api_merge_refused graphql -F "query=@$TMP/m.graphql"
+  _expect_api_merge_refused graphql -F "query=@$TMP/m.graphql" -f x=1
+  _expect_api_merge_refused graphql --field "query=@$TMP/m.graphql"
+  _expect_api_merge_refused graphql --field="query=@$TMP/m.graphql"
+  _expect_api_merge_refused graphql "-Fquery=@$TMP/m.graphql"
+}
+
+@test "api merge: a GraphQL mutation read from stdin by --input - is refused" {
+  printf '%s\n' '{"query":"mutation { mergePullRequest(input: {}) { clientMutationId } }"}' >"$TMP/stdin.json"
+  GH_STDIN_FILE="$TMP/stdin.json" _expect_api_merge_refused graphql --input -
+}
+
+@test "api merge: a GraphQL mutation read from stdin by -F query=@- is refused" {
+  printf '%s\n' 'mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }' >"$TMP/stdin.graphql"
+  GH_STDIN_FILE="$TMP/stdin.graphql" _expect_api_merge_refused graphql -F 'query=@-'
+}
+
+@test "api merge: a GraphQL query is forwarded, and stdin reaches gh intact" {
+  _fake_gh_with_stacks
+  printf '%s\n' '{"query":"query { viewer { login } }"}' >"$TMP/stdin.json"
+  GH_STDIN_FILE="$TMP/stdin.json" _gh api graphql --input -
+  _assert_forwarded_verbatim api graphql --input -
+  [ "$(cat "$TMP/stdin-seen")" = "$(cat "$TMP/stdin.json")" ]
+  _gh api graphql -f query='{ viewer { login } }'
+  _assert_forwarded_verbatim api graphql -f query='{ viewer { login } }'
+  printf '%s\n' 'query { viewer { login } }' >"$TMP/q.graphql"
+  _gh api graphql -F "query=@$TMP/q.graphql"
+  _assert_forwarded_verbatim api graphql -F "query=@$TMP/q.graphql"
+}
+
+@test "api merge: a GraphQL mutation name outside a GraphQL call is forwarded" {
+  _expect_api_forwarded -X POST repos/o/r/issues/5/comments -f body='mergePullRequest failed'
+  printf '%s\n' 'mergePullRequest' >"$TMP/note.txt"
+  _expect_api_forwarded -X POST repos/o/r/issues/5/comments -F "body=@$TMP/note.txt"
+}
+
+@test "api merge: stdin of a call that is not GraphQL is handed on byte for byte" {
+  _fake_gh_with_stacks
+  printf 'a\0b\n\n\n' >"$TMP/stdin.bin"
+  GH_STDIN_FILE="$TMP/stdin.bin" _gh api -X PUT repos/o/r/contents/x --input -
+  _assert_forwarded_verbatim api -X PUT repos/o/r/contents/x --input -
+  cmp "$TMP/stdin.bin" "$TMP/stdin-seen"
+}
+
+@test "api merge: a short-flag bundle that opens with -i hides neither the method nor the body file" {
+  printf '%s\n' 'mutation { mergePullRequest(input: {}) { clientMutationId } }' >"$TMP/m.graphql"
+  _expect_api_merge_refused -iXPUT repos/o/r/pulls/5/merge
+  _expect_api_merge_refused -iX PUT repos/o/r/pulls/5/merge
+  _expect_api_merge_refused -iiXPUT repos/o/r/pulls/5/merge
+  _expect_api_merge_refused graphql -iF "query=@$TMP/m.graphql"
+  _expect_api_merge_refused graphql "-iFquery=@$TMP/m.graphql"
+  _expect_api_forwarded -iX GET repos/o/r/pulls/5/merge
+  _expect_api_forwarded -i repos/o/r/pulls/5/merge
+}
+
+@test "api merge: -X=METHOD and -F=name=@FILE are read as pflag reads them" {
+  printf '%s\n' 'mutation { mergePullRequest(input: {}) { clientMutationId } }' >"$TMP/m.graphql"
+  _expect_api_merge_refused -X=PUT repos/o/r/pulls/5/merge
+  _expect_api_merge_refused graphql "-F=query=@$TMP/m.graphql"
+  _expect_api_forwarded -X=GET repos/o/r/pulls/5/merge
+}
+
+@test "api merge: GraphQL is read from an endpoint with a query, a fragment, or a trailing slash" {
+  printf '%s\n' 'mutation { mergePullRequest(input: {}) { clientMutationId } }' >"$TMP/m.graphql"
+  local ep
+  for ep in 'graphql?x=1' '/graphql#x' 'https://api.github.com/graphql?x=1' 'graphql/' 'graphql?x=1#y'; do
+    _expect_api_merge_refused "$ep" -F "query=@$TMP/m.graphql"
+  done
+}
+
+@test "api merge: repositories/<id>, a fragment, and a GHES prefix are read as the merge endpoint" {
+  _expect_api_merge_refused -X PUT repositories/123/pulls/5/merge
+  _expect_api_merge_refused -X PUT 'repos/o/r/pulls/5/merge#x'
+  _expect_api_merge_refused -X PUT 'repos/o/r/pulls/5/merge?x=1#y'
+  _expect_api_merge_refused -X PUT https://ghe.example.com/api/v3/repos/o/r/pulls/5/merge
+  _expect_api_merge_refused -X PUT repositories/123/pulls/5/merge-async
+}
+
+@test "api merge: a URL that is only a field value is not the endpoint" {
+  _expect_api_forwarded -X POST repos/o/r/issues/5/comments -f body=https://api.github.com/repos/o/r/pulls/5/merge
+  _expect_api_forwarded -X POST repos/o/r/issues/5/comments --raw-field body=/repos/o/r/pulls/5/merge
+  _expect_api_forwarded -X POST repos/o/r/issues/5/comments -H 'X-Note: /repos/o/r/pulls/5/merge' -f body=x
+}
+
+@test "api merge: a branch merge by REST or GraphQL is refused too" {
+  _expect_api_merge_refused -X POST repos/o/r/merges -f base=main -f head=feat
+  _expect_api_merge_refused repos/o/r/merges -f base=main -f head=feat
+  _expect_api_merge_refused -X POST repositories/123/merges
+  _expect_api_merge_refused graphql -f query='mutation { mergeBranch(input: {}) { clientMutationId } }'
+  _expect_api_forwarded repos/o/r/compare/main...feat
+  _expect_api_forwarded repos/o/r/branches/main
+  _expect_api_forwarded repos/o/r/merge-base/main...feat
+}
+
+@test "api merge: a GraphQL body read from /dev/stdin reaches gh intact, and is read for a merge" {
+  _fake_gh_with_stacks
+  GH_STDIN_PIPE='{"query":"query { viewer { login } }"}' _gh api graphql --input /dev/stdin
+  _assert_forwarded_verbatim api graphql --input /dev/stdin
+  [ "$(cat "$TMP/stdin-seen")" = '{"query":"query { viewer { login } }"}' ]
+  GH_STDIN_PIPE='query { viewer { login } }' _gh api graphql -F query=@/dev/stdin
+  _assert_forwarded_verbatim api graphql -F query=@/dev/stdin
+  [ "$(cat "$TMP/stdin-seen")" = 'query { viewer { login } }' ]
+  GH_STDIN_PIPE='{"query":"mutation { mergePullRequest(input: {}) { x } }"}' _expect_api_merge_refused graphql --input /dev/stdin
+  GH_STDIN_PIPE='{"query":"mutation { mergePullRequest(input: {}) { x } }"}' _expect_api_merge_refused graphql --input /dev/fd/0
+}
+
+@test "api merge: a GraphQL body in a pipe or a process substitution is refused unread" {
+  _fake_gh_with_stacks
+  mkfifo "$TMP/body.fifo"
+  _gh api graphql --input "$TMP/body.fifo"
+  _assert_refused "a pipe"
+  [[ "$gh_output" == *"--input -"* ]]
+  _gh api graphql --input <(printf '%s\n' '{"query":"query { viewer { login } }"}')
+  _assert_refused "a pipe"
+  _gh api graphql -F "query=@$TMP/body.fifo"
+  _assert_refused "a pipe"
+}
+
+@test "api merge: flags before api, which gh hands to the api command, do not hide the call" {
+  _fake_gh_with_stacks
+  _gh -X PUT api repos/o/r/pulls/5/merge
+  _assert_refused "gh api"
+  _gh --method=PUT api repos/o/r/pulls/5/merge
+  _assert_refused "gh api"
+  _gh -f 'query=mutation { mergePullRequest(input: {}) { clientMutationId } }' api graphql
+  _assert_refused "gh api"
+  _gh -X GET api repos/o/r/pulls/5/merge
+  _assert_forwarded_verbatim -X GET api repos/o/r/pulls/5/merge
+}
+
+@test "api merge: a body file named like a grep option is read, not taken for an option" {
+  _fake_gh_with_stacks
+  mkdir -p "$TMP/dashes"
+  printf '%s\n' 'mutation { mergePullRequest(input: {}) { clientMutationId } }' >"$TMP/dashes/-v"
+  GH_CWD="$TMP/dashes" _gh api graphql --input -v
+  _assert_refused "gh api"
+  GH_CWD="$TMP/dashes" _gh api graphql -F query=@-v
+  _assert_refused "gh api"
+}
+
+# ---------------------------------------------------------------------------
+# gh aliases
+# ---------------------------------------------------------------------------
+
+_gh_aliases() {
+  mkdir -p "$TMP/gh-config"
+  printf '%s\n' 'version: "1"' 'aliases:' "$@" 'editor: vim' >"$TMP/gh-config/config.yml"
+}
+
+@test "alias: a key whose expansion names no merge, api, shell, or placeholder runs as before" {
+  _fake_gh_with_stacks
+  _gh_aliases '    co: pr checkout'
+  _gh co 5
+  _assert_forwarded_verbatim co 5
+  _gh_aliases "    co: 'pr checkout'" '    p: pr'
+  _gh co 5 --force
+  _assert_forwarded_verbatim co 5 --force
+  _gh p view 5
+  _assert_forwarded_verbatim p view 5
+}
+
+@test "alias: a call whose first word is no alias is untouched, and so is a missing config" {
+  _fake_gh_with_stacks
+  _gh_aliases '    pm: pr merge'
+  _gh pr view 5
+  _assert_forwarded_verbatim pr view 5
+  rm -f "$TMP/gh-config/config.yml"
+  _gh co 5
+  _assert_forwarded_verbatim co 5
+}
+
+@test "alias: with no config.yml at all, every call passes" {
+  _fake_gh_with_stacks
+  [ ! -e "$TMP/gh-config" ]
+  _gh pr view 5
+  _assert_forwarded_verbatim pr view 5
+  _gh co 5
+  _assert_forwarded_verbatim co 5
+  mkdir -p "$TMP/gh-config"
+  _gh pr view 5
+  _assert_forwarded_verbatim pr view 5
+}
+
+@test "alias: an expansion that is a merge is refused, naming the expansion and the plain command" {
+  _fake_gh_with_stacks
+  _gh_aliases '    pm: pr merge'
+  _gh pm 46 -R o/r
+  _assert_refused "alias pm"
+  [[ "$gh_output" == *"pr merge"* && "$gh_output" == *"gh pr merge <number> -R <owner>/<repo>"* ]]
+  [[ "$gh_output" == *"GitHub web UI"* ]]
+  _gh_aliases "    sm: 'stack merge'"
+  _gh sm 7
+  _assert_refused "alias sm"
+}
+
+@test "alias: the call's own arguments are read with the expansion for merge" {
+  _fake_gh_with_stacks
+  _gh_aliases '    p: pr' '    s: stack'
+  _gh p merge 5 -R o/r
+  _assert_refused "alias p"
+  _gh s merge 7
+  _assert_refused "alias s"
+}
+
+@test "alias: a shell alias, a placeholder, an expansion naming api, and quoting are refused" {
+  _fake_gh_with_stacks
+  _gh_aliases "    sh: '!gh repo list'"
+  _gh sh
+  _assert_refused "alias sh"
+  _gh_aliases '    v: pr view $1'
+  _gh v 5
+  _assert_refused "alias v"
+  _gh_aliases '    a: api'
+  _gh a -X PUT repos/o/r/pulls/5/merge
+  _assert_refused "alias a"
+  _gh_aliases '    q: pr mer""ge'
+  _gh q 5
+  _assert_refused "alias q"
+}
+
+@test "alias: gh's config directory is GH_CONFIG_DIR, then XDG_CONFIG_HOME/gh, then HOME/.config/gh" {
+  _fake_gh_with_stacks
+  mkdir -p "$TMP/xdg/gh" "$TMP/home/.config/gh"
+  printf '%s\n' 'aliases:' '    pm: pr merge' >"$TMP/xdg/gh/config.yml"
+  printf '%s\n' 'aliases:' '    hm: pr merge' >"$TMP/home/.config/gh/config.yml"
+  GH_CONFIG_DIR='' XDG_CONFIG_HOME="$TMP/xdg" HOME="$TMP/home" _gh pm 5
+  _assert_refused "alias pm"
+  GH_CONFIG_DIR='' XDG_CONFIG_HOME='' HOME="$TMP/home" _gh hm 5
+  _assert_refused "alias hm"
+}
+
+@test "alias: a config that cannot be read, or whose aliases are not a block, is refused" {
+  _fake_gh_with_stacks
+  _gh_aliases '    co: pr checkout'
+  chmod 000 "$TMP/gh-config/config.yml"
+  _gh co 5
+  _assert_refused "cannot read"
+  chmod 600 "$TMP/gh-config/config.yml"
+  printf '%s\n' 'aliases: {co: pr checkout}' >"$TMP/gh-config/config.yml"
+  _gh co 5
+  _assert_refused "cannot read"
+  printf '%s\n' 'aliases: {}' >"$TMP/gh-config/config.yml"
+  _gh co 5
+  _assert_forwarded_verbatim co 5
+}
+
+@test "alias: an alias is found after root flags, as gh finds it" {
+  _fake_gh_with_stacks
+  _gh_aliases '    pm: pr merge' '    co: pr checkout'
+  _gh -R o/r pm 46
+  _assert_refused "alias pm"
+  _gh --repo=o/r pm 46
+  _assert_refused "alias pm"
+  _gh --repo o/r pm 46
+  _assert_refused "alias pm"
+  _gh -R o/r co 5
+  _assert_forwarded_verbatim -R o/r co 5
+  _gh -R o/r pr view 5
+  _assert_forwarded_verbatim -R o/r pr view 5
+}
+
+@test "alias: a multi-word key is found under its parent command, bare or quoted, and after flags" {
+  _fake_gh_with_stacks
+  _gh_aliases '    pr mm: pr merge' "    'stack sm': stack merge" '    "pr ck": pr checkout'
+  _gh pr mm 46 -R o/r
+  _assert_refused "alias pr mm"
+  _gh pr -R o/r mm 46
+  _assert_refused "alias pr mm"
+  _gh -R o/r pr mm 46
+  _assert_refused "alias pr mm"
+  _gh stack sm 7
+  _assert_refused "alias stack sm"
+  _gh pr ck 5
+  _assert_forwarded_verbatim pr ck 5
+  _gh pr view 5
+  _assert_forwarded_verbatim pr view 5
+  _gh stack view
+  _assert_forwarded_verbatim stack view
+}
+
+@test "alias: a config that cannot be read refuses a call that opens with root flags, and passes one that is only flags" {
+  _fake_gh_with_stacks
+  _gh_aliases '    pm: pr merge'
+  chmod 000 "$TMP/gh-config/config.yml"
+  _gh -R o/r pm 46
+  _assert_refused "cannot read"
+  _gh --version
+  _assert_forwarded_verbatim --version
 }
 
 @test "gh wrapper is executable" {

@@ -112,7 +112,7 @@ Each directory under `stow/` is a package. Files prefixed with `dot-` become dot
 | `codex-proxy`       | systemd user unit for the docker-compose codex-proxy backend (Linux only)                                                        |
 | `cswap`             | systemd timer and oneshot unit running the cswap account rotation check each minute (Linux only)                                 |
 | `cursor`            | `.cursor/rules/`, `extensions.txt`                                                                                               |
-| `gh`                | `.config/gh/` (GitHub CLI config), `.local/bin/gh` (merge guard wrapper)                                                         |
+| `gh`                | `.config/gh/` (GitHub CLI config), `.local/bin/gh` (merge guard: no `pr`/`stack` merge into main or master, no `api` merge)      |
 | `ghostty`           | `.config/ghostty/config`                                                                                                         |
 | `git`               | `.gitconfig`, `.config/git/` (ignore, allowed\_signers)                                                                          |
 | `github`            | `.config/github/` (PR template and other repo-workflow assets)                                                                   |

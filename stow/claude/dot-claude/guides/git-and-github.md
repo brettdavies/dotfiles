@@ -199,7 +199,10 @@ object with a stack number, separate from the local branch chain.
 one named in a single all-or-nothing operation: each PR squashes into the base under its own `<title> (#n)` subject and
 body, so a provenance guard that requires the `(#n)` reference still passes, and a failure on any one PR merges none of
 them. Only open/not-draft state is checked client-side; branch protection and rulesets are evaluated server-side when
-the merge runs, and bypassing merge requirements is not supported for stacks.
+the merge runs, and bypassing merge requirements is not supported for stacks. The `gh` wrapper reads the stack's trunk
+first and refuses a stack into `main` or `master`, which Brett merges in the GitHub web UI, so name the top PR, and set
+`GH_REPO=<owner>/<repo>` in a clone with more than one remote; `gh-merge-guard.sh` denies a command that names a merge
+unless the whole command is one plain `gh` call.
 
 Prefer it, because merging one PR at a time is quadratic in CI. GitHub restacks every tracked branch above each merge,
 and a workflow triggered on `pull_request` with no path filter cannot tell that the restacked trees are byte-identical,
@@ -259,21 +262,10 @@ and check that the resolved diff's `git patch-id --stable` matches the upper PR'
 `git merge-tree --write-tree` over the planned squash order shows beforehand which PRs will need this. Steps and
 caveats: `docs/solutions/workflow-issues/resolve-stacked-pr-after-base-squash-merge-and-verify-by-patch-id.md`.
 
-Without the extension, the equivalent is the asynchronous merge endpoint. GitHub refuses the synchronous
+Without the extension, install it (`gh extension install github/gh-stack`). The `gh` wrapper refuses every `gh api` call
+that merges a PR, the asynchronous `pulls/<n>/merge-async` endpoint included, and GitHub refuses the synchronous
 `PUT .../pulls/<n>/merge` for any PR it tracks as part of a stack, including one it rebased itself after the PR below
-merged, so do not retry through it:
-
-```bash
-gh pr view <n> --json body -q .body > <scratchpad>/pr<n>-merge-msg.md      # trash after the merge
-gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge-async \
-  -f merge_method=squash -f merge_action=direct_merge -f sha=<full-head-sha> \
-  -f commit_title="<pr title> (#<n>)" -F commit_message=@<scratchpad>/pr<n>-merge-msg.md
-gh api repos/<owner>/<repo>/pulls/<n>/merge-async/<uuid>                   # poll until status is "merged"
-```
-
-The 202 response carries `details.uuid`; poll until `status` is `merged` or `failed`. Pass `commit_title` and
-`commit_message` explicitly so the squash keeps the web UI's `<title> (#n)` + body shape. This endpoint also merges
-every PR up to and including the one named, so call it on the lowest unmerged PR.
+merged. A merge into `main` or `master` is Brett's, in the GitHub web UI.
 
 ### Bookkeeping: link, adopt, inspect, detach
 

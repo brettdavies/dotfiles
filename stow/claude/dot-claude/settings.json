@@ -637,6 +637,12 @@
           },
           {
             "type": "command",
+            "command": "~/.claude/gh-merge-guard.sh",
+            "timeout": 5,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "~/.claude/skills/1password/hooks/op-skill-nudge.sh",
             "timeout": 5
           }
