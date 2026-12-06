@@ -116,6 +116,25 @@ passed() {
   blocked
 }
 
+@test "pr create -f is a boolean, so a -R after it still names the target" {
+  run gh_in "$OTHER" pr create -f -R tobi/qmd
+  blocked
+  run gh_in "$OTHER" pr create -f --repo tobi/qmd
+  blocked
+  run gh_in "$OTHER" pr create -f --repo=tobi/qmd
+  blocked
+}
+
+@test "pr create booleans bundled before -R still name the target" {
+  local flags
+  for flags in -fR -dR -fdR -wR; do
+    run gh_in "$OTHER" pr create "$flags" tobi/qmd
+    blocked
+  done
+  run gh_in "$OTHER" pr create -fRtobi/qmd
+  blocked
+}
+
 @test "unqualified stack submit in a checkout with a frozen remote is blocked" {
   run gh_in "$FORK" stack submit --auto
   blocked
@@ -175,6 +194,13 @@ passed() {
 
 @test "pr create -R fork in a checkout with a frozen remote passes" {
   run gh_in "$FORK" pr create -R brettdavies/qmd --base main --title t --draft
+  passed
+}
+
+@test "pr create -f -R fork in a checkout with a frozen remote passes" {
+  run gh_in "$FORK" pr create -f -R brettdavies/qmd
+  passed
+  run gh_in "$FORK" pr create -dR brettdavies/qmd
   passed
 }
 

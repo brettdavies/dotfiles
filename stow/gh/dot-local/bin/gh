@@ -87,8 +87,11 @@ refuse_frozen() {
   exit 1
 }
 
-# The flags of `gh api` and `pr create` that take the next argument as their value.
-value_flags=' -R --repo -X --method --input -F --field -f --raw-field -H --header -q --jq -t --template --hostname -p --preview --cache '
+# The flags of each command that take the next argument as their value. A letter
+# means different things in each: -f is `gh api`'s --raw-field and `pr create`'s
+# boolean --fill.
+api_value_flags=' -X --method --input -F --field -f --raw-field -H --header -q --jq -t --template --hostname -p --preview --cache '
+pr_create_value_flags=' -R --repo -a --assignee -B --base -b --body -F --body-file -H --head -l --label -m --milestone -p --project --recover -r --reviewer -T --template -t --title '
 
 # Records the value of the flag $1 in the fields read_call_args sets.
 read_call_flag() {
@@ -121,16 +124,23 @@ read_call_endpoint() {
   return 0
 }
 
-# Reads the arguments of a `pr create` or `api` call into A_EXPLICIT (the -R target),
-# A_METHOD, A_FIELDS (a field or --input is given, which makes an api call a POST),
-# A_GRAPHQL (an argument names the graphql endpoint, with or without a query or
-# fragment), A_ENDPOINT (owner/repo of a repos/<owner>/<repo>/pulls endpoint),
+# Reads the arguments of a `pr` or `api` call, the route $1, into A_EXPLICIT (the -R
+# target), A_METHOD, A_FIELDS (a field or --input is given, which makes an api call a
+# POST), A_GRAPHQL (an argument names the graphql endpoint, with or without a query
+# or fragment), A_ENDPOINT (owner/repo of a repos/<owner>/<repo>/pulls endpoint),
 # A_MERGE_EP (the endpoint argument merges), and A_FILES (what a GraphQL body may be
 # read from: --input and -F name=@file, `-` for stdin). It reads flags as pflag does:
 # a flag's value is the next argument, or what follows `=` or the flag's letter, and
-# a bundle that opens with -i (gh api's one boolean shorthand) hides nothing after it.
+# a bundle that opens with a boolean shorthand of the route (-i for api; -d -e -f -w
+# for pr create) hides nothing after it.
 read_call_args() {
-  local arg pending="" positional_only=false
+  local route=$1 value_flags bools arg pending="" positional_only=false
+  shift
+  if [[ $route == api ]]; then
+    value_flags=$api_value_flags bools=i
+  else
+    value_flags=$pr_create_value_flags bools=defw
+  fi
   A_EXPLICIT="" A_METHOD="" A_FIELDS=false A_GRAPHQL=false A_ENDPOINT="" A_MERGE_EP=false A_FILES=()
   for arg in "$@"; do
     [[ "$arg" =~ (^|/)graphql/?([?#].*)?$ ]] && A_GRAPHQL=true
@@ -141,7 +151,7 @@ read_call_args() {
       continue
     fi
     if ! $positional_only; then
-      while [[ "$arg" == -i?* && "$arg" != --* ]]; do arg=-${arg#-i}; done
+      while [[ "$arg" == -[$bools]?* ]]; do arg=-${arg:2}; done
       case "$arg" in
         --)
           positional_only=true
@@ -198,17 +208,22 @@ graphql_mentions() {
 
 check_pr_freeze() {
   local explicit method has_fields graphql endpoint hit url target
-  read_call_args "$@"
-  explicit=$A_EXPLICIT method=$A_METHOD has_fields=$A_FIELDS graphql=$A_GRAPHQL endpoint=$A_ENDPOINT
 
   # Flags may come before either word of `pr create`, as strip_word reads them, and
   # gh answers a --help among them with help alone.
   local route="${1:-} ${2:-}"
-  strip_word pr --version "$@" && strip_word create '' "${STRIPPED[@]}" && ! $HELP_FLAG && route="pr create"
+  if strip_word pr --version "$@" && strip_word create '' "${STRIPPED[@]}" && ! $HELP_FLAG; then
+    route="pr create"
+  fi
   case "$route" in
     "pr create" | "stack submit" | "stack link")
-      # gh-stack takes its target from GH_REPO and the checkout, not from -R.
-      [[ "$1" == stack ]] && explicit=""
+      if [[ "$route" == "pr create" ]]; then
+        read_call_args pr "$@"
+        explicit=$A_EXPLICIT
+      else
+        # gh-stack takes its target from GH_REPO and the checkout, not from -R.
+        explicit=""
+      fi
       target=${explicit:-${GH_REPO:-}}
       if [[ -n "$target" ]]; then
         hit=$(frozen_hit "$target") && refuse_frozen "$hit"
@@ -219,6 +234,8 @@ check_pr_freeze() {
       done < <(git remote -v 2>/dev/null)
       ;;
     api\ *)
+      read_call_args api "$@"
+      method=$A_METHOD has_fields=$A_FIELDS graphql=$A_GRAPHQL endpoint=$A_ENDPOINT
       if $graphql; then
         # A mutation's repository id is opaque here, so any createPullRequest
         # is refused while a freeze holds.
@@ -359,7 +376,7 @@ refuse_api_merge() {
 
 check_api_merge() {
   local method
-  read_call_args "$@"
+  read_call_args api "$@"
   if $A_MERGE_EP; then
     method=$(printf '%s' "$A_METHOD" | tr '[:lower:]' '[:upper:]')
     if [[ -z "$method" ]]; then
