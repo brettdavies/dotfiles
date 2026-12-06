@@ -1173,6 +1173,50 @@ _gh_aliases() {
   _assert_forwarded_verbatim co 5
 }
 
+@test "alias: an alias is found after root flags, as gh finds it" {
+  _fake_gh_with_stacks
+  _gh_aliases '    pm: pr merge' '    co: pr checkout'
+  _gh -R o/r pm 46
+  _assert_refused "alias pm"
+  _gh --repo=o/r pm 46
+  _assert_refused "alias pm"
+  _gh --repo o/r pm 46
+  _assert_refused "alias pm"
+  _gh -R o/r co 5
+  _assert_forwarded_verbatim -R o/r co 5
+  _gh -R o/r pr view 5
+  _assert_forwarded_verbatim -R o/r pr view 5
+}
+
+@test "alias: a multi-word key is found under its parent command, bare or quoted, and after flags" {
+  _fake_gh_with_stacks
+  _gh_aliases '    pr mm: pr merge' "    'stack sm': stack merge" '    "pr ck": pr checkout'
+  _gh pr mm 46 -R o/r
+  _assert_refused "alias pr mm"
+  _gh pr -R o/r mm 46
+  _assert_refused "alias pr mm"
+  _gh -R o/r pr mm 46
+  _assert_refused "alias pr mm"
+  _gh stack sm 7
+  _assert_refused "alias stack sm"
+  _gh pr ck 5
+  _assert_forwarded_verbatim pr ck 5
+  _gh pr view 5
+  _assert_forwarded_verbatim pr view 5
+  _gh stack view
+  _assert_forwarded_verbatim stack view
+}
+
+@test "alias: a config that cannot be read refuses a call that opens with root flags, and passes one that is only flags" {
+  _fake_gh_with_stacks
+  _gh_aliases '    pm: pr merge'
+  chmod 000 "$TMP/gh-config/config.yml"
+  _gh -R o/r pm 46
+  _assert_refused "cannot read"
+  _gh --version
+  _assert_forwarded_verbatim --version
+}
+
 @test "gh wrapper is executable" {
   [ -x "$WRAPPER" ]
 }

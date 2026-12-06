@@ -476,17 +476,20 @@ stack_trunks() {
   printf '%s\n' "$bases"
 }
 
-# Prints the expansion of the gh alias $1 from gh's config.yml, where gh keeps its
-# aliases: the first of GH_CONFIG_DIR, XDG_CONFIG_HOME/gh, and ~/.config/gh. Returns
-# 1 when $1 is no alias, and 2 when the aliases cannot be read.
-alias_expansion() {
+# Fills ALIAS_KEYS and ALIAS_VALUES from the aliases in gh's config.yml, where gh
+# keeps them: the first of GH_CONFIG_DIR, XDG_CONFIG_HOME/gh, and ~/.config/gh. A
+# key may hold several words, which gh files under the command its first words
+# name (`pr mm` is `mm` under `pr`). A missing file holds no aliases. Returns 2 when
+# the file cannot be read or its aliases are not a block.
+read_aliases() {
   local dir=${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/gh}} line key value in_aliases=false
   local cfg=${dir:-$HOME/.config/gh}/config.yml
-  [[ -e "$cfg" ]] || return 1
+  ALIAS_KEYS=() ALIAS_VALUES=()
+  [[ -e "$cfg" ]] || return 0
   [[ -r "$cfg" ]] || return 2
   while IFS= read -r line || [[ -n "$line" ]]; do
     if [[ "$line" =~ ^aliases:[[:space:]]*\{\}[[:space:]]*(\#.*)?$ ]]; then
-      return 1
+      return 0
     elif [[ "$line" =~ ^aliases:[[:space:]]*(\#.*)?$ ]]; then
       in_aliases=true
       continue
@@ -496,44 +499,70 @@ alias_expansion() {
     $in_aliases || continue
     [[ "$line" =~ ^[[:space:]]*(\#.*)?$ ]] && continue
     [[ "$line" =~ ^[^[:space:]] ]] && break
-    if [[ "$line" =~ ^[[:space:]]+([^:[:space:]]+):[[:space:]]*(.*)$ ]]; then
+    line=${line#"${line%%[![:space:]]*}"}
+    if [[ "$line" =~ ^\'([^\']*)\':[[:space:]]*(.*)$ || "$line" =~ ^\"([^\"]*)\":[[:space:]]*(.*)$ ]]; then
       key=${BASH_REMATCH[1]}
       value=${BASH_REMATCH[2]}
-      key=${key#[\'\"]}
-      key=${key%[\'\"]}
-      [[ "$key" == "$1" ]] || continue
-      [[ "$value" == [\|\>]* ]] && return 2
-      if [[ "$value" =~ ^\'(.*)\'$ || "$value" =~ ^\"(.*)\"$ ]]; then value=${BASH_REMATCH[1]}; fi
-      printf '%s\n' "$value"
-      return 0
+    elif [[ "$line" == *': '* ]]; then
+      key=${line%%: *}
+      value=${line#*: }
+      value=${value#"${value%%[![:space:]]*}"}
+    elif [[ "$line" == *: ]]; then
+      key=${line%:}
+      value=''
+    else
+      continue
     fi
+    if [[ "$value" =~ ^\'(.*)\'$ || "$value" =~ ^\"(.*)\"$ ]]; then value=${BASH_REMATCH[1]}; fi
+    ALIAS_KEYS+=("$key")
+    ALIAS_VALUES+=("$value")
   done <"$cfg"
-  return 1
+  return 0
 }
 
 # gh expands an alias after the wrapper has read the arguments, so the checks below
-# never see the command it stands for. An alias passes only when its expansion, read
-# with the call's own arguments, names neither merge nor api, and is no shell
-# command (!), placeholder ($), or quoted text.
+# never see the command it stands for. gh finds an alias the way it finds any
+# command, one level at a time with that level's flags before the word, so each
+# key is matched against the call with strip_word. A matching alias passes only when
+# its expansion, read with the call's other arguments, names neither merge nor api,
+# and is no shell command (!), placeholder ($), or quoted text. A config that cannot
+# be read refuses every call that has a word, since any word may be an alias.
 check_alias() {
-  local name=${1:-} expansion rc=0 word words=()
-  [[ -n "$name" && "$name" != -* ]] || return 0
-  expansion=$(alias_expansion "$name") || rc=$?
-  ((rc != 1)) || return 0
-  if ((rc != 0)); then
-    refuse_merge "cannot read the aliases in gh's config.yml, so the guard cannot tell whether '$name' is an alias for a merge." \
-      "Make the file readable, or run the plain command: gh pr merge <number> -R <owner>/<repo>. $brett_merges"
+  local i word words rest bare bad refuse_unread=false expansion
+  read_aliases || refuse_unread=true
+  if $refuse_unread; then
+    for word in "$@"; do
+      [[ "$word" == -* ]] || refuse_merge "cannot read the aliases in gh's config.yml, so the guard cannot tell whether '$word' is an alias for a merge." \
+        "Make the file readable, or run the plain command: gh pr merge <number> -R <owner>/<repo>. $brett_merges"
+    done
+    return 0
   fi
-  read -ra words <<<"$expansion"
-  for word in "${words[@]}"; do
-    [[ "$word" == api ]] && rc=1
+  for i in "${!ALIAS_KEYS[@]}"; do
+    read -ra words <<<"${ALIAS_KEYS[i]}"
+    ((${#words[@]})) || continue
+    rest=("$@") bare=--version
+    for word in "${words[@]}"; do
+      strip_word "$word" "$bare" "${rest[@]}" || continue 2
+      rest=("${STRIPPED[@]}") bare=''
+    done
+    expansion=${ALIAS_VALUES[i]}
+    [[ "$expansion" == [\|\>]* ]] \
+      && refuse_merge "cannot read the expansion of gh alias ${ALIAS_KEYS[i]}, so the guard cannot tell whether it merges." \
+        "Run the plain command the alias stands for: gh pr merge <number> -R <owner>/<repo>. $brett_merges"
+    bad=false
+    read -ra words <<<"$expansion"
+    for word in "${words[@]}"; do
+      [[ "$word" == api ]] && bad=true
+    done
+    for word in "${words[@]}" "${rest[@]}"; do
+      [[ "$word" == merge ]] && bad=true
+    done
+    [[ "$expansion" == '!'* || "$expansion" == *['$"'\'\\]* ]] && bad=true
+    $bad && refuse_merge "gh alias ${ALIAS_KEYS[i]} runs '$expansion', which the guard cannot read as the command it stands for, so it may merge." \
+      "Run the plain command the alias stands for, so the checks read it: gh pr merge <number> -R <owner>/<repo>. $brett_merges"
+    return 0
   done
-  for word in "${words[@]}" "${@:2}"; do
-    [[ "$word" == merge ]] && rc=1
-  done
-  [[ "$expansion" == '!'* || "$expansion" == *['$"'\'\\]* ]] && rc=1
-  ((rc == 0)) || refuse_merge "gh alias $name runs '$expansion', which the guard cannot read as the command it stands for, so it may merge." \
-    "Run the plain command the alias stands for, so the checks read it: gh pr merge <number> -R <owner>/<repo>. $brett_merges"
+  return 0
 }
 
 ((${#frozen[@]})) && check_pr_freeze "$@"
