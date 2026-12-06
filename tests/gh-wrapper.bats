@@ -11,12 +11,18 @@ WRAPPER="$BATS_TEST_DIRNAME/../stow/gh/dot-local/bin/gh"
 # into the run.
 #
 # The alias, and the fake real gh each test puts behind it, are the same for every
-# test and read-only, so they are written once: real/ records that it ran,
+# test and read-only, so they are written once: one-remote/ and two-remote/ are the
+# checkouts a stack merge runs from, real/ records that it ran,
 # real-prs/ is _fake_gh_with_prs's, real-stacks/ is _fake_gh_with_stacks's. Each test keeps its marker and PR bases under
 # its own BATS_TEST_TMPDIR.
 setup_file() {
   local d=$BATS_FILE_TMPDIR
-  mkdir -p "$d/alias" "$d/real" "$d/real-prs" "$d/real-stacks"
+  mkdir -p "$d/alias" "$d/real" "$d/real-prs" "$d/real-stacks" "$d/one-remote" "$d/two-remote"
+  git -C "$d/one-remote" init -q
+  git -C "$d/one-remote" remote add origin https://github.com/local/here.git
+  git -C "$d/two-remote" init -q
+  git -C "$d/two-remote" remote add origin https://github.com/local/here.git
+  git -C "$d/two-remote" remote add upstream https://github.com/other/there.git
   ln -s "$WRAPPER" "$d/alias/gh"
   printf '%s\n' '#!/usr/bin/env bash' 'touch "${FAKE_GH_MARKER:?}"' 'echo "fake real gh"' >"$d/real/gh"
   _write_fake_gh_with_prs "$d/real-prs/gh"
@@ -178,7 +184,8 @@ _pr_base() {
 # itself, and a merge command line never reads the PR freeze file under HOME.
 _gh() {
   gh_status=0
-  gh_output=$(env PATH="$ALIAS:$REAL:$PATH" GH_PR_FREEZE_FILE="${GH_PR_FREEZE_FILE:-$TMP/no-freeze.txt}" \
+  gh_output=$(cd "${GH_CWD:-$BATS_FILE_TMPDIR/one-remote}" && env PATH="$ALIAS:$REAL:$PATH" \
+    GH_PR_FREEZE_FILE="${GH_PR_FREEZE_FILE:-$TMP/no-freeze.txt}" \
     "$WRAPPER" "$@" 2>&1 <"${GH_STDIN_FILE:-/dev/null}") || gh_status=$?
   echo "gh $*: status=$gh_status output=$gh_output"
 }
@@ -454,8 +461,7 @@ _expect_guard_reads_46_here() {
 # repos/{owner}/{repo}/stacks...` reads a body from $TMP/api/<repo>/<key> and
 # filters it with the --jq the wrapper passed, a missing body is GitHub's 404
 # (the JSON body on stdout, `gh: Not Found (HTTP 404)` on stderr, status 1), and
-# <key>.error is a 500. `stack view --json` prints $TMP/stack-view.json, or fails
-# as outside a stack. Each lookup is logged to $TMP/lookups and writes the
+# <key>.error is a 500. Each lookup is logged to $TMP/lookups and writes the
 # update notice to stderr. Any other call is the command being guarded: it is
 # recorded in the marker, with the stdin it was handed in $TMP/stdin-seen.
 _write_fake_gh_with_stacks() {
@@ -484,15 +490,6 @@ if [[ ${1:-} == api && ${2:-} =~ ^repos/[^/]+/[^/]+/stacks ]]; then
     [[ ${!i} == --jq ]] && filter=${*:i+1:1}
   done
   exec "$jq_bin" -r "$filter" <"$dir/$key"
-fi
-if [[ "${1:-} ${2:-} ${3:-}" == "stack view --json" ]]; then
-  echo "stack view --json" >>"$TMP/lookups"
-  echo "A new release of gh is available" >&2
-  if [[ ! -e $TMP/stack-view.json ]]; then
-    echo 'current branch "feat/b" is not part of a stack' >&2
-    exit 1
-  fi
-  exec cat "$TMP/stack-view.json"
 fi
 printf '%s\n' "$*" >>"${FAKE_GH_MARKER:?}"
 [ -t 0 ] || cat >"$TMP/stdin-seen"
@@ -524,21 +521,6 @@ _stack_by_number() {
 
 _stacks_of_pr() {
   _stack_api "$1" "stacks_pull_request_$2" "[{\"number\":9,\"base\":{\"ref\":\"$3\"},\"open\":true}]"
-}
-
-# What `gh stack view --json` prints for the current branch's stack: the local
-# trunk $1, then one branch per remaining argument, each a PR number or - for none.
-_stack_view() {
-  local trunk=$1 n pr branches=""
-  shift
-  for n in "$@"; do
-    pr=""
-    if [[ $n != - ]]; then
-      pr=$(printf ',\n      "pr": {\n        "number": %s,\n        "url": "https://github.com/local/here/pull/%s",\n        "state": "OPEN"\n      }' "$n" "$n")
-    fi
-    branches+=${branches:+,}$(printf '\n    {\n      "name": "feat/%s",\n      "isCurrent": false,\n      "isMerged": false,\n      "isQueued": false,\n      "needsRebase": false%s\n    }' "$n" "$pr")
-  done
-  printf '{\n  "trunk": "%s",\n  "currentBranch": "feat/b",\n  "branches": [%s\n  ]\n}\n' "$trunk" "$branches" >"$TMP/stack-view.json"
 }
 
 _assert_lookups() {
@@ -654,49 +636,104 @@ _assert_no_lookups() {
   _assert_forwarded_verbatim stack merge 7 --squash --yes
 }
 
-@test "stack merge with no number reads the current branch's stack, and forwards dev" {
+@test "stack merge with no number is refused, and asks for the top PR" {
   _fake_gh_with_stacks
-  _stack_view dev 41 42
-  _stacks_of_pr local/here 41 dev
+  _stack_by_number local/here 7 dev
   _gh stack merge --squash --yes
-  _assert_forwarded_verbatim stack merge --squash --yes
-  _assert_lookups $'stack view --json\napi repos/{owner}/{repo}/stacks?pull_request=41'
+  _assert_refused "names no stack or pull request"
+  [[ "$gh_output" == *"GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"* ]]
+  [[ "$gh_output" == *"GitHub web UI"* ]]
+  _gh stack merge
+  _assert_refused "names no stack or pull request"
+  _assert_no_lookups
 }
 
-@test "stack merge with no number refuses a local trunk of main" {
+@test "stack merge with only flags and their values is read as no number" {
   _fake_gh_with_stacks
-  _stack_view main 41
-  _stacks_of_pr local/here 41 dev
-  _gh stack merge --yes
+  _gh stack merge --merge-method squash -y
+  _assert_refused "names no stack or pull request"
+  _assert_no_lookups
+}
+
+@test "stack merge from a clone with more than one remote is refused while GH_REPO is unset" {
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 dev
+  GH_CWD=$BATS_FILE_TMPDIR/two-remote _gh stack merge 7 --squash --yes
+  _assert_refused "more than one remote"
+  [[ "$gh_output" == *"GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"* ]]
+  [[ "$gh_output" == *"GitHub web UI"* ]]
+  _assert_no_lookups
+}
+
+@test "stack merge from a clone with more than one remote reads the repository from GH_REPO" {
+  _fake_gh_with_stacks
+  _stack_by_number other/there 7 main
+  _stack_by_number local/here 7 dev
+  GH_CWD=$BATS_FILE_TMPDIR/two-remote GH_REPO=other/there _gh stack merge 7 --squash --yes
   _assert_refused "merging into main"
+  rm -f "$TMP/lookups"
+  _stack_by_number other/there 7 dev
+  GH_CWD=$BATS_FILE_TMPDIR/two-remote GH_REPO=other/there _gh stack merge 7 --squash --yes
+  _assert_forwarded_verbatim stack merge 7 --squash --yes
 }
 
-@test "stack merge with no number refuses a remote stack on master under a local trunk of dev" {
+@test "stack merge from a clone with one remote needs no GH_REPO" {
   _fake_gh_with_stacks
-  _stack_view dev 41
-  _stacks_of_pr local/here 41 master
-  _gh stack merge --yes
-  _assert_refused "merging into master"
+  _stack_by_number local/here 7 dev
+  _gh stack merge 7 --squash --yes
+  _assert_forwarded_verbatim stack merge 7 --squash --yes
 }
 
-@test "stack merge with no number fails closed outside a stack" {
+@test "stack merge help runs from a clone with more than one remote" {
   _fake_gh_with_stacks
-  _gh stack merge --yes
-  _assert_refused "cannot determine"
+  GH_CWD=$BATS_FILE_TMPDIR/two-remote _gh stack merge --help
+  _assert_forwarded_verbatim stack merge --help
+  _assert_no_lookups
 }
 
-@test "stack merge with no number fails closed when no branch has a pull request" {
+@test "stack merge is read when it runs through gh extension exec, ext exec, or extensions exec" {
   _fake_gh_with_stacks
-  _stack_view dev - -
-  _gh stack merge --yes
-  _assert_refused "cannot determine"
+  _stack_by_number local/here 7 main
+  local word
+  for word in extension ext extensions; do
+    _gh "$word" exec stack merge 7 --squash --yes
+    _assert_refused "merging into main"
+  done
+  _gh extension exec stack merge --squash 7
+  _assert_refused "merging into main"
+  _gh extension exec stack merge --yes
+  _assert_refused "names no stack or pull request"
+  _stack_by_number local/here 7 dev
+  _gh extension exec stack merge 7 --squash --yes
+  _assert_forwarded_verbatim extension exec stack merge 7 --squash --yes
 }
 
-@test "stack merge with no number fails closed when the pull request lookup fails" {
+@test "stack merge through gh extension exec lets help, other subcommands, and other extensions through" {
   _fake_gh_with_stacks
-  _stack_view dev 41
-  _gh stack merge --yes
-  _assert_refused "cannot determine"
+  _gh extension exec stack merge --help
+  _assert_forwarded_verbatim extension exec stack merge --help
+  _gh extension exec stack view --short
+  _assert_forwarded_verbatim extension exec stack view --short
+  _gh extension exec other merge 7
+  _assert_forwarded_verbatim extension exec other merge 7
+  _gh extension install github/gh-stack
+  _assert_forwarded_verbatim extension install github/gh-stack
+  _gh extension list
+  _assert_forwarded_verbatim extension list
+  _assert_no_lookups
+}
+
+@test "stack merge is read when a stub alias runs gh stack" {
+  _fake_gh_with_stacks
+  mkdir -p "$TMP/stubs"
+  printf '%s\n' '#!/bin/sh' 'exec gh stack "$@"' >"$TMP/stubs/land"
+  chmod +x "$TMP/stubs/land"
+  _stack_by_number local/here 7 main
+  gh_status=0
+  gh_output=$(cd "$BATS_FILE_TMPDIR/one-remote" && env PATH="$TMP/stubs:$ALIAS:$REAL:$PATH" \
+    GH_PR_FREEZE_FILE="$TMP/no-freeze.txt" land merge 7 --squash --yes 2>&1 </dev/null) || gh_status=$?
+  echo "land merge 7: status=$gh_status output=$gh_output"
+  _assert_refused "merging into main"
 }
 
 @test "stack merge lets help through with no lookup" {

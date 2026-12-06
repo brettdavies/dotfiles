@@ -312,9 +312,19 @@ check_api_merge() {
   fi
 }
 
-# True for a `stack merge` command line, read as is_pr_merge reads `pr merge`.
+# True for a `stack merge` command line, read as is_pr_merge reads `pr merge`. It
+# is also true when `gh extension exec` hands the stack extension the same words:
+# exec forwards everything after it, extension name first, and the extension
+# command answers to `ext` and `extensions` as well.
 is_stack_merge() {
-  strip_word stack --version "$@" && strip_word merge '' "${STRIPPED[@]}" && MERGE_ARGS=("${STRIPPED[@]}")
+  local word args=("$@")
+  for word in extension ext extensions; do
+    if strip_word "$word" --version "$@" && strip_word exec '' "${STRIPPED[@]}"; then
+      args=("${STRIPPED[@]}")
+      break
+    fi
+  done
+  strip_word stack --version "${args[@]}" && strip_word merge '' "${STRIPPED[@]}" && MERGE_ARGS=("${STRIPPED[@]}")
 }
 
 # Reads MERGE_ARGS against `gh stack merge`'s own flags into STACK_SELECTOR (the
@@ -385,27 +395,13 @@ stack_bases() {
   return $found
 }
 
-# Prints the trunk of each stack that `gh stack merge [number]` merges into, one
+# Prints the trunk of each stack that `gh stack merge <number>` merges into, one
 # per line, from the same lookups gh-stack makes, and fails when it cannot. A
 # number is a stack first and a pull request only when GitHub has no such stack.
 # A pull request's own base is its parent branch, so the trunk comes from the
-# stack's base. Without a number the stack comes from the local stack file, which
-# `gh stack view --json` reads: its trunk and a pull request in it, whose stack
-# GitHub then names.
+# stack's base.
 stack_trunks() {
-  local view local_trunk bases rc re
-  local list_filter='.[].base.ref | "ok:" + .'
-  if (($# == 0)); then
-    view=$("$real_gh" stack view --json 2>/dev/null) || return 1
-    re='"trunk": *"([^"]+)"'
-    [[ "$view" =~ $re ]] || return 1
-    local_trunk=${BASH_REMATCH[1]}
-    re='"number": *([0-9]+)'
-    [[ "$view" =~ $re ]] || return 1
-    bases=$(stack_bases "repos/{owner}/{repo}/stacks?pull_request=${BASH_REMATCH[1]}" "$list_filter") || return 1
-    printf '%s\n%s\n' "$local_trunk" "$bases"
-    return 0
-  fi
+  local bases rc
   bases=$(stack_bases "repos/{owner}/{repo}/stacks/$1" '"ok:" + .base.ref')
   rc=$?
   if ((rc == 0)); then
@@ -413,7 +409,7 @@ stack_trunks() {
     return 0
   fi
   ((rc == 1)) || return 1
-  bases=$(stack_bases "repos/{owner}/{repo}/stacks?pull_request=$1" "$list_filter") || return 1
+  bases=$(stack_bases "repos/{owner}/{repo}/stacks?pull_request=$1" '.[].base.ref | "ok:" + .') || return 1
   printf '%s\n' "$bases"
 }
 
@@ -444,9 +440,17 @@ if is_stack_merge "$@"; then
   [[ -z $MERGE_UNREADABLE ]] \
     || refuse_merge "cannot read '$MERGE_UNREADABLE' in this stack merge, so the guard cannot tell which stack it names." "$brett_merges"
   if ! $MERGE_HELP; then
+    stack_merge_form="GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"
+    ((${#STACK_SELECTOR[@]})) \
+      || refuse_merge "gh stack merge names no stack or pull request, so the guard cannot read the stack's trunk." \
+        "Name the stack's top PR: $stack_merge_form. $brett_merges"
+    stack_remotes=$(git remote 2>/dev/null)
+    [[ -n "${GH_REPO:-}" || "$stack_remotes" != *$'\n'* ]] \
+      || refuse_merge "this clone has more than one remote and GH_REPO is unset, so the guard cannot tell which repository this stack merge acts on." \
+        "Name it: $stack_merge_form. $brett_merges"
     stack_trunk_list=$(stack_trunks "${STACK_SELECTOR[@]}") && [[ -n $stack_trunk_list ]] \
       || refuse_merge "cannot determine this stack's trunk, so it may be merging into main." \
-        "Name the stack or a PR in it (gh stack merge <number>) from the stack's repository; a merge into main or master is Brett's, in the GitHub web UI."
+        "Name the stack or a PR in it from its repository: $stack_merge_form. $brett_merges"
     for trunk in $stack_trunk_list; do
       if [[ $trunk == main || $trunk == master ]]; then
         refuse_merge "merging into $trunk (this stack's trunk) requires human approval." "$brett_merges"
