@@ -260,6 +260,26 @@ passed() {
   blocked
 }
 
+# gh drops an expansion's words from the first one that opens with #, and YAML
+# folds a more-indented line into the value above it.
+@test "an alias's comment or folded line does not hide pr create on a frozen repo" {
+  gh_aliases '    p: pr  # shorthand'
+  run gh_in "$FORK" p create --title t
+  blocked
+  gh_aliases '    pc: "pr create # -R brettdavies/qmd"'
+  run gh_in "$FORK" pc --title t
+  blocked
+  gh_aliases '    pc: pr' '        create'
+  run gh_in "$OTHER" pc -R tobi/qmd --title t
+  blocked
+}
+
+@test "every alias key the call matches is checked, so a key gh ignores hides no pr create" {
+  gh_aliases '    pr: issue list' '    pr pc: pr create'
+  run gh_in "$OTHER" pr pc -R tobi/qmd --title t
+  blocked
+}
+
 # ---------------------------------------------------------------------------
 # Passed: the fork, reads, comments, and repos the list does not name
 # ---------------------------------------------------------------------------
