@@ -10,9 +10,10 @@
 # included. A match is:
 #   - `pr` or `stack` followed by `merge`, or `gh-stack` followed by `merge`,
 #     with only flags and their values between the two words
-#   - an API merge: pulls/<n>/merge or merge-async in any endpoint or URL, or the
-#     mergePullRequest, enablePullRequestAutoMerge or enqueuePullRequest name,
-#     read as written and after decoding \uXXXX escapes
+#   - an API merge: pulls/<n>/merge, merge-async or a repository's merges endpoint
+#     in any endpoint or URL, or the mergePullRequest, enablePullRequestAutoMerge,
+#     enqueuePullRequest or mergeBranch name, read as written and after decoding
+#     \uXXXX escapes
 # A match is denied unless the command has exactly this shape: one simple
 # command, opening with the bare word gh, or with one GH_REPO=<owner>/<repo>
 # assignment and then gh, and holding no ; & | $ ` ( ) < > or newline anywhere.
@@ -48,8 +49,8 @@ export LC_ALL=C
 # shellcheck disable=SC2088  # shown to the agent as a path, never expanded
 readonly DOCS='~/.claude/guides/git-and-github.md § "Stacked PRs"'
 
-readonly MERGE_ENDPOINT='pulls/[^/[:space:]]+/merge(-async)?([^[:alnum:]_-]|$)'
-readonly MERGE_MUTATION='mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest'
+readonly MERGE_ENDPOINT='(pulls/[^/[:space:]]+/merge(-async)?|(repos/[^/[:space:]]+/[^/[:space:]]+|repositories/[0-9]+)/merges)([^[:alnum:]_-]|$)'
+readonly MERGE_MUTATION='mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch'
 readonly WRAPPER_WORDS=' sudo env doas nohup time nice setsid stdbuf xargs exec then do else elif if while until '
 readonly SHELL_WORDS=' bash sh zsh dash '
 readonly DIRECT_WORDS=" command${SHELL_WORDS}"
@@ -152,7 +153,7 @@ if [[ -z $what ]]; then
   done
   for text in "$CMD" "$decoded"; do
     if [[ $text =~ $MERGE_ENDPOINT ]]; then
-      what='a pull request merge endpoint (pulls/<n>/merge or merge-async)'
+      what='an endpoint that merges a pull request or a branch (pulls/<n>/merge, merge-async, or merges)'
     elif [[ $text =~ $MERGE_MUTATION ]]; then
       what="the ${BASH_REMATCH[0]} mutation"
     fi

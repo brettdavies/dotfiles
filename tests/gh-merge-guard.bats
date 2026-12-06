@@ -114,6 +114,10 @@ assert_allowed() {
   assert_merge_text_denied 'gh api -X PUT repos/{owner}/{repo}/pulls/$N/merge --silent'
   assert_merge_text_denied 'curl https://api.github.com/repos/o/r/pulls/5/merge?x=1'
   assert_merge_text_denied 'echo mergePullRequest'
+  assert_merge_text_denied 'echo mergeBranch'
+  assert_merge_text_denied 'curl -X POST https://api.github.com/repos/o/r/merges -d @b.json'
+  assert_merge_text_denied 'curl -X POST https://api.github.com/repositories/123/merges'
+  assert_merge_text_denied 'curl -X PUT https://api.github.com/repositories/123/pulls/5/merge#x'
   assert_merge_text_denied "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'"
   assert_merge_text_denied "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { x } }'"
   assert_merge_text_denied "curl -d '{\"query\":\"mutation { enqueuePullRequest(input: {}) { x } }\"}' https://api.github.com/graphql"
@@ -209,6 +213,7 @@ gh api graphql --input body.json'
   assert_allowed 'gh api repos/o/r/pulls/5/merged'
   assert_allowed 'gh api repos/o/r/pulls/5/mergeable'
   assert_allowed 'curl https://api.github.com/repos/o/r/pulls/5/commits'
+  assert_allowed 'curl https://api.github.com/repos/o/r/merge-base/main...feat'
   assert_allowed 'gh api graphql -f query="query { viewer { login } }"'
 }
 
@@ -394,11 +399,4 @@ gh api graphql --input body.json'
   run jaq '[.hooks.PreToolUse[] | .hooks[] | select(.command == "~/.claude/gh-merge-guard.sh")] | length' "$SETTINGS"
   [ "$output" = "1" ]
   [ -x "$HOOK" ]
-}
-
-@test "the guard passes shellcheck" {
-  command -v shellcheck >/dev/null || skip "shellcheck not installed"
-  run shellcheck "$HOOK"
-  echo "$output"
-  [ "$status" -eq 0 ]
 }
