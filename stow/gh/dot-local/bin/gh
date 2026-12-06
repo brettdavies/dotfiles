@@ -552,13 +552,15 @@ read_aliases() {
   return 0
 }
 
-# gh expands an alias after the wrapper has read the arguments, so the checks below
-# never see the command it stands for. gh finds an alias the way it finds any
+# gh expands an alias after the wrapper has read the arguments, so the merge checks
+# below never see the command it stands for. gh finds an alias the way it finds any
 # command, one level at a time with that level's flags before the word, so each
 # key is matched against the call with strip_word. A matching alias passes only when
 # its expansion, read with the call's other arguments, names neither merge nor api,
-# and is no shell command (!), placeholder ($), or quoted text. A config that cannot
-# be read refuses every call that has a word, since any word may be an alias.
+# and is no shell command (!), placeholder ($), or quoted text, and, while a freeze
+# holds, when the freeze check passes the command gh runs for it: the expansion's
+# words, then the call's other arguments. A config that cannot be read refuses every
+# call that has a word, since any word may be an alias.
 check_alias() {
   local i word words rest bare bad refuse_unread=false expansion
   read_aliases || refuse_unread=true
@@ -592,6 +594,7 @@ check_alias() {
     [[ "$expansion" == '!'* || "$expansion" == *['$"'\'\\]* ]] && bad=true
     $bad && refuse_merge "gh alias ${ALIAS_KEYS[i]} runs '$expansion', which the guard cannot read as the command it stands for, so it may merge." \
       "Run the plain command the alias stands for, so the checks read it: gh pr merge <number> -R <owner>/<repo>. $brett_merges"
+    ((${#frozen[@]})) && check_pr_freeze "${words[@]}" "${rest[@]}"
     return 0
   done
   return 0

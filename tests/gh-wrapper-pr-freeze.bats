@@ -24,7 +24,8 @@ setup_file() {
   git -C "$d/other-clone" remote add origin https://github.com/brettdavies/dotfiles.git
 }
 
-# GH_PR_FREEZE_FILE keeps the host's freeze file out of the run.
+# GH_PR_FREEZE_FILE keeps the host's freeze file out of the run, and GH_CONFIG_DIR
+# the host's gh aliases.
 setup() {
   FORK="$BATS_FILE_TMPDIR/fork-clone"
   OTHER="$BATS_FILE_TMPDIR/other-clone"
@@ -33,6 +34,13 @@ setup() {
   unset GH_REPO
   export GH_PR_FREEZE_FILE="$BATS_TEST_TMPDIR/freeze.txt"
   printf '%s\n' '# frozen upstreams' 'tobi/qmd  # vetted on the fork first' '# someone/else' >"$GH_PR_FREEZE_FILE"
+  export GH_CONFIG_DIR="$BATS_TEST_TMPDIR/gh-config"
+}
+
+# Writes gh's config.yml with the alias lines given.
+gh_aliases() {
+  mkdir -p "$GH_CONFIG_DIR"
+  printf '%s\n' 'version: "1"' 'aliases:' "$@" 'editor: vim' >"$GH_CONFIG_DIR/config.yml"
 }
 
 # Runs the wrapper from checkout $1 with the remaining args.
@@ -228,6 +236,30 @@ passed() {
   [ ! -e "$FAKE_GH_MARKER" ]
 }
 
+@test "an alias that expands to pr create or pr new on a frozen repo is blocked" {
+  gh_aliases '    pc: pr create' '    pn: pr new' '    p: pr'
+  run gh_in "$OTHER" pc -R tobi/qmd --title t
+  blocked
+  run gh_in "$OTHER" -R tobi/qmd pc --title t
+  blocked
+  run gh_in "$OTHER" p create -R tobi/qmd --title t
+  blocked
+  run gh_in "$FORK" pc --title t
+  blocked
+  run gh_in "$FORK" pn --title t
+  blocked
+}
+
+@test "an alias that expands to stack submit or stack link, directly or through extension exec, is blocked in a checkout with a frozen remote" {
+  gh_aliases '    ss: stack submit' '    sl: stack link' '    xs: extension exec stack submit'
+  run gh_in "$FORK" ss --auto
+  blocked
+  run gh_in "$FORK" sl --base main stack/a stack/b
+  blocked
+  run gh_in "$FORK" xs --auto
+  blocked
+}
+
 # ---------------------------------------------------------------------------
 # Passed: the fork, reads, comments, and repos the list does not name
 # ---------------------------------------------------------------------------
@@ -254,6 +286,15 @@ passed() {
   passed
   rm -f "$FAKE_GH_MARKER"
   run gh_in "$FORK" ext exec stack view --short
+  passed
+}
+
+@test "an alias whose expansion opens no pull request on a frozen repo passes in a frozen checkout" {
+  gh_aliases '    co: pr checkout' '    pc: pr create'
+  run gh_in "$FORK" co 5
+  passed
+  rm -f "$FAKE_GH_MARKER"
+  run gh_in "$FORK" pc -R brettdavies/qmd --title t
   passed
 }
 
