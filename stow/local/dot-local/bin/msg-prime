@@ -32,9 +32,9 @@ session="${repo//./_}-prime"
 # Homebrew's coreutils installs GNU timeout as gtimeout on a Mac, so the plain
 # name is missing there.
 if command -v timeout >/dev/null; then
-  timeout_bin=timeout
+  timeout_bin="timeout"
 elif command -v gtimeout >/dev/null; then
-  timeout_bin=gtimeout
+  timeout_bin="gtimeout"
 else
   echo "ERROR: msg-prime: neither timeout nor gtimeout is on PATH. Install it with: brew install coreutils" >&2
   exit 1
