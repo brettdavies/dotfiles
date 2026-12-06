@@ -218,55 +218,45 @@ _require_version() {
   }
 }
 
-@test "npm: gate holds an in-window upstream release back on a globally-installed package" {
+# The probe installs the npm package itself: it bundles every dependency, so
+# the dry run has nothing else to resolve and takes about 1 s, where a global
+# with a large dependency tree can run past the per-test time limit on a loaded
+# host.
+@test "npm: gate holds an in-window release of the npm package back" {
   command -v npm >/dev/null 2>&1 || skip "npm not installed"
   _require_version "$(npm --version 2>/dev/null)" "11.10.0" "npm" "brew upgrade node"
 
-  local cutoff pkgs pkg published candidate latest probed=0
+  local cutoff latest published
   cutoff=$(_cutoff_iso)
-  pkgs=$(npm list -g --depth=0 --parseable 2>/dev/null \
-    | awk -F/ 'NR>1 {print $NF}' \
-    | grep -v '^$' || true)
-  [ -n "$pkgs" ] || skip "no globally-installed npm packages"
-
-  for pkg in $pkgs; do
-    probed=$((probed + 1))
-    [ "$probed" -gt "$MAX_CANDIDATE_PROBES" ] && break
-    latest=$(npm view "$pkg" version 2>/dev/null || true)
-    [ -z "$latest" ] && continue
-    # time.modified bumps on any metadata change (deprecations, dist-tag
-    # edits), not just a publish, so it picks packages whose latest is
-    # already out of the window. Gate on the latest version's own publish
-    # time, mirroring the uv probe, so the candidate is genuinely in-window.
-    published=$(npm view "$pkg" time --json 2>/dev/null \
-      | jaq -r --arg v "$latest" '.[$v] // ""' 2>/dev/null || true)
-    [ -z "$published" ] && continue
-    if [ "$published" \> "$cutoff" ]; then
-      candidate="$pkg"
-      break
-    fi
-  done
-
-  [ -n "${candidate:-}" ] || skip "no globally-installed npm package has an upstream release inside the ${COOLDOWN_DAYS}-day window"
-  echo "# npm candidate: $candidate latest=$latest cutoff=$cutoff" >&3
+  latest=$(npm view npm version 2>/dev/null || true)
+  [ -n "$latest" ] || skip "could not read the npm package's latest version from the registry"
+  # time.modified bumps on any metadata change (deprecations, dist-tag edits),
+  # not just a publish, so read the latest version's own publish time, as the
+  # uv probe does.
+  published=$(npm view npm time --json 2>/dev/null \
+    | jaq -r --arg v "$latest" '.[$v] // ""' 2>/dev/null || true)
+  [ -n "$published" ] || skip "could not read the publish time of npm $latest from the registry"
+  [ "$published" \> "$cutoff" ] \
+    || skip "npm's latest release ($latest, published $published) is older than the ${COOLDOWN_DAYS}-day window"
+  echo "# npm latest=$latest published=$published cutoff=$cutoff" >&3
 
   local tmpdir resolved
   tmpdir=$(mktemp -d "$BATS_TEST_TMPDIR/gate-npm-XXXXXX")
   (
     cd "$tmpdir" || exit 1
     printf '{"name":"gate-test","version":"0.0.0","private":true}\n' >package.json
-    _with_gate npm install --dry-run --no-audit --no-fund "$candidate" 2>&1
-  ) | awk -v p="$candidate" '$1 == "add" && $2 == p {print $3; exit}' >"$tmpdir/resolved.txt"
+    _with_gate npm install --dry-run --no-audit --no-fund npm 2>&1
+  ) | awk '$1 == "add" && $2 == "npm" {print $3; exit}' >"$tmpdir/resolved.txt"
   resolved=$(cat "$tmpdir/resolved.txt" 2>/dev/null || true)
 
   [ -n "$resolved" ] || {
-    echo "could not parse resolved version for $candidate"
+    echo "could not parse the resolved version of npm"
     return 1
   }
-  echo "# npm resolved: $candidate@$resolved (held back from $latest)" >&3
+  echo "# npm resolved: npm@$resolved (held back from $latest)" >&3
   [ "$resolved" != "$latest" ] \
     || {
-      echo "npm gate ineffective: $candidate resolved to latest $latest"
+      echo "npm gate ineffective: npm resolved to latest $latest"
       return 1
     }
 }

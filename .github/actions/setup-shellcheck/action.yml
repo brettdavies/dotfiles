@@ -18,11 +18,11 @@ inputs:
   version:
     description: ShellCheck release tag to install
     required: false
-    default: v0.11.0
+    default: v0.12.0
   sha256:
     description: Checksum of the linux.x86_64 tarball for that release
     required: false
-    default: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+    default: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
 
 runs:
   using: composite
