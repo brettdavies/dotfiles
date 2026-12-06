@@ -319,6 +319,7 @@ gh api graphql --input body.json'
   [[ $reason == *"next_step [rerun-as-plain-gh]"* ]]
   [[ $reason == *"gh pr merge <n> -R <owner>/<repo>"* ]]
   [[ $reason == *"GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"* ]]
+  [[ $reason == *"Name the repository with -R or GH_REPO: a cd"*"does not carry into the gh call."* ]]
   [[ $reason == *"Text that only mentions a merge"*"is denied too"*"one rewrite"* ]]
   [[ $reason == *'no ; & | $ ` ( ) < > or newline'* ]]
   [[ $reason == *'docs: ~/.claude/guides/git-and-github.md § "Stacked PRs"' ]]

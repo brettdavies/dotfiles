@@ -174,6 +174,7 @@ text="gh-merge-guard denied [$code]: $why. A merge into main or master is Brett'
 next_step [rerun-as-plain-gh]: run it as a command of its own, with the first word gh and nothing else in the call: no ; & | \$ \` ( ) < > or newline anywhere in it.
   a pull request: gh pr merge <n> -R <owner>/<repo>
   a stack:        GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes
+Name the repository with -R or GH_REPO: a cd, in this call or an earlier one, does not carry into the gh call.
 Text that only mentions a merge (an rg pattern, an echo, a commit message) is denied too; a wrong deny costs one rewrite of the search, so leave pr or stack next to merge out of it.
 docs: $DOCS"
 
