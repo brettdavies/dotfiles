@@ -135,6 +135,22 @@ passed() {
   blocked
 }
 
+@test "pr new, gh's alias of pr create, on a frozen repo is blocked" {
+  run gh_in "$OTHER" pr new -R tobi/qmd --title t
+  blocked
+  run gh_in "$OTHER" pr -R tobi/qmd new --title t
+  blocked
+  run gh_in "$FORK" pr new --title t
+  blocked
+}
+
+@test "pr create --attach takes the next argument as its value, so it hides no -R" {
+  run gh_in "$OTHER" pr create -R tobi/qmd --attach --repo=brettdavies/qmd --title t
+  blocked
+  run gh_in "$OTHER" pr create -R tobi/qmd --attach -Rbrettdavies/qmd --title t
+  blocked
+}
+
 @test "root flags before api do not hide a POST to a frozen repo's pulls" {
   run gh_in "$OTHER" -X POST api repos/tobi/qmd/pulls -f title=t -f head=a -f base=main
   blocked
@@ -147,6 +163,15 @@ passed() {
 
 @test "unqualified stack link in a checkout with a frozen remote is blocked" {
   run gh_in "$FORK" stack link --base main stack/a stack/b
+  blocked
+}
+
+@test "flags before stack or its subcommand do not hide stack submit or stack link" {
+  run gh_in "$FORK" -R tobi/qmd stack submit --auto
+  blocked
+  run gh_in "$FORK" -R brettdavies/qmd stack link --base main stack/a stack/b
+  blocked
+  run gh_in "$FORK" stack -R brettdavies/qmd submit --auto
   blocked
 }
 
