@@ -184,10 +184,10 @@ _pr_base() {
 # itself, and a merge command line never reads the PR freeze file under HOME.
 _gh() {
   gh_status=0
-  gh_output=$(cd "${GH_CWD:-$BATS_FILE_TMPDIR/one-remote}" && env PATH="$ALIAS:$REAL:$PATH" \
+  gh_output=$(cd "${GH_CWD:-$BATS_FILE_TMPDIR/one-remote}" && env PATH="${GH_PATH_PREFIX:+$GH_PATH_PREFIX:}$ALIAS:$REAL:$PATH" \
     GH_PR_FREEZE_FILE="${GH_PR_FREEZE_FILE:-$TMP/no-freeze.txt}" \
-    "$WRAPPER" "$@" 2>&1 <"${GH_STDIN_FILE:-/dev/null}") || gh_status=$?
-  echo "gh $*: status=$gh_status output=$gh_output"
+    "${GH_CMD:-$WRAPPER}" "$@" 2>&1 <"${GH_STDIN_FILE:-/dev/null}") || gh_status=$?
+  echo "${GH_CMD:-gh} $*: status=$gh_status output=$gh_output"
 }
 
 _assert_refused() {
@@ -729,10 +729,7 @@ _assert_no_lookups() {
   printf '%s\n' '#!/bin/sh' 'exec gh stack "$@"' >"$TMP/stubs/land"
   chmod +x "$TMP/stubs/land"
   _stack_by_number local/here 7 main
-  gh_status=0
-  gh_output=$(cd "$BATS_FILE_TMPDIR/one-remote" && env PATH="$TMP/stubs:$ALIAS:$REAL:$PATH" \
-    GH_PR_FREEZE_FILE="$TMP/no-freeze.txt" land merge 7 --squash --yes 2>&1 </dev/null) || gh_status=$?
-  echo "land merge 7: status=$gh_status output=$gh_output"
+  GH_PATH_PREFIX=$TMP/stubs GH_CMD=land _gh merge 7 --squash --yes
   _assert_refused "merging into main"
 }
 
