@@ -609,7 +609,7 @@ verify_guard() {
 verify_linux() {
   local branch version matched=1
   if [ ! -r "$PROC_VERSION" ]; then
-    if dpkg-query -W -f='${db:Status-Abbrev}\n' 'nvidia-kernel-common-*-server' 2>/dev/null | grep -q '^ii'; then
+    if grep -q '^ii' < <(dpkg-query -W -f='${db:Status-Abbrev}\n' 'nvidia-kernel-common-*-server' 2>/dev/null); then
       fail "the NVIDIA driver is installed but its kernel module is not loaded" "$DKMS_CMD"
       finish
     fi

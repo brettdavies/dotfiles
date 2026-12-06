@@ -70,7 +70,7 @@ verify_linux() {
 
   # 2. CUDA pin in the live process env, not just the unit file.
   envfile="/proc/$pid/environ"
-  if tr '\0' '\n' <"$envfile" 2>/dev/null | grep -qx 'NODE_LLAMA_CPP_GPU=cuda'; then
+  if grep -qx 'NODE_LLAMA_CPP_GPU=cuda' < <(tr '\0' '\n' <"$envfile" 2>/dev/null); then
     pass "NODE_LLAMA_CPP_GPU=cuda is set in the live environment of PID $pid"
   else
     fail "NODE_LLAMA_CPP_GPU=cuda missing from $envfile (unit file pin not live; daemon-reload + restart?)"
