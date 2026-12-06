@@ -377,13 +377,15 @@ read_stack_merge_args() {
 
 # Runs `gh api $1 --jq $2`, where the filter spells each base branch as ok:<base>,
 # and prints the bases, one per line. Returns 1 when GitHub answers 404 and 2 for
-# any other failure or an answer with no base. stderr is read with stdout because
+# any other failure, after writing gh's last error line to stderr, or an answer
+# with no base. stderr is read with stdout because
 # only a 404 may send the caller on to another lookup, and gh writes its notices
 # there even on success, so only an ok: line counts as an answer.
 stack_bases() {
   local out line found=2
   out=$("$real_gh" api "$1" --jq "$2" 2>&1) || {
     [[ "$out" == *"(HTTP 404)"* ]] && return 1
+    printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n 1 >&2
     return 2
   }
   while IFS= read -r line; do
@@ -423,7 +425,8 @@ stack_trunks() {
 if is_pr_merge "$@"; then
   read_merge_args
   [[ -z $MERGE_UNREADABLE ]] \
-    || refuse_merge "cannot read '$MERGE_UNREADABLE' in this merge, so the guard cannot tell which pull request it names." "$brett_merges"
+    || refuse_merge "cannot read '$MERGE_UNREADABLE' in this merge, so the guard cannot tell which pull request it names." \
+      "Rerun with the flags gh pr merge reads: gh pr merge <number> -R <owner>/<repo>. $brett_merges"
   if ! $MERGE_HELP; then
     base_branch=$("$real_gh" pr view "${MERGE_REPO[@]}" --json baseRefName --jq '.baseRefName' -- "${MERGE_SELECTOR[@]}") \
       && [[ -n $base_branch ]] \
@@ -436,11 +439,12 @@ if is_pr_merge "$@"; then
 fi
 
 if is_stack_merge "$@"; then
+  stack_merge_form="GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"
   read_stack_merge_args
   [[ -z $MERGE_UNREADABLE ]] \
-    || refuse_merge "cannot read '$MERGE_UNREADABLE' in this stack merge, so the guard cannot tell which stack it names." "$brett_merges"
+    || refuse_merge "cannot read '$MERGE_UNREADABLE' in this stack merge, so the guard cannot tell which stack it names." \
+      "Rerun with the flags gh stack merge reads: $stack_merge_form. $brett_merges"
   if ! $MERGE_HELP; then
-    stack_merge_form="GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"
     ((${#STACK_SELECTOR[@]})) \
       || refuse_merge "gh stack merge names no stack or pull request, so the guard cannot read the stack's trunk." \
         "Name the stack's top PR: $stack_merge_form. $brett_merges"

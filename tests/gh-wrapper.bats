@@ -447,6 +447,7 @@ _expect_guard_reads_46_here() {
   _gh pr merge --flag-from-a-later-gh 46
   _assert_refused "--flag-from-a-later-gh"
   [[ "$gh_output" == *"GitHub web UI"* ]]
+  [[ "$gh_output" == *"gh pr merge <number> -R <owner>/<repo>"* ]]
   _gh pr merge 47
   _assert_refused "cannot determine"
   [[ "$gh_output" == *"GitHub web UI"* ]]
@@ -593,6 +594,7 @@ _assert_no_lookups() {
   _stacks_of_pr local/here 7 dev
   _gh stack merge 7 --squash --yes
   _assert_refused "cannot determine"
+  [[ "$gh_output" == *"gh: Server Error (HTTP 500)"* ]]
   _assert_lookups 'api repos/{owner}/{repo}/stacks/7'
 }
 
@@ -777,6 +779,7 @@ _assert_no_lookups() {
   _stack_by_number local/here 7 dev
   _gh stack merge 7 --flag-from-a-later-gh
   _assert_refused "--flag-from-a-later-gh"
+  [[ "$gh_output" == *"GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"* ]]
   _gh stack merge 7 -R other/there
   _assert_refused "-R"
   _gh stack merge 7 -yz
