@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Wrapper to block AI agents from merging PRs into main, and anyone from opening
-# a PR on a repository under a PR freeze. All other gh commands (including pr
-# merge to non-main branches) pass through.
+# Wrapper to block AI agents from merging PRs into main or master, and anyone from
+# opening a PR on a repository under a PR freeze. It reads `pr merge` and `stack
+# merge` for their base, and refuses every `gh api` call that merges a PR, since
+# an API call has no base to read. All other gh commands (including a merge into
+# a branch other than main or master) pass through.
 
 self="${BASH_SOURCE[0]}"
 
@@ -84,27 +86,61 @@ refuse_frozen() {
   exit 1
 }
 
-check_pr_freeze() {
-  local explicit="" method="" has_fields=false graphql=false endpoint="" input="" prev="" arg hit url target
+# Reads the arguments of a `pr create` or `api` call into A_EXPLICIT (the -R target),
+# A_METHOD, A_FIELDS (a field or --input is given, which makes an api call a POST),
+# A_GRAPHQL, A_ENDPOINT (owner/repo of a repos/<owner>/<repo>/pulls endpoint),
+# A_MERGE_EP (a pulls/<n>/merge or merge-async endpoint, in any spelling gh takes:
+# a leading slash, a full URL, a placeholder, a query), and A_FILES (what a GraphQL
+# body may be read from: --input and -F name=@file, `-` for stdin).
+read_call_args() {
+  local prev="" arg
+  A_EXPLICIT="" A_METHOD="" A_FIELDS=false A_GRAPHQL=false A_ENDPOINT="" A_MERGE_EP=false A_FILES=()
   for arg in "$@"; do
     case "$prev" in
-      -R | --repo) explicit=$arg ;;
-      -X | --method) method=$arg ;;
-      --input) input=$arg ;;
+      -R | --repo) A_EXPLICIT=$arg ;;
+      -X | --method) A_METHOD=$arg ;;
+      --input) A_FILES+=("$arg") ;;
     esac
     case "$arg" in
-      --repo=*) explicit=${arg#--repo=} ;;
-      -R=*) explicit=${arg#-R=} ;;
-      -R?*) explicit=${arg#-R} ;;
-      --method=*) method=${arg#--method=} ;;
-      -X?*) method=${arg#-X} ;;
-      -f | -F | --field | --raw-field | --input | -f?* | -F?* | --field=* | --raw-field=* | --input=*) has_fields=true ;;
-      graphql | /graphql) graphql=true ;;
+      --repo=*) A_EXPLICIT=${arg#--repo=} ;;
+      -R=*) A_EXPLICIT=${arg#-R=} ;;
+      -R?*) A_EXPLICIT=${arg#-R} ;;
+      --method=*) A_METHOD=${arg#--method=} ;;
+      -X?*) A_METHOD=${arg#-X} ;;
+      -f | -F | --field | --raw-field | --input | -f?* | -F?* | --field=* | --raw-field=* | --input=*) A_FIELDS=true ;;
+      graphql | */graphql) A_GRAPHQL=true ;;
     esac
-    [[ "$arg" == --input=* ]] && input=${arg#--input=}
-    [[ "$arg" =~ ^/?repos/([^/]+/[^/?]+)/pulls/?(\?.*)?$ ]] && endpoint=${BASH_REMATCH[1]}
+    [[ "$arg" == --input=* ]] && A_FILES+=("${arg#--input=}")
+    [[ "$prev" == -F || "$prev" == --field ]] && [[ "$arg" =~ ^[^=]+=@(.+)$ ]] && A_FILES+=("${BASH_REMATCH[1]}")
+    [[ "$arg" =~ ^(--field=|-F)[^=]+=@(.+)$ ]] && A_FILES+=("${BASH_REMATCH[2]}")
+    [[ "$arg" =~ ^/?repos/([^/]+/[^/?]+)/pulls/?(\?.*)?$ ]] && A_ENDPOINT=${BASH_REMATCH[1]}
+    [[ "$arg" =~ (^|/)repos/[^/]+/[^/]+/pulls/[^/]+/merge(-async)?/?(\?.*)?$ ]] && A_MERGE_EP=true
     prev=$arg
   done
+}
+
+# Succeeds when the body of a GraphQL call matches the extended regex $1: the
+# arguments after it, the files the call reads, and stdin when it reads that. stdin
+# is buffered once into stdin_buf, to be handed on to the real gh.
+graphql_mentions() {
+  local pat=$1 f
+  shift
+  [[ "$*" =~ $pat ]] && return 0
+  for f in "${A_FILES[@]}"; do
+    if [[ "$f" == - ]]; then
+      [[ -n "${stdin_buf+set}" ]] || stdin_buf=$(cat)
+      [[ "$stdin_buf" =~ $pat ]] && return 0
+    elif [[ -r "$f" ]] && grep -Eq "$pat" "$f"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+check_pr_freeze() {
+  local explicit method has_fields graphql endpoint hit url target
+  read_call_args "$@"
+  explicit=$A_EXPLICIT method=$A_METHOD has_fields=$A_FIELDS graphql=$A_GRAPHQL endpoint=$A_ENDPOINT
 
   # Flags may come before either word of `pr create`, as strip_word reads them, and
   # gh answers a --help among them with help alone.
@@ -126,15 +162,8 @@ check_pr_freeze() {
     api\ *)
       if $graphql; then
         # A mutation's repository id is opaque here, so any createPullRequest
-        # is refused while a freeze holds. stdin is buffered to be read, then
-        # handed on to the real gh.
-        if [[ "$input" == - ]]; then
-          stdin_buf=$(cat)
-          [[ "$stdin_buf" == *createPullRequest* ]] && refuse_frozen "a GraphQL createPullRequest mutation (${frozen[*]})"
-        elif [[ -n "$input" && -r "$input" ]] && grep -q createPullRequest "$input"; then
-          refuse_frozen "a GraphQL createPullRequest mutation (${frozen[*]})"
-        fi
-        [[ "$*" == *createPullRequest* ]] && refuse_frozen "a GraphQL createPullRequest mutation (${frozen[*]})"
+        # is refused while a freeze holds.
+        graphql_mentions createPullRequest "$@" && refuse_frozen "a GraphQL createPullRequest mutation (${frozen[*]})"
       fi
       [[ -n "$endpoint" ]] || return 0
       hit=$(frozen_hit "$endpoint") || return 0
@@ -256,7 +285,140 @@ refuse_merge() {
   exit 1
 }
 
+brett_merges="Brett merges a pull request into main or master himself, in the GitHub web UI; the PR body is used as the squash commit message."
+
+# gh api has no base branch to read, so a call that merges is refused whatever it
+# merges into. A GET of a merge endpoint only asks whether the PR is merged.
+merge_mutations='mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest'
+
+refuse_api_merge() {
+  refuse_merge "$1: no gh api call may merge a pull request, whatever its base." \
+    "Merge with gh pr merge, which checks the base, or gh stack merge <top-pr> --squash --yes for a stack into dev. $brett_merges"
+}
+
+check_api_merge() {
+  local method
+  read_call_args "$@"
+  if $A_MERGE_EP; then
+    method=$(printf '%s' "$A_METHOD" | tr '[:lower:]' '[:upper:]')
+    if [[ -z "$method" ]]; then
+      if $A_FIELDS; then method=POST; else method=GET; fi
+    fi
+    [[ "$method" == GET || "$method" == HEAD ]] \
+      || refuse_api_merge "a $method request to a pull request's merge endpoint"
+  fi
+  if $A_GRAPHQL && graphql_mentions "$merge_mutations" "$@"; then
+    refuse_api_merge "a GraphQL mutation that merges, auto-merges or enqueues a pull request"
+  fi
+}
+
+# True for a `stack merge` command line, read as is_pr_merge reads `pr merge`.
+is_stack_merge() {
+  strip_word stack --version "$@" && strip_word merge '' "${STRIPPED[@]}" && MERGE_ARGS=("${STRIPPED[@]}")
+}
+
+# Reads MERGE_ARGS against `gh stack merge`'s own flags into STACK_SELECTOR (the
+# stack or PR number, at most one), MERGE_HELP, and MERGE_UNREADABLE for a flag it
+# does not know, a second number, or one that gh-stack would not read as a plain
+# positive integer.
+read_stack_merge_args() {
+  local arg cluster flag
+  STACK_SELECTOR=() MERGE_HELP=false MERGE_UNREADABLE=''
+  set -- "${MERGE_ARGS[@]}"
+  while (($#)); do
+    arg=$1
+    shift
+    case $arg in
+      --)
+        STACK_SELECTOR+=("$@")
+        break
+        ;;
+      --help) MERGE_HELP=true ;;
+      --merge | --rebase | --squash | --yes | --merge-method=*) ;;
+      --merge-method) (($#)) && shift ;;
+      --*)
+        MERGE_UNREADABLE=$arg
+        return
+        ;;
+      -?*)
+        cluster=${arg#-}
+        while [[ -n $cluster ]]; do
+          flag=${cluster:0:1}
+          cluster=${cluster:1}
+          case $flag in
+            h) MERGE_HELP=true ;;
+            y) ;;
+            *)
+              MERGE_UNREADABLE=$arg
+              return
+              ;;
+          esac
+        done
+        ;;
+      *) STACK_SELECTOR+=("$arg") ;;
+    esac
+  done
+  if ((${#STACK_SELECTOR[@]} > 1)); then
+    MERGE_UNREADABLE=${STACK_SELECTOR[1]}
+  elif ((${#STACK_SELECTOR[@]} == 1)) && [[ ! ${STACK_SELECTOR[0]} =~ ^[1-9][0-9]*$ ]]; then
+    MERGE_UNREADABLE=${STACK_SELECTOR[0]}
+  fi
+}
+
+# Runs `gh api $1 --jq $2`, where the filter spells each base branch as ok:<base>,
+# and prints the bases, one per line. Returns 1 when GitHub answers 404 and 2 for
+# any other failure or an answer with no base. stderr is read with stdout because
+# only a 404 may send the caller on to another lookup, and gh writes its notices
+# there even on success, so only an ok: line counts as an answer.
+stack_bases() {
+  local out line found=2
+  out=$("$real_gh" api "$1" --jq "$2" 2>&1) || {
+    [[ "$out" == *"(HTTP 404)"* ]] && return 1
+    return 2
+  }
+  while IFS= read -r line; do
+    if [[ "$line" == ok:?* ]]; then
+      printf '%s\n' "${line#ok:}"
+      found=0
+    fi
+  done <<<"$out"
+  return $found
+}
+
+# Prints the trunk of each stack that `gh stack merge [number]` merges into, one
+# per line, from the same lookups gh-stack makes, and fails when it cannot. A
+# number is a stack first and a pull request only when GitHub has no such stack.
+# A pull request's own base is its parent branch, so the trunk comes from the
+# stack's base. Without a number the stack comes from the local stack file, which
+# `gh stack view --json` reads: its trunk and a pull request in it, whose stack
+# GitHub then names.
+stack_trunks() {
+  local view local_trunk bases rc re
+  local list_filter='.[].base.ref | "ok:" + .'
+  if (($# == 0)); then
+    view=$("$real_gh" stack view --json 2>/dev/null) || return 1
+    re='"trunk": *"([^"]+)"'
+    [[ "$view" =~ $re ]] || return 1
+    local_trunk=${BASH_REMATCH[1]}
+    re='"number": *([0-9]+)'
+    [[ "$view" =~ $re ]] || return 1
+    bases=$(stack_bases "repos/{owner}/{repo}/stacks?pull_request=${BASH_REMATCH[1]}" "$list_filter") || return 1
+    printf '%s\n%s\n' "$local_trunk" "$bases"
+    return 0
+  fi
+  bases=$(stack_bases "repos/{owner}/{repo}/stacks/$1" '"ok:" + .base.ref')
+  rc=$?
+  if ((rc == 0)); then
+    printf '%s\n' "$bases"
+    return 0
+  fi
+  ((rc == 1)) || return 1
+  bases=$(stack_bases "repos/{owner}/{repo}/stacks?pull_request=$1" "$list_filter") || return 1
+  printf '%s\n' "$bases"
+}
+
 ((${#frozen[@]})) && check_pr_freeze "$@"
+[[ "${1:-}" == api ]] && check_api_merge "$@"
 
 # The lookup asks real gh with the merge's own repository and selector, under the
 # same GH_REPO, so both resolve one PR. Its stdout alone is the base, because gh
@@ -264,17 +426,32 @@ refuse_merge() {
 # neither main nor master is refused.
 if is_pr_merge "$@"; then
   read_merge_args
-  ask_human="Ask the human to perform the merge; the PR body is used as the squash commit message."
   [[ -z $MERGE_UNREADABLE ]] \
-    || refuse_merge "cannot read '$MERGE_UNREADABLE' in this merge, so the guard cannot tell which pull request it names." "$ask_human"
+    || refuse_merge "cannot read '$MERGE_UNREADABLE' in this merge, so the guard cannot tell which pull request it names." "$brett_merges"
   if ! $MERGE_HELP; then
     base_branch=$("$real_gh" pr view "${MERGE_REPO[@]}" --json baseRefName --jq '.baseRefName' -- "${MERGE_SELECTOR[@]}") \
       && [[ -n $base_branch ]] \
       || refuse_merge "cannot determine this pull request's base branch, so it may be merging into main." \
-        "Name the PR and its repository (gh pr merge <number> -R <owner>/<repo>), or ask the human to perform the merge."
+        "Name the PR and its repository (gh pr merge <number> -R <owner>/<repo>); a merge into main or master is Brett's, in the GitHub web UI."
     if [[ $base_branch == main || $base_branch == master ]]; then
-      refuse_merge "merging into $base_branch requires human approval." "$ask_human"
+      refuse_merge "merging into $base_branch requires human approval." "$brett_merges"
     fi
+  fi
+fi
+
+if is_stack_merge "$@"; then
+  read_stack_merge_args
+  [[ -z $MERGE_UNREADABLE ]] \
+    || refuse_merge "cannot read '$MERGE_UNREADABLE' in this stack merge, so the guard cannot tell which stack it names." "$brett_merges"
+  if ! $MERGE_HELP; then
+    stack_trunk_list=$(stack_trunks "${STACK_SELECTOR[@]}") && [[ -n $stack_trunk_list ]] \
+      || refuse_merge "cannot determine this stack's trunk, so it may be merging into main." \
+        "Name the stack or a PR in it (gh stack merge <number>) from the stack's repository; a merge into main or master is Brett's, in the GitHub web UI."
+    for trunk in $stack_trunk_list; do
+      if [[ $trunk == main || $trunk == master ]]; then
+        refuse_merge "merging into $trunk (this stack's trunk) requires human approval." "$brett_merges"
+      fi
+    done
   fi
 fi
 
