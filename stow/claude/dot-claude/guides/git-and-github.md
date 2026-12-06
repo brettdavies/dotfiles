@@ -262,21 +262,10 @@ and check that the resolved diff's `git patch-id --stable` matches the upper PR'
 `git merge-tree --write-tree` over the planned squash order shows beforehand which PRs will need this. Steps and
 caveats: `docs/solutions/workflow-issues/resolve-stacked-pr-after-base-squash-merge-and-verify-by-patch-id.md`.
 
-Without the extension, the equivalent is the asynchronous merge endpoint. GitHub refuses the synchronous
+Without the extension, install it (`gh extension install github/gh-stack`). The `gh` wrapper refuses every `gh api` call
+that merges a PR, the asynchronous `pulls/<n>/merge-async` endpoint included, and GitHub refuses the synchronous
 `PUT .../pulls/<n>/merge` for any PR it tracks as part of a stack, including one it rebased itself after the PR below
-merged, so do not retry through it:
-
-```bash
-gh pr view <n> --json body -q .body > <scratchpad>/pr<n>-merge-msg.md      # trash after the merge
-gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge-async \
-  -f merge_method=squash -f merge_action=direct_merge -f sha=<full-head-sha> \
-  -f commit_title="<pr title> (#<n>)" -F commit_message=@<scratchpad>/pr<n>-merge-msg.md
-gh api repos/<owner>/<repo>/pulls/<n>/merge-async/<uuid>                   # poll until status is "merged"
-```
-
-The 202 response carries `details.uuid`; poll until `status` is `merged` or `failed`. Pass `commit_title` and
-`commit_message` explicitly so the squash keeps the web UI's `<title> (#n)` + body shape. This endpoint also merges
-every PR up to and including the one named, so call it on the lowest unmerged PR.
+merged. A merge into `main` or `master` is Brett's, in the GitHub web UI.
 
 ### Bookkeeping: link, adopt, inspect, detach
 
