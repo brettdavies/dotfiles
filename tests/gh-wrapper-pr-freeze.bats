@@ -175,6 +175,16 @@ passed() {
   blocked
 }
 
+@test "stack submit and stack link through gh extension exec, ext exec, or extensions exec are blocked" {
+  local word
+  for word in extension ext extensions; do
+    run gh_in "$FORK" "$word" exec stack submit --auto
+    blocked
+    run gh_in "$FORK" "$word" exec stack link --base main stack/a stack/b
+    blocked
+  done
+}
+
 @test "stack submit with -R fork is still blocked, since gh-stack ignores -R" {
   run gh_in "$FORK" stack submit -R brettdavies/qmd
   blocked

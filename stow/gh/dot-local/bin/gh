@@ -211,11 +211,13 @@ check_pr_freeze() {
 
   # Flags may come before either word of `pr create` (gh's alias `pr new`), `stack
   # submit`, and `stack link`, and before `api`, as strip_word reads them, and gh
-  # answers a --help among them with help alone.
+  # answers a --help among them with help alone. The stack routes may also run
+  # through `gh extension exec`.
   local route=""
+  read_extension_exec "$@"
   if strip_word pr --version "$@" && { strip_word create '' "${STRIPPED[@]}" || strip_word new '' "${STRIPPED[@]}"; } && ! $HELP_FLAG; then
     route="pr create"
-  elif strip_word stack --version "$@" && { strip_word submit '' "${STRIPPED[@]}" || strip_word link '' "${STRIPPED[@]}"; } && ! $HELP_FLAG; then
+  elif strip_word stack --version "${EXEC_ARGS[@]}" && { strip_word submit '' "${STRIPPED[@]}" || strip_word link '' "${STRIPPED[@]}"; } && ! $HELP_FLAG; then
     route=stack
   elif strip_word api --version "$@"; then
     route=api
@@ -395,19 +397,27 @@ check_api_merge() {
   fi
 }
 
-# True for a `stack merge` command line, read as is_pr_merge reads `pr merge`. It
-# is also true when `gh extension exec` hands the stack extension the same words:
-# exec forwards everything after it, extension name first, and the extension
-# command answers to `ext` and `extensions` as well.
-is_stack_merge() {
-  local word args=("$@")
+# Sets EXEC_ARGS to the arguments as an extension receives them: without the words
+# of `gh extension exec`, which forwards everything after it, extension name first,
+# and whose extension command answers to `ext` and `extensions` as well. A call
+# that does not run through exec leaves them whole.
+read_extension_exec() {
+  local word
+  EXEC_ARGS=("$@")
   for word in extension ext extensions; do
     if strip_word "$word" --version "$@" && strip_word exec '' "${STRIPPED[@]}"; then
-      args=("${STRIPPED[@]}")
-      break
+      EXEC_ARGS=("${STRIPPED[@]}")
+      return 0
     fi
   done
-  strip_word stack --version "${args[@]}" && strip_word merge '' "${STRIPPED[@]}" && MERGE_ARGS=("${STRIPPED[@]}")
+  return 0
+}
+
+# True for a `stack merge` command line, read as is_pr_merge reads `pr merge`,
+# directly or through `gh extension exec`.
+is_stack_merge() {
+  read_extension_exec "$@"
+  strip_word stack --version "${EXEC_ARGS[@]}" && strip_word merge '' "${STRIPPED[@]}" && MERGE_ARGS=("${STRIPPED[@]}")
 }
 
 # Reads MERGE_ARGS against `gh stack merge`'s own flags into STACK_SELECTOR (the
