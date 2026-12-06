@@ -28,6 +28,16 @@
 # .../bin/gh` pass. A wrapper that takes a value of its own (`timeout 60`, `sudo
 # -u bob`) hides the gh behind it.
 #
+# A separator inside a quoted string counts as a separator, since a shell or a
+# runner (bash -c, eval, ssh, xargs) may run that text. The one exception is a
+# quoted argument of grep, egrep, fgrep or rg where that tool is the bare first
+# word of a simple command outside any subshell, substitution or backticks:
+# such a tool only searches its arguments, so its quoted strings end no command.
+# The command is read as written, with no exception, when it holds a newline, a
+# <, a $'...' string, a double-quoted $( or backtick, a quote with no partner,
+# or rg's --pre or --hostname-bin, which run a program. The merge text is read
+# as written either way.
+#
 # Protocol: exit 0 + JSON deny on stdout to block. Exit 0 + no output to allow.
 # Exit 2 + JSON deny when the call cannot be checked: no JSON parser on PATH,
 # or a failure inside this script.
@@ -54,6 +64,7 @@ readonly MERGE_MUTATION='mergePullRequest|enablePullRequestAutoMerge|enqueuePull
 readonly WRAPPER_WORDS=' sudo env doas nohup time nice setsid stdbuf xargs exec then do else elif if while until '
 readonly SHELL_WORDS=' bash sh zsh dash '
 readonly DIRECT_WORDS=" command${SHELL_WORDS}"
+readonly READER_RE='^[[:space:]]*(grep|egrep|fgrep|rg)[[:space:]]'
 
 INPUT=$(cat)
 
@@ -80,12 +91,57 @@ plain_gh() {
   [[ $s =~ ^[[:space:]]*(GH_REPO=[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+[[:space:]]+)?gh([[:space:]]|$) ]]
 }
 
-# One word per token; separators and the characters that open a command become
-# a lone `;`, and what no word is made of becomes a space.
-words=${CMD//[';&|(){}`'$'\n']/ ; }
-words=${words//[^[:alnum:]_.\/=@:~+,%;-]/ }
-read -ra T <<<"$words"
-N=${#T[@]}
+# Splits $1 into T, one word per token; separators and the characters that open
+# a command become a lone `;`, and what no word is made of becomes a space.
+split_words() {
+  local words=${1//[';&|(){}`'$'\n']/ ; }
+  words=${words//[^[:alnum:]_.\/=@:~+,%;-]/ }
+  read -ra T <<<"$words"
+  N=${#T[@]}
+}
+
+# Sets MASKED to CMD with the separators inside each quoted string turned to _,
+# where the string is an argument of a reader that opens a simple command
+# outside any subshell, substitution or backticks. MASKED is CMD as written when
+# the scan could misread the quoting or the reader could run a program.
+mask_reader_quotes() {
+  local s=$CMD out='' c d inner i j n=${#CMD} cs=0 depth=0 bt=0
+  MASKED=$CMD
+  [[ $s != *[$'\n<']* && $s != *"\$'"* && $s != *--pre* && $s != *--hostname-bin* ]] || return 0
+  for ((i = 0; i < n; i++)); do
+    c=${s:i:1}
+    if [[ $c == \\ ]]; then
+      out+=${s:i:2}
+      i=$((i + 1))
+      continue
+    fi
+    if [[ $c == [\'\"] ]]; then
+      for ((j = i + 1; j < n; j++)); do
+        d=${s:j:1}
+        [[ $d != "$c" ]] || break
+        if [[ $c == \" && $d == \\ ]]; then j=$((j + 1)); fi
+      done
+      ((j < n)) || return 0
+      inner=${s:i+1:j-i-1}
+      # shellcheck disable=SC2016  # a literal $( or backtick in the quoted text, never expanded
+      [[ $c == \' || ($inner != *'$('* && $inner != *'`'*) ]] || return 0
+      if ((! depth && ! bt)) && [[ ${out:cs} =~ $READER_RE ]]; then
+        inner=${inner//[';&|(){}`']/_}
+      fi
+      out+=$c$inner$c
+      i=$j
+      continue
+    fi
+    out+=$c
+    case $c in
+      '(') depth=$((depth + 1)) ;;
+      ')') if ((depth)); then depth=$((depth - 1)); fi ;;
+      '`') bt=$((! bt)) ;;
+      [';&|']) if ((! depth && ! bt)); then cs=${#out}; fi ;;
+    esac
+  done
+  MASKED=$out
+}
 
 # True when the words after T[$1] reach `merge` through flags and their values:
 # a flag with no = may take the next word, so that word is skipped.
@@ -126,20 +182,38 @@ command_word() {
   ((!skipped)) && [[ $DIRECT_WORDS == *" $w "* ]]
 }
 
-what="" cw=""
-for ((i = 0; i < N; i++)); do
-  w=${T[i]}
-  base=${w##*/}
-  wv=${w##*=}
-  if [[ -z $what ]]; then
-    if [[ $wv == pr || $wv == stack || ${wv##*/} == gh-stack ]] && reaches_merge "$i"; then
-      what="\`${wv##*/} merge\`"
+# Sets cw to the first word of T that is a gh named by a path, or the gh-stack
+# binary, standing where a command word does.
+find_command_word() {
+  local i w base
+  cw=""
+  for ((i = 0; i < N; i++)); do
+    w=${T[i]}
+    base=${w##*/}
+    if [[ ($w == */* && $base == gh) || $base == gh-stack ]] && command_word "$i"; then
+      cw=$w
+      return 0
     fi
-  fi
-  if [[ -z $cw ]] && [[ ($w == */* && $base == gh) || $base == gh-stack ]] && command_word "$i"; then
-    cw=$w
+  done
+}
+
+what=""
+split_words "$CMD"
+for ((i = 0; i < N; i++)); do
+  wv=${T[i]##*=}
+  if [[ $wv == pr || $wv == stack || ${wv##*/} == gh-stack ]] && reaches_merge "$i"; then
+    what="\`${wv##*/} merge\`"
+    break
   fi
 done
+find_command_word
+if [[ -n $cw ]]; then
+  mask_reader_quotes
+  if [[ $MASKED != "$CMD" ]]; then
+    split_words "$MASKED"
+    find_command_word
+  fi
+fi
 
 if [[ -z $what ]]; then
   decoded=$CMD
