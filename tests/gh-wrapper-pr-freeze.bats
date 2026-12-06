@@ -135,6 +135,11 @@ passed() {
   blocked
 }
 
+@test "root flags before api do not hide a POST to a frozen repo's pulls" {
+  run gh_in "$OTHER" -X POST api repos/tobi/qmd/pulls -f title=t -f head=a -f base=main
+  blocked
+}
+
 @test "unqualified stack submit in a checkout with a frozen remote is blocked" {
   run gh_in "$FORK" stack submit --auto
   blocked

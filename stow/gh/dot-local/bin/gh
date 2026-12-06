@@ -195,7 +195,7 @@ graphql_mentions() {
         ;;
       *)
         if [[ -f "$f" ]]; then
-          grep -Eq "$pat" "$f" && return 0
+          grep -Eq -e "$pat" -- "$f" && return 0
         elif [[ -e "$f" ]]; then
           refuse_merge "$f is a pipe, a process substitution, or a device, and the guard cannot read it without taking what gh needs." \
             "Pass the body in a regular file, or on stdin with --input -."
@@ -209,11 +209,13 @@ graphql_mentions() {
 check_pr_freeze() {
   local explicit method has_fields graphql endpoint hit url target
 
-  # Flags may come before either word of `pr create`, as strip_word reads them, and
-  # gh answers a --help among them with help alone.
+  # Flags may come before either word of `pr create` and before `api`, as strip_word
+  # reads them, and gh answers a --help among them with help alone.
   local route="${1:-} ${2:-}"
   if strip_word pr --version "$@" && strip_word create '' "${STRIPPED[@]}" && ! $HELP_FLAG; then
     route="pr create"
+  elif strip_word api --version "$@"; then
+    route=api
   fi
   case "$route" in
     "pr create" | "stack submit" | "stack link")
@@ -233,7 +235,7 @@ check_pr_freeze() {
         hit=$(frozen_hit "$url") && refuse_frozen "$hit"
       done < <(git remote -v 2>/dev/null)
       ;;
-    api\ *)
+    api)
       read_call_args api "$@"
       method=$A_METHOD has_fields=$A_FIELDS graphql=$A_GRAPHQL endpoint=$A_ENDPOINT
       if $graphql; then
@@ -584,7 +586,7 @@ check_alias() {
 
 ((${#frozen[@]})) && check_pr_freeze "$@"
 check_alias "$@"
-[[ "${1:-}" == api ]] && check_api_merge "$@"
+strip_word api --version "$@" && check_api_merge "$@"
 
 # The lookup asks real gh with the merge's own repository and selector, under the
 # same GH_REPO, so both resolve one PR. Its stdout alone is the base, because gh

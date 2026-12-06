@@ -1067,6 +1067,28 @@ _expect_api_forwarded() {
   _assert_refused "a pipe"
 }
 
+@test "api merge: flags before api, which gh hands to the api command, do not hide the call" {
+  _fake_gh_with_stacks
+  _gh -X PUT api repos/o/r/pulls/5/merge
+  _assert_refused "gh api"
+  _gh --method=PUT api repos/o/r/pulls/5/merge
+  _assert_refused "gh api"
+  _gh -f 'query=mutation { mergePullRequest(input: {}) { clientMutationId } }' api graphql
+  _assert_refused "gh api"
+  _gh -X GET api repos/o/r/pulls/5/merge
+  _assert_forwarded_verbatim -X GET api repos/o/r/pulls/5/merge
+}
+
+@test "api merge: a body file named like a grep option is read, not taken for an option" {
+  _fake_gh_with_stacks
+  mkdir -p "$TMP/dashes"
+  printf '%s\n' 'mutation { mergePullRequest(input: {}) { clientMutationId } }' >"$TMP/dashes/-v"
+  GH_CWD="$TMP/dashes" _gh api graphql --input -v
+  _assert_refused "gh api"
+  GH_CWD="$TMP/dashes" _gh api graphql -F query=@-v
+  _assert_refused "gh api"
+}
+
 # ---------------------------------------------------------------------------
 # gh aliases
 # ---------------------------------------------------------------------------
