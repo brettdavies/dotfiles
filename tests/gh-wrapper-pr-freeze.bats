@@ -249,6 +249,14 @@ passed() {
   passed
 }
 
+@test "other stack subcommands in a checkout with a frozen remote pass, directly and through ext exec" {
+  run gh_in "$FORK" stack view --short
+  passed
+  rm -f "$FAKE_GH_MARKER"
+  run gh_in "$FORK" ext exec stack view --short
+  passed
+}
+
 @test "unqualified pr create in a checkout with no frozen remote passes" {
   run gh_in "$OTHER" pr create --title t
   passed
