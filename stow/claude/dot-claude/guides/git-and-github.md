@@ -200,8 +200,9 @@ one named in a single all-or-nothing operation: each PR squashes into the base u
 body, so a provenance guard that requires the `(#n)` reference still passes, and a failure on any one PR merges none of
 them. Only open/not-draft state is checked client-side; branch protection and rulesets are evaluated server-side when
 the merge runs, and bypassing merge requirements is not supported for stacks. The `gh` wrapper reads the stack's trunk
-first and refuses a stack into `main` or `master`, which Brett merges in the GitHub web UI; `gh-merge-guard.sh` denies
-the same merge run through a gh named by a path or through the `gh-stack` binary.
+first and refuses a stack into `main` or `master`, which Brett merges in the GitHub web UI, so name the top PR, and set
+`GH_REPO=<owner>/<repo>` in a clone with more than one remote; `gh-merge-guard.sh` denies a command that names a merge
+unless the whole command is one plain `gh` call.
 
 Prefer it, because merging one PR at a time is quadratic in CI. GitHub restacks every tracked branch above each merge,
 and a workflow triggered on `pull_request` with no path filter cannot tell that the restacked trees are byte-identical,
