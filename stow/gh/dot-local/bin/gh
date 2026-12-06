@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Wrapper to block AI agents from merging PRs into main or master, and anyone from
 # opening a PR on a repository under a PR freeze. It reads `pr merge` and `stack
-# merge` for their base, and refuses every `gh api` call that merges a PR, since
-# an API call has no base to read. All other gh commands (including a merge into
-# a branch other than main or master) pass through.
+# merge` for their base, and refuses every `gh api` call that merges a PR or a
+# branch, since an API call has no base to read, and a gh alias that may stand for
+# a merge. All other gh commands (including a merge into a branch other than main
+# or master) pass through.
 
 self="${BASH_SOURCE[0]}"
 
@@ -86,53 +87,111 @@ refuse_frozen() {
   exit 1
 }
 
+# The flags of `gh api` and `pr create` that take the next argument as their value.
+value_flags=' -R --repo -X --method --input -F --field -f --raw-field -H --header -q --jq -t --template --hostname -p --preview --cache '
+
+# Records the value of the flag $1 in the fields read_call_args sets.
+read_call_flag() {
+  case "$1" in
+    -R | --repo) A_EXPLICIT=$2 ;;
+    -X | --method) A_METHOD=$2 ;;
+    --input) A_FILES+=("$2") ;;
+  esac
+  case "$1" in
+    -f | -F | --field | --raw-field | --input) A_FIELDS=true ;;
+  esac
+  case "$1" in
+    -F | --field) [[ "$2" =~ ^[^=]+=@(.+)$ ]] && A_FILES+=("${BASH_REMATCH[1]}") ;;
+  esac
+  return 0
+}
+
+# Sets A_MERGE_EP when the positional argument $1 names the endpoint that merges a
+# pull request (pulls/<n>/merge or merge-async) or a branch (merges), under the
+# spellings gh sends: a host, a leading slash, a repositories/<id> prefix, a query,
+# a fragment, a trailing slash, a GHES api/v3 prefix.
+read_call_endpoint() {
+  local p=${1%%#*}
+  p=${p%%\?*}
+  [[ "$p" =~ ^[A-Za-z][A-Za-z0-9+.-]*://[^/]+/(.*)$ ]] && p=${BASH_REMATCH[1]}
+  p=${p#/}
+  p=${p%/}
+  p=${p#api/v3/}
+  [[ "$p" =~ ^(repos/[^/]+/[^/]+|repositories/[0-9]+)/(pulls/[^/]+/merge(-async)?|merges)$ ]] && A_MERGE_EP=true
+  return 0
+}
+
 # Reads the arguments of a `pr create` or `api` call into A_EXPLICIT (the -R target),
 # A_METHOD, A_FIELDS (a field or --input is given, which makes an api call a POST),
-# A_GRAPHQL, A_ENDPOINT (owner/repo of a repos/<owner>/<repo>/pulls endpoint),
-# A_MERGE_EP (a pulls/<n>/merge or merge-async endpoint, in any spelling gh takes:
-# a leading slash, a full URL, a placeholder, a query), and A_FILES (what a GraphQL
-# body may be read from: --input and -F name=@file, `-` for stdin).
+# A_GRAPHQL (an argument names the graphql endpoint, with or without a query or
+# fragment), A_ENDPOINT (owner/repo of a repos/<owner>/<repo>/pulls endpoint),
+# A_MERGE_EP (the endpoint argument merges), and A_FILES (what a GraphQL body may be
+# read from: --input and -F name=@file, `-` for stdin). It reads flags as pflag does:
+# a flag's value is the next argument, or what follows `=` or the flag's letter, and
+# a bundle that opens with -i (gh api's one boolean shorthand) hides nothing after it.
 read_call_args() {
-  local prev="" arg
+  local arg pending="" positional_only=false
   A_EXPLICIT="" A_METHOD="" A_FIELDS=false A_GRAPHQL=false A_ENDPOINT="" A_MERGE_EP=false A_FILES=()
   for arg in "$@"; do
-    case "$prev" in
-      -R | --repo) A_EXPLICIT=$arg ;;
-      -X | --method) A_METHOD=$arg ;;
-      --input) A_FILES+=("$arg") ;;
-    esac
-    case "$arg" in
-      --repo=*) A_EXPLICIT=${arg#--repo=} ;;
-      -R=*) A_EXPLICIT=${arg#-R=} ;;
-      -R?*) A_EXPLICIT=${arg#-R} ;;
-      --method=*) A_METHOD=${arg#--method=} ;;
-      -X?*) A_METHOD=${arg#-X} ;;
-      -f | -F | --field | --raw-field | --input | -f?* | -F?* | --field=* | --raw-field=* | --input=*) A_FIELDS=true ;;
-      graphql | */graphql) A_GRAPHQL=true ;;
-    esac
-    [[ "$arg" == --input=* ]] && A_FILES+=("${arg#--input=}")
-    [[ "$prev" == -F || "$prev" == --field ]] && [[ "$arg" =~ ^[^=]+=@(.+)$ ]] && A_FILES+=("${BASH_REMATCH[1]}")
-    [[ "$arg" =~ ^(--field=|-F)[^=]+=@(.+)$ ]] && A_FILES+=("${BASH_REMATCH[2]}")
+    [[ "$arg" =~ (^|/)graphql/?([?#].*)?$ ]] && A_GRAPHQL=true
     [[ "$arg" =~ ^/?repos/([^/]+/[^/?]+)/pulls/?(\?.*)?$ ]] && A_ENDPOINT=${BASH_REMATCH[1]}
-    [[ "$arg" =~ (^|/)repos/[^/]+/[^/]+/pulls/[^/]+/merge(-async)?/?(\?.*)?$ ]] && A_MERGE_EP=true
-    prev=$arg
+    if [[ -n "$pending" ]]; then
+      read_call_flag "$pending" "$arg"
+      pending=""
+      continue
+    fi
+    if ! $positional_only; then
+      while [[ "$arg" == -i?* && "$arg" != --* ]]; do arg=-${arg#-i}; done
+      case "$arg" in
+        --)
+          positional_only=true
+          continue
+          ;;
+        --*=*)
+          read_call_flag "${arg%%=*}" "${arg#*=}"
+          continue
+          ;;
+        --* | -?)
+          [[ "$value_flags" == *" $arg "* ]] && pending=$arg
+          continue
+          ;;
+        -?=*)
+          read_call_flag "${arg:0:2}" "${arg:3}"
+          continue
+          ;;
+        -??*)
+          read_call_flag "${arg:0:2}" "${arg:2}"
+          continue
+          ;;
+      esac
+    fi
+    read_call_endpoint "$arg"
   done
 }
 
 # Succeeds when the body of a GraphQL call matches the extended regex $1: the
 # arguments after it, the files the call reads, and stdin when it reads that. stdin
-# is buffered once into stdin_buf, to be handed on to the real gh.
+# is buffered once into stdin_buf, to be handed on to the real gh. A pipe or a
+# process substitution is refused, since reading it here would leave gh nothing.
 graphql_mentions() {
   local pat=$1 f
   shift
   [[ "$*" =~ $pat ]] && return 0
   for f in "${A_FILES[@]}"; do
-    if [[ "$f" == - ]]; then
-      [[ -n "${stdin_buf+set}" ]] || stdin_buf=$(cat)
-      [[ "$stdin_buf" =~ $pat ]] && return 0
-    elif [[ -r "$f" ]] && grep -Eq "$pat" "$f"; then
-      return 0
-    fi
+    case "$f" in
+      - | /dev/stdin | /dev/fd/0 | /proc/self/fd/0)
+        [[ -n "${stdin_buf+set}" ]] || stdin_buf=$(cat)
+        [[ "$stdin_buf" =~ $pat ]] && return 0
+        ;;
+      *)
+        if [[ -f "$f" ]]; then
+          grep -Eq "$pat" "$f" && return 0
+        elif [[ -e "$f" ]]; then
+          refuse_merge "$f is a pipe, a process substitution, or a device, and the guard cannot read it without taking what gh needs." \
+            "Pass the body in a regular file, or on stdin with --input -."
+        fi
+        ;;
+    esac
   done
   return 1
 }
@@ -286,14 +345,16 @@ refuse_merge() {
 }
 
 brett_merges="Brett merges a pull request into main or master himself, in the GitHub web UI; the PR body is used as the squash commit message."
+stack_merge_form="GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"
 
-# gh api has no base branch to read, so a call that merges is refused whatever it
-# merges into. A GET of a merge endpoint only asks whether the PR is merged.
-merge_mutations='mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest'
+# gh api has no base branch to read, so a call that merges a pull request or a
+# branch is refused whatever it merges into. A GET of a merge endpoint only asks
+# whether the PR is merged.
+merge_mutations='mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch'
 
 refuse_api_merge() {
-  refuse_merge "$1: no gh api call may merge a pull request, whatever its base." \
-    "Merge with gh pr merge, which checks the base, or gh stack merge <top-pr> --squash --yes for a stack into dev. $brett_merges"
+  refuse_merge "$1: no gh api call may merge a pull request or a branch, whatever its base." \
+    "Merge with gh pr merge, which checks the base, or $stack_merge_form for a stack into dev. $brett_merges"
 }
 
 check_api_merge() {
@@ -305,10 +366,10 @@ check_api_merge() {
       if $A_FIELDS; then method=POST; else method=GET; fi
     fi
     [[ "$method" == GET || "$method" == HEAD ]] \
-      || refuse_api_merge "a $method request to a pull request's merge endpoint"
+      || refuse_api_merge "a $method request to an endpoint that merges a pull request or a branch"
   fi
   if $A_GRAPHQL && graphql_mentions "$merge_mutations" "$@"; then
-    refuse_api_merge "a GraphQL mutation that merges, auto-merges or enqueues a pull request"
+    refuse_api_merge "a GraphQL mutation that merges a pull request or a branch, auto-merges, or enqueues"
   fi
 }
 
@@ -415,7 +476,68 @@ stack_trunks() {
   printf '%s\n' "$bases"
 }
 
+# Prints the expansion of the gh alias $1 from gh's config.yml, where gh keeps its
+# aliases: the first of GH_CONFIG_DIR, XDG_CONFIG_HOME/gh, and ~/.config/gh. Returns
+# 1 when $1 is no alias, and 2 when the aliases cannot be read.
+alias_expansion() {
+  local dir=${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/gh}} line key value in_aliases=false
+  local cfg=${dir:-$HOME/.config/gh}/config.yml
+  [[ -e "$cfg" ]] || return 1
+  [[ -r "$cfg" ]] || return 2
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^aliases:[[:space:]]*\{\}[[:space:]]*(\#.*)?$ ]]; then
+      return 1
+    elif [[ "$line" =~ ^aliases:[[:space:]]*(\#.*)?$ ]]; then
+      in_aliases=true
+      continue
+    elif [[ "$line" == aliases:* ]]; then
+      return 2
+    fi
+    $in_aliases || continue
+    [[ "$line" =~ ^[[:space:]]*(\#.*)?$ ]] && continue
+    [[ "$line" =~ ^[^[:space:]] ]] && break
+    if [[ "$line" =~ ^[[:space:]]+([^:[:space:]]+):[[:space:]]*(.*)$ ]]; then
+      key=${BASH_REMATCH[1]}
+      value=${BASH_REMATCH[2]}
+      key=${key#[\'\"]}
+      key=${key%[\'\"]}
+      [[ "$key" == "$1" ]] || continue
+      [[ "$value" == [\|\>]* ]] && return 2
+      if [[ "$value" =~ ^\'(.*)\'$ || "$value" =~ ^\"(.*)\"$ ]]; then value=${BASH_REMATCH[1]}; fi
+      printf '%s\n' "$value"
+      return 0
+    fi
+  done <"$cfg"
+  return 1
+}
+
+# gh expands an alias after the wrapper has read the arguments, so the checks below
+# never see the command it stands for. An alias passes only when its expansion, read
+# with the call's own arguments, names neither merge nor api, and is no shell
+# command (!), placeholder ($), or quoted text.
+check_alias() {
+  local name=${1:-} expansion rc=0 word words=()
+  [[ -n "$name" && "$name" != -* ]] || return 0
+  expansion=$(alias_expansion "$name") || rc=$?
+  ((rc != 1)) || return 0
+  if ((rc != 0)); then
+    refuse_merge "cannot read the aliases in gh's config.yml, so the guard cannot tell whether '$name' is an alias for a merge." \
+      "Make the file readable, or run the plain command: gh pr merge <number> -R <owner>/<repo>. $brett_merges"
+  fi
+  read -ra words <<<"$expansion"
+  for word in "${words[@]}"; do
+    [[ "$word" == api ]] && rc=1
+  done
+  for word in "${words[@]}" "${@:2}"; do
+    [[ "$word" == merge ]] && rc=1
+  done
+  [[ "$expansion" == '!'* || "$expansion" == *['$"'\'\\]* ]] && rc=1
+  ((rc == 0)) || refuse_merge "gh alias $name runs '$expansion', which the guard cannot read as the command it stands for, so it may merge." \
+    "Run the plain command the alias stands for, so the checks read it: gh pr merge <number> -R <owner>/<repo>. $brett_merges"
+}
+
 ((${#frozen[@]})) && check_pr_freeze "$@"
+check_alias "$@"
 [[ "${1:-}" == api ]] && check_api_merge "$@"
 
 # The lookup asks real gh with the merge's own repository and selector, under the
@@ -439,7 +561,6 @@ if is_pr_merge "$@"; then
 fi
 
 if is_stack_merge "$@"; then
-  stack_merge_form="GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"
   read_stack_merge_args
   [[ -z $MERGE_UNREADABLE ]] \
     || refuse_merge "cannot read '$MERGE_UNREADABLE' in this stack merge, so the guard cannot tell which stack it names." \

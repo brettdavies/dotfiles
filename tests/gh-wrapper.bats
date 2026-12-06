@@ -180,13 +180,26 @@ _pr_base() {
   printf '%s\n' "$3" >"$TMP/prs/$1/$2"
 }
 
+# The body a test hands the wrapper on stdin: GH_STDIN_PIPE's text, or the file
+# GH_STDIN_FILE names, through a pipe either way, since a pipe is what a caller's
+# stdin usually is and a read of it cannot be repeated.
+_gh_stdin() {
+  if [[ -n ${GH_STDIN_PIPE+set} ]]; then
+    printf '%s\n' "$GH_STDIN_PIPE"
+  else
+    cat "${GH_STDIN_FILE:-/dev/null}"
+  fi
+}
+
 # Prepending the fake is enough: the wrapper stops at the first gh that is not
-# itself, and a merge command line never reads the PR freeze file under HOME.
+# itself, and a merge command line never reads the PR freeze file under HOME. gh's
+# config directory is an empty one of the test's own, so the host's aliases never
+# reach it.
 _gh() {
   gh_status=0
-  gh_output=$(cd "${GH_CWD:-$BATS_FILE_TMPDIR/one-remote}" && env PATH="${GH_PATH_PREFIX:+$GH_PATH_PREFIX:}$ALIAS:$REAL:$PATH" \
-    GH_PR_FREEZE_FILE="${GH_PR_FREEZE_FILE:-$TMP/no-freeze.txt}" \
-    "${GH_CMD:-$WRAPPER}" "$@" 2>&1 <"${GH_STDIN_FILE:-/dev/null}") || gh_status=$?
+  gh_output=$(cd "${GH_CWD:-$BATS_FILE_TMPDIR/one-remote}" && _gh_stdin | env PATH="${GH_PATH_PREFIX:+$GH_PATH_PREFIX:}$ALIAS:$REAL:$PATH" \
+    GH_PR_FREEZE_FILE="${GH_PR_FREEZE_FILE:-$TMP/no-freeze.txt}" GH_CONFIG_DIR="${GH_CONFIG_DIR-$TMP/gh-config}" \
+    "${GH_CMD:-$WRAPPER}" "$@" 2>&1) || gh_status=$?
   echo "${GH_CMD:-gh} $*: status=$gh_status output=$gh_output"
 }
 
@@ -978,6 +991,174 @@ _expect_api_forwarded() {
   GH_STDIN_FILE="$TMP/stdin.bin" _gh api -X PUT repos/o/r/contents/x --input -
   _assert_forwarded_verbatim api -X PUT repos/o/r/contents/x --input -
   cmp "$TMP/stdin.bin" "$TMP/stdin-seen"
+}
+
+@test "api merge: a short-flag bundle that opens with -i hides neither the method nor the body file" {
+  printf '%s\n' 'mutation { mergePullRequest(input: {}) { clientMutationId } }' >"$TMP/m.graphql"
+  _expect_api_merge_refused -iXPUT repos/o/r/pulls/5/merge
+  _expect_api_merge_refused -iX PUT repos/o/r/pulls/5/merge
+  _expect_api_merge_refused -iiXPUT repos/o/r/pulls/5/merge
+  _expect_api_merge_refused graphql -iF "query=@$TMP/m.graphql"
+  _expect_api_merge_refused graphql "-iFquery=@$TMP/m.graphql"
+  _expect_api_forwarded -iX GET repos/o/r/pulls/5/merge
+  _expect_api_forwarded -i repos/o/r/pulls/5/merge
+}
+
+@test "api merge: -X=METHOD and -F=name=@FILE are read as pflag reads them" {
+  printf '%s\n' 'mutation { mergePullRequest(input: {}) { clientMutationId } }' >"$TMP/m.graphql"
+  _expect_api_merge_refused -X=PUT repos/o/r/pulls/5/merge
+  _expect_api_merge_refused graphql "-F=query=@$TMP/m.graphql"
+  _expect_api_forwarded -X=GET repos/o/r/pulls/5/merge
+}
+
+@test "api merge: GraphQL is read from an endpoint with a query, a fragment, or a trailing slash" {
+  printf '%s\n' 'mutation { mergePullRequest(input: {}) { clientMutationId } }' >"$TMP/m.graphql"
+  local ep
+  for ep in 'graphql?x=1' '/graphql#x' 'https://api.github.com/graphql?x=1' 'graphql/' 'graphql?x=1#y'; do
+    _expect_api_merge_refused "$ep" -F "query=@$TMP/m.graphql"
+  done
+}
+
+@test "api merge: repositories/<id>, a fragment, and a GHES prefix are read as the merge endpoint" {
+  _expect_api_merge_refused -X PUT repositories/123/pulls/5/merge
+  _expect_api_merge_refused -X PUT 'repos/o/r/pulls/5/merge#x'
+  _expect_api_merge_refused -X PUT 'repos/o/r/pulls/5/merge?x=1#y'
+  _expect_api_merge_refused -X PUT https://ghe.example.com/api/v3/repos/o/r/pulls/5/merge
+  _expect_api_merge_refused -X PUT repositories/123/pulls/5/merge-async
+}
+
+@test "api merge: a URL that is only a field value is not the endpoint" {
+  _expect_api_forwarded -X POST repos/o/r/issues/5/comments -f body=https://api.github.com/repos/o/r/pulls/5/merge
+  _expect_api_forwarded -X POST repos/o/r/issues/5/comments --raw-field body=/repos/o/r/pulls/5/merge
+  _expect_api_forwarded -X POST repos/o/r/issues/5/comments -H 'X-Note: /repos/o/r/pulls/5/merge' -f body=x
+}
+
+@test "api merge: a branch merge by REST or GraphQL is refused too" {
+  _expect_api_merge_refused -X POST repos/o/r/merges -f base=main -f head=feat
+  _expect_api_merge_refused repos/o/r/merges -f base=main -f head=feat
+  _expect_api_merge_refused -X POST repositories/123/merges
+  _expect_api_merge_refused graphql -f query='mutation { mergeBranch(input: {}) { clientMutationId } }'
+  _expect_api_forwarded repos/o/r/compare/main...feat
+  _expect_api_forwarded repos/o/r/branches/main
+  _expect_api_forwarded repos/o/r/merge-base/main...feat
+}
+
+@test "api merge: a GraphQL body read from /dev/stdin reaches gh intact, and is read for a merge" {
+  _fake_gh_with_stacks
+  GH_STDIN_PIPE='{"query":"query { viewer { login } }"}' _gh api graphql --input /dev/stdin
+  _assert_forwarded_verbatim api graphql --input /dev/stdin
+  [ "$(cat "$TMP/stdin-seen")" = '{"query":"query { viewer { login } }"}' ]
+  GH_STDIN_PIPE='query { viewer { login } }' _gh api graphql -F query=@/dev/stdin
+  _assert_forwarded_verbatim api graphql -F query=@/dev/stdin
+  [ "$(cat "$TMP/stdin-seen")" = 'query { viewer { login } }' ]
+  GH_STDIN_PIPE='{"query":"mutation { mergePullRequest(input: {}) { x } }"}' _expect_api_merge_refused graphql --input /dev/stdin
+  GH_STDIN_PIPE='{"query":"mutation { mergePullRequest(input: {}) { x } }"}' _expect_api_merge_refused graphql --input /dev/fd/0
+}
+
+@test "api merge: a GraphQL body in a pipe or a process substitution is refused unread" {
+  _fake_gh_with_stacks
+  mkfifo "$TMP/body.fifo"
+  _gh api graphql --input "$TMP/body.fifo"
+  _assert_refused "a pipe"
+  [[ "$gh_output" == *"--input -"* ]]
+  _gh api graphql --input <(printf '%s\n' '{"query":"query { viewer { login } }"}')
+  _assert_refused "a pipe"
+  _gh api graphql -F "query=@$TMP/body.fifo"
+  _assert_refused "a pipe"
+}
+
+# ---------------------------------------------------------------------------
+# gh aliases
+# ---------------------------------------------------------------------------
+
+_gh_aliases() {
+  mkdir -p "$TMP/gh-config"
+  printf '%s\n' 'version: "1"' 'aliases:' "$@" 'editor: vim' >"$TMP/gh-config/config.yml"
+}
+
+@test "alias: a key whose expansion names no merge, api, shell, or placeholder runs as before" {
+  _fake_gh_with_stacks
+  _gh_aliases '    co: pr checkout'
+  _gh co 5
+  _assert_forwarded_verbatim co 5
+  _gh_aliases "    co: 'pr checkout'" '    p: pr'
+  _gh co 5 --force
+  _assert_forwarded_verbatim co 5 --force
+  _gh p view 5
+  _assert_forwarded_verbatim p view 5
+}
+
+@test "alias: a call whose first word is no alias is untouched, and so is a missing config" {
+  _fake_gh_with_stacks
+  _gh_aliases '    pm: pr merge'
+  _gh pr view 5
+  _assert_forwarded_verbatim pr view 5
+  rm -f "$TMP/gh-config/config.yml"
+  _gh co 5
+  _assert_forwarded_verbatim co 5
+}
+
+@test "alias: an expansion that is a merge is refused, naming the expansion and the plain command" {
+  _fake_gh_with_stacks
+  _gh_aliases '    pm: pr merge'
+  _gh pm 46 -R o/r
+  _assert_refused "alias pm"
+  [[ "$gh_output" == *"pr merge"* && "$gh_output" == *"gh pr merge <number> -R <owner>/<repo>"* ]]
+  [[ "$gh_output" == *"GitHub web UI"* ]]
+  _gh_aliases "    sm: 'stack merge'"
+  _gh sm 7
+  _assert_refused "alias sm"
+}
+
+@test "alias: the call's own arguments are read with the expansion for merge" {
+  _fake_gh_with_stacks
+  _gh_aliases '    p: pr' '    s: stack'
+  _gh p merge 5 -R o/r
+  _assert_refused "alias p"
+  _gh s merge 7
+  _assert_refused "alias s"
+}
+
+@test "alias: a shell alias, a placeholder, an expansion naming api, and quoting are refused" {
+  _fake_gh_with_stacks
+  _gh_aliases "    sh: '!gh repo list'"
+  _gh sh
+  _assert_refused "alias sh"
+  _gh_aliases '    v: pr view $1'
+  _gh v 5
+  _assert_refused "alias v"
+  _gh_aliases '    a: api'
+  _gh a -X PUT repos/o/r/pulls/5/merge
+  _assert_refused "alias a"
+  _gh_aliases '    q: pr mer""ge'
+  _gh q 5
+  _assert_refused "alias q"
+}
+
+@test "alias: gh's config directory is GH_CONFIG_DIR, then XDG_CONFIG_HOME/gh, then HOME/.config/gh" {
+  _fake_gh_with_stacks
+  mkdir -p "$TMP/xdg/gh" "$TMP/home/.config/gh"
+  printf '%s\n' 'aliases:' '    pm: pr merge' >"$TMP/xdg/gh/config.yml"
+  printf '%s\n' 'aliases:' '    hm: pr merge' >"$TMP/home/.config/gh/config.yml"
+  GH_CONFIG_DIR='' XDG_CONFIG_HOME="$TMP/xdg" HOME="$TMP/home" _gh pm 5
+  _assert_refused "alias pm"
+  GH_CONFIG_DIR='' XDG_CONFIG_HOME='' HOME="$TMP/home" _gh hm 5
+  _assert_refused "alias hm"
+}
+
+@test "alias: a config that cannot be read, or whose aliases are not a block, is refused" {
+  _fake_gh_with_stacks
+  _gh_aliases '    co: pr checkout'
+  chmod 000 "$TMP/gh-config/config.yml"
+  _gh co 5
+  _assert_refused "cannot read"
+  chmod 600 "$TMP/gh-config/config.yml"
+  printf '%s\n' 'aliases: {co: pr checkout}' >"$TMP/gh-config/config.yml"
+  _gh co 5
+  _assert_refused "cannot read"
+  printf '%s\n' 'aliases: {}' >"$TMP/gh-config/config.yml"
+  _gh co 5
+  _assert_forwarded_verbatim co 5
 }
 
 @test "gh wrapper is executable" {
