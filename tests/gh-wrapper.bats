@@ -1098,6 +1098,18 @@ _gh_aliases() {
   _assert_forwarded_verbatim co 5
 }
 
+@test "alias: with no config.yml at all, every call passes" {
+  _fake_gh_with_stacks
+  [ ! -e "$TMP/gh-config" ]
+  _gh pr view 5
+  _assert_forwarded_verbatim pr view 5
+  _gh co 5
+  _assert_forwarded_verbatim co 5
+  mkdir -p "$TMP/gh-config"
+  _gh pr view 5
+  _assert_forwarded_verbatim pr view 5
+}
+
 @test "alias: an expansion that is a merge is refused, naming the expansion and the plain command" {
   _fake_gh_with_stacks
   _gh_aliases '    pm: pr merge'
