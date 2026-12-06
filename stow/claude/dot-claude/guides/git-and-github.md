@@ -199,7 +199,9 @@ object with a stack number, separate from the local branch chain.
 one named in a single all-or-nothing operation: each PR squashes into the base under its own `<title> (#n)` subject and
 body, so a provenance guard that requires the `(#n)` reference still passes, and a failure on any one PR merges none of
 them. Only open/not-draft state is checked client-side; branch protection and rulesets are evaluated server-side when
-the merge runs, and bypassing merge requirements is not supported for stacks.
+the merge runs, and bypassing merge requirements is not supported for stacks. The `gh` wrapper reads the stack's trunk
+first and refuses a stack into `main` or `master`, which Brett merges in the GitHub web UI; `gh-merge-guard.sh` denies
+the same merge run through a gh named by a path or through the `gh-stack` binary.
 
 Prefer it, because merging one PR at a time is quadratic in CI. GitHub restacks every tracked branch above each merge,
 and a workflow triggered on `pull_request` with no path filter cannot tell that the restacked trees are byte-identical,
