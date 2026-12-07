@@ -137,7 +137,8 @@ would turn the agent scratch kept under `/tmp` into memory pressure, and writes 
 `scripts/tmp-on-disk-deploy.sh` keeps `/tmp` on the root file system by masking the unit: as root it writes the link
 `/etc/systemd/system/tmp.mount` to `/dev/null`, which is what `systemctl mask` writes, and runs
 `systemctl daemon-reload`. A mask can exist before its unit does, so on 24.04 it changes nothing, and it applies from
-the next boot. A `tmp.mount` there that is not the mask is refused and left in place.
+the next boot. A `tmp.mount` there that is not the mask is refused and left in place: once read, move it out of
+`/etc/systemd/system` and rerun the deploy.
 
 `scripts/tmp-on-disk-deploy.sh --check` runs without root and changes nothing. It exits 0 when the mask is in place and
 `findmnt -T /tmp` names a file system other than tmpfs, and 1 when the mask is missing or `/tmp` is still a tmpfs until

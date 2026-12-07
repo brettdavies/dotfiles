@@ -48,8 +48,9 @@ pw_detect_platform() {
 
 # Playwright's registry maps an Ubuntu host by the major of VERSION_ID in
 # /etc/os-release and, in the library the pin names, downloads the 26.04 archive
-# for 26 and 27. Every other host, and one whose os-release cannot be read, takes
-# the 24.04 archive. PW_OS_RELEASE names another file to read, for the tests.
+# for 26 and 27; the set does the same there. Every other Linux host, and one
+# whose os-release cannot be read, takes the 24.04 archive. PW_OS_RELEASE names
+# another file to read, for the tests.
 pw_linux_webkit() {
   local key val id="" version=""
   {
