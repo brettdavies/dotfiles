@@ -101,14 +101,16 @@ setup() {
   [ ! -e "$STUB_SYSTEMCTL_LOG" ]
 }
 
-@test "an unknown flag, a bare --dest, and a repeated flag are usage errors (exit 2)" {
+@test "an unknown flag, a bare --dest, and a repeated flag are usage errors (exit 2) that name the argument" {
   run --separate-stderr "$SCRIPT" --bogus
   [ "$status" -eq 2 ]
-  [[ "$stderr" == "usage: "* ]]
+  [[ "$stderr" == "FATAL: unknown argument: --bogus"$'\n'"usage: "* ]]
   run --separate-stderr "$SCRIPT" --dest
   [ "$status" -eq 2 ]
+  [[ "$stderr" == "FATAL: --dest needs a directory"$'\n'"usage: "* ]]
   run --separate-stderr "$SCRIPT" --check --check
   [ "$status" -eq 2 ]
+  [[ "$stderr" == "FATAL: --check given twice"$'\n'"usage: "* ]]
 }
 
 @test "on a host that is not Linux the script exits 0 with a NOTE and writes nothing" {

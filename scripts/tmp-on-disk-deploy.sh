@@ -27,8 +27,9 @@ EXIT_USAGE=2
 SELF="$(cd "$(dirname "$0")" && pwd)/${0##*/}"
 UNIT=tmp.mount
 
+# usage WHAT: the FATAL line naming the bad argument, then the usage line.
 usage() {
-  echo "usage: $0 [--check] [--dest DIR]" >&2
+  printf 'FATAL: %s\nusage: %s [--check] [--dest DIR]\n' "$1" "$0" >&2
   exit "$EXIT_USAGE"
 }
 
@@ -44,16 +45,17 @@ dest_given=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --check)
-      [ "$mode" = deploy ] || usage
+      [ "$mode" = deploy ] || usage "--check given twice"
       mode=check
       ;;
     --dest)
-      { [ -z "$dest_given" ] && [ "$#" -ge 2 ] && [ -n "$2" ]; } || usage
+      [ -z "$dest_given" ] || usage "--dest given twice"
+      { [ "$#" -ge 2 ] && [ -n "$2" ]; } || usage "--dest needs a directory"
       dest=$2
       dest_given=1
       shift
       ;;
-    *) usage ;;
+    *) usage "unknown argument: $1" ;;
   esac
   shift
 done
@@ -80,7 +82,7 @@ mask_state() {
 # --- Pre-flight checks ---
 
 if [ "$(uname -s)" != Linux ]; then
-  echo "NOTE: tmp.mount is a systemd unit on Linux; nothing to do on $(uname -s)"
+  echo "NOTE: tmp.mount is a systemd unit on Linux; nothing to do on $(uname -s)" >&2
   exit 0
 fi
 
