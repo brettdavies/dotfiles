@@ -290,6 +290,11 @@ gh api graphql --input body.json'
   assert_allowed 'egrep "(a|b);" /x/gh'
   assert_allowed "fgrep -e '{x}' -n /x/gh"
   assert_allowed "rg -n 'cd x; /x/gh api' docs"
+  assert_allowed "rg -n 'a\$b;' /x/gh"
+  local c
+  for c in ';' '&' '|' '(' ')' '{' '}' '`'; do
+    assert_allowed "rg 'a${c}' /x/gh"
+  done
 }
 
 @test "a path gh in quoted text that a shell or a runner runs is still a command word → DENY" {
@@ -310,6 +315,7 @@ gh api graphql --input body.json'
   assert_command_word_denied "grep 'a(' f || bash -c 'cd x; /x/gh api'"
   assert_command_word_denied "grep x f; bash -c 'cd x; /x/gh api'"
   assert_command_word_denied "grep x f& bash -c 'cd x; /x/gh api'"
+  assert_command_word_denied $'grep x f\nbash -c \'cd x; /x/gh api\''
   assert_command_word_denied "grep x f | sh -c 'cd x; /x/gh api'"
   assert_command_word_denied "grep x \$(bash -c 'cd x; /x/gh api')"
   assert_command_word_denied "grep x \`bash -c 'cd x; /x/gh api'\`"
@@ -355,6 +361,20 @@ gh api graphql --input body.json'
   assert_command_word_denied "rg 'a()' --pre /x/gh f"
   assert_command_word_denied "rg 'a()' --hostname-bin /x/gh f"
   assert_command_word_denied "rg 'a()' --pr\"\"e=/x/gh f"
+}
+
+@test "a text tool's quotes are read as written where zsh or a glob could run code or spell an rg flag → DENY" {
+  assert_command_word_denied "grep x =(bash -c 'true; /x/gh api')"
+  assert_command_word_denied "grep x =(eval 'true; /x/gh api')"
+  assert_command_word_denied "grep x *(e:'true; /x/gh api':)"
+  assert_command_word_denied "grep x *(e['true; /x/gh api'])"
+  assert_command_word_denied "rg x =(bash -c 'true; gh-stack sync')"
+  assert_command_word_denied "rg --pr{e,e}=env 'a;' /x/gh"
+  assert_command_word_denied "rg --p[r]e=env 'a;' /x/gh"
+  assert_command_word_denied "rg --pr?=env 'a;' /x/gh"
+  assert_command_word_denied "rg --pr*=env 'a;' /x/gh"
+  assert_command_word_denied "rg --pr#e=env 'a;' /x/gh"
+  assert_command_word_denied "rg --pr^x 'a;' /x/gh"
 }
 
 @test "an extension named gh-stack is not a command word when it is an argument" {

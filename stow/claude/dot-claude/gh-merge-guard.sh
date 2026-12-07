@@ -32,9 +32,9 @@
 # runner (bash -c, eval, ssh, xargs) may run that text. The one exception is a
 # command that is one plain call of grep, egrep, fgrep or rg (see
 # mask_reader_quotes): such a tool only searches its arguments, so its quoted
-# strings end no command. A pipe, a redirect, a second command, a substitution
-# or an expansion makes the command not plain, and it is read as written. The
-# merge text is read as written either way.
+# strings end no command. A pipe, a redirect, a second command, a substitution,
+# a glob or another expansion makes the command not plain, and it is read as
+# written. The merge text is read as written either way.
 #
 # Protocol: exit 0 + JSON deny on stdout to block. Exit 0 + no output to allow.
 # Exit 2 + JSON deny when the call cannot be checked: no JSON parser on PATH,
@@ -101,11 +101,14 @@ split_words() {
 # Sets MASKED to CMD with the separators inside its quoted strings turned to _
 # when CMD is one plain call of grep, egrep, fgrep or rg, and to CMD as written
 # otherwise. Only a plain call is read this way: its tool is its bare first word,
-# and it holds no newline, no ; & | < > $ ` or \ outside quotes, no $ ` or \
-# inside double quotes, no quote without a partner, and no rg --pre or
-# --hostname-bin, which run a program. In that shape bash reads the quotes as
-# this scan does, nothing runs before or after the tool, and every other word is
-# an argument the tool only searches.
+# and it holds no newline, none of ; & | < > ( ) { } [ ] $ ` * ? # ^ or \
+# outside quotes, no $ ` or \ inside double quotes, no quote without a partner,
+# and no rg --pre or --hostname-bin, which run a program. The Bash tool runs
+# commands in zsh, whose ( opens =(...) and glob qualifiers that run code, and
+# whose extendedglob makes # ^ glob operators. In that shape bash and zsh pair
+# the quotes as this scan does, expand no word but a leading ~, run nothing
+# before or after the tool, and every other word is an argument the tool only
+# searches.
 mask_reader_quotes() {
   local s=$CMD out='' u q
   MASKED=$CMD
@@ -114,7 +117,7 @@ mask_reader_quotes() {
   [[ $u != *--pre* && $u != *--hostname-bin* ]] || return 0
   while [[ -n $s ]]; do
     u=${s%%[\'\"]*}
-    [[ $u != *[';&|<>$`'\\]* ]] || return 0
+    [[ $u != *[]';&|<>(){}$`*?[#^'\\]* ]] || return 0
     out+=$u
     s=${s:${#u}}
     [[ -n $s ]] || break
