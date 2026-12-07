@@ -394,8 +394,9 @@ code; the two marked "regression" pass before and after):
 - The existing Mac cases (`bs_as_mac`, `tests/playwright-browsers-deploy.bats:359` to `:393`) pass unchanged; they are
   the regression contract for the widened filter.
 
-**Verification:** on the server after the upgrade, `scripts/playwright-browsers-deploy.sh --check` names the 26.04
-WebKit archive until the deploy runs and passes after it. A WebKit page opens through Playwright, and the full suite
+**Verification:** on the server after the upgrade, `scripts/playwright-browsers-deploy.sh --check` reports
+`webkit-2311` as `provenance-mismatch` until the deploy runs, the deploy prints `fetching webkit-ubuntu-26.04.zip for
+webkit-2311`, and the check passes after it. A WebKit page opens through Playwright, and the full suite
 passes on CI.
 
 ### U2. Keep `/tmp` on disk
@@ -444,7 +445,7 @@ is missing):
 - An unknown flag exits 2 with the `usage:` line.
 - With `stub_uname` answering `Darwin`, the script exits 0 with a `NOTE:` and writes nothing.
 
-**Verification:** on the server after the reboot, `findmnt -n -o FSTYPE /tmp` prints `ext4` and
+**Verification:** on the server after the reboot, `findmnt -n -o FSTYPE -T /tmp` prints `ext4` and
 `scripts/tmp-on-disk-deploy.sh --check` exits 0.
 
 ### The runbook: no PR
@@ -895,7 +896,8 @@ Compare each result with the Phase 1 baseline.
   - `systemctl is-active apparmor-playwright.service` prints `active`, and `sudo aa-status | grep playwright` lists both
     profiles.
   - `~/dotfiles/scripts/sysctl-deploy.sh --check` exits 0.
-  - `findmnt -n -o FSTYPE /tmp` prints `ext4`, and `~/dotfiles/scripts/tmp-on-disk-deploy.sh --check` exits 0.
+  - `findmnt -n -o FSTYPE -T /tmp` prints `ext4`, and `~/dotfiles/scripts/tmp-on-disk-deploy.sh --check` exits 0.
+    Without `-T`, `findmnt` prints nothing and exits 1 whenever `/tmp` is not a mount point of its own.
   - `ls /mnt/nas` lists the share.
   - `systemctl is-active tailscaled tailscale-serve-setup.service rex-login-server.service` prints `active` three times,
     and `tailscale serve status` lists the Services the baseline had.
@@ -915,8 +917,8 @@ Compare each result with the Phase 1 baseline.
   - `brew config` prints `Host glibc: 2.43`; `brew doctor` raises nothing new; `tmux -V`, `caddy version`,
     `gh --version`, `bun --version`, and `uv --version` run.
   - `sudo --version` names sudo-rs, and `sudo -k; sudo true` prompts and succeeds.
-  - `~/dotfiles/scripts/playwright-browsers-deploy.sh --check` names the 26.04 WebKit archive; run the deploy, and the
-    check passes.
+  - `~/dotfiles/scripts/playwright-browsers-deploy.sh --check` reports `webkit-2311` as `provenance-mismatch`; run the
+    deploy, which prints `fetching webkit-ubuntu-26.04.zip for webkit-2311`, and the check passes.
   - A Chromium launch through `browse` keeps its sandbox.
 - V7. The repo on 26.04 (R9): from `~/dotfiles`, `scripts/run-tests --all` passes, run in the background, and
   `scripts/run-tests --perf-only` passes.
