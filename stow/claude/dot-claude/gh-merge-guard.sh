@@ -28,6 +28,14 @@
 # .../bin/gh` pass. A wrapper that takes a value of its own (`timeout 60`, `sudo
 # -u bob`) hides the gh behind it.
 #
+# A separator inside a quoted string counts as a separator, since a shell or a
+# runner (bash -c, eval, ssh, xargs) may run that text. The one exception is a
+# command that is one plain call of grep, egrep, fgrep or rg (see
+# mask_reader_quotes): such a tool only searches its arguments, so its quoted
+# strings end no command. A pipe, a redirect, a second command, a substitution,
+# a glob or another expansion makes the command not plain, and it is read as
+# written. The merge text is read as written either way.
+#
 # Protocol: exit 0 + JSON deny on stdout to block. Exit 0 + no output to allow.
 # Exit 2 + JSON deny when the call cannot be checked: no JSON parser on PATH,
 # or a failure inside this script.
@@ -54,6 +62,7 @@ readonly MERGE_MUTATION='mergePullRequest|enablePullRequestAutoMerge|enqueuePull
 readonly WRAPPER_WORDS=' sudo env doas nohup time nice setsid stdbuf xargs exec then do else elif if while until '
 readonly SHELL_WORDS=' bash sh zsh dash '
 readonly DIRECT_WORDS=" command${SHELL_WORDS}"
+readonly READER_RE='^[[:space:]]*(grep|egrep|fgrep|rg)[[:space:]]'
 
 INPUT=$(cat)
 
@@ -80,12 +89,49 @@ plain_gh() {
   [[ $s =~ ^[[:space:]]*(GH_REPO=[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+[[:space:]]+)?gh([[:space:]]|$) ]]
 }
 
-# One word per token; separators and the characters that open a command become
-# a lone `;`, and what no word is made of becomes a space.
-words=${CMD//[';&|(){}`'$'\n']/ ; }
-words=${words//[^[:alnum:]_.\/=@:~+,%;-]/ }
-read -ra T <<<"$words"
-N=${#T[@]}
+# Splits $1 into T, one word per token; separators and the characters that open
+# a command become a lone `;`, and what no word is made of becomes a space.
+split_words() {
+  local words=${1//[';&|(){}`'$'\n']/ ; }
+  words=${words//[^[:alnum:]_.\/=@:~+,%;-]/ }
+  read -ra T <<<"$words"
+  N=${#T[@]}
+}
+
+# Sets MASKED to CMD with the separators inside its quoted strings turned to _
+# when CMD is one plain call of grep, egrep, fgrep or rg, and to CMD as written
+# otherwise. Only a plain call is read this way: its tool is its bare first word,
+# and it holds no newline, none of ; & | < > ( ) { } [ ] $ ` * ? # ^ or \
+# outside quotes, no $ ` or \ inside double quotes, no quote without a partner,
+# and no rg --pre or --hostname-bin, which run a program. The Bash tool runs
+# commands in zsh, whose ( opens =(...), and opens a glob qualifier that runs
+# code where bareglobqual is on; # and ^ are glob operators where extendedglob
+# is on. The hook cannot see the shell's options, so it bans these characters
+# under every option set. In a plain call, bash and zsh pair the quotes as this
+# scan does, expand no word but a leading ~, run nothing before or after the
+# tool, and every other word is an argument the tool only searches.
+mask_reader_quotes() {
+  local s=$CMD out='' u q
+  MASKED=$CMD
+  [[ $s =~ $READER_RE && $s != *$'\n'* ]] || return 0
+  u=${s//[\'\"]/}
+  [[ $u != *--pre* && $u != *--hostname-bin* ]] || return 0
+  while [[ -n $s ]]; do
+    u=${s%%[\'\"]*}
+    [[ $u != *[]';&|<>(){}$`*?[#^'\\]* ]] || return 0
+    out+=$u
+    s=${s:${#u}}
+    [[ -n $s ]] || break
+    q=${s:0:1}
+    s=${s:1}
+    [[ $s == *"$q"* ]] || return 0
+    u=${s%%"$q"*}
+    [[ $q == \' || $u != *[\$\`\\]* ]] || return 0
+    out+=$q${u//[';&|(){}`']/_}$q
+    s=${s:${#u}+1}
+  done
+  MASKED=$out
+}
 
 # True when the words after T[$1] reach `merge` through flags and their values:
 # a flag with no = may take the next word, so that word is skipped.
@@ -126,20 +172,38 @@ command_word() {
   ((!skipped)) && [[ $DIRECT_WORDS == *" $w "* ]]
 }
 
-what="" cw=""
-for ((i = 0; i < N; i++)); do
-  w=${T[i]}
-  base=${w##*/}
-  wv=${w##*=}
-  if [[ -z $what ]]; then
-    if [[ $wv == pr || $wv == stack || ${wv##*/} == gh-stack ]] && reaches_merge "$i"; then
-      what="\`${wv##*/} merge\`"
+# Sets cw to the first word of T that is a gh named by a path, or the gh-stack
+# binary, standing where a command word does.
+find_command_word() {
+  local i w base
+  cw=""
+  for ((i = 0; i < N; i++)); do
+    w=${T[i]}
+    base=${w##*/}
+    if [[ ($w == */* && $base == gh) || $base == gh-stack ]] && command_word "$i"; then
+      cw=$w
+      return 0
     fi
-  fi
-  if [[ -z $cw ]] && [[ ($w == */* && $base == gh) || $base == gh-stack ]] && command_word "$i"; then
-    cw=$w
+  done
+}
+
+what=""
+split_words "$CMD"
+for ((i = 0; i < N; i++)); do
+  wv=${T[i]##*=}
+  if [[ $wv == pr || $wv == stack || ${wv##*/} == gh-stack ]] && reaches_merge "$i"; then
+    what="\`${wv##*/} merge\`"
+    break
   fi
 done
+find_command_word
+if [[ -n $cw ]]; then
+  mask_reader_quotes
+  if [[ $MASKED != "$CMD" ]]; then
+    split_words "$MASKED"
+    find_command_word
+  fi
+fi
 
 if [[ -z $what ]]; then
   decoded=$CMD

@@ -282,6 +282,101 @@ gh api graphql --input body.json'
   assert_allowed 'trash stow/gh/dot-local/bin/gh'
 }
 
+@test "a separator inside a quoted argument of a text tool does not make the next word a command word" {
+  # shellcheck disable=SC2088  # the hook is handed the typed text, where the tilde is not expanded
+  assert_allowed "grep -c 'check_alias()' ~/dotfiles/stow/gh/dot-local/bin/gh"
+  # shellcheck disable=SC2088  # the hook is handed the typed text, where the tilde is not expanded
+  assert_allowed "rg -n 'foo|bar' ~/.local/bin/gh"
+  assert_allowed 'egrep "(a|b);" /x/gh'
+  assert_allowed "fgrep -e '{x}' -n /x/gh"
+  assert_allowed "rg -n 'cd x; /x/gh api' docs"
+  assert_allowed "rg -n 'a\$b;' /x/gh"
+  local c
+  for c in ';' '&' '|' '(' ')' '{' '}' '`'; do
+    assert_allowed "rg 'a${c}' /x/gh"
+  done
+}
+
+@test "a path gh in quoted text that a shell or a runner runs is still a command word → DENY" {
+  assert_command_word_denied "bash -c 'cd x; /x/gh api'"
+  assert_command_word_denied 'sh -c "cd x; /x/gh api"'
+  assert_command_word_denied "eval 'cd x; /x/gh api'"
+  assert_command_word_denied "ssh host 'cd x; /x/gh api'"
+  assert_command_word_denied "xargs sh -c 'x; /x/gh api'"
+  assert_command_word_denied "eval 'cd x;' /x/gh api"
+  assert_command_word_denied "xargs -d ';' /x/gh api"
+  assert_command_word_denied "echo 'x; /x/gh api' > run.sh"
+  assert_command_word_denied "for c in 'a(' /x/gh; do \"\$c\" api; done"
+}
+
+@test "a text tool's quotes are read as written when the command is more than one plain call of it → DENY" {
+  assert_command_word_denied "grep 'a(' f; /x/gh api"
+  assert_command_word_denied "grep 'a(' f | /x/gh api"
+  assert_command_word_denied "grep 'a(' f || bash -c 'cd x; /x/gh api'"
+  assert_command_word_denied "grep x f; bash -c 'cd x; /x/gh api'"
+  assert_command_word_denied "grep x f& bash -c 'cd x; /x/gh api'"
+  assert_command_word_denied $'grep x f\nbash -c \'cd x; /x/gh api\''
+  assert_command_word_denied "grep x f | sh -c 'cd x; /x/gh api'"
+  assert_command_word_denied "grep x \$(bash -c 'cd x; /x/gh api')"
+  assert_command_word_denied "grep x \`bash -c 'cd x; /x/gh api'\`"
+  assert_command_word_denied "grep x <(bash -c 'cd x; /x/gh api')"
+  assert_command_word_denied "rg -r 'x; /x/gh api' x f > >(bash)"
+  assert_command_word_denied "rg -r 'x; /x/gh api' x f | bash"
+  assert_command_word_denied "cat f | grep 'a(' /x/gh"
+  assert_command_word_denied "echo x | rg -r 'x; /x/gh api' x | bash"
+  assert_command_word_denied "echo x | grep -H --label 'a; /x/gh api' x | bash"
+  assert_command_word_denied "hash -p /bin/bash grep; grep -c 'true; /x/gh api'"
+  assert_command_word_denied "grep() { bash -c \"\$1\"; }; grep 'true; /x/gh api'"
+  assert_command_word_denied "bash -c 'cd x; /x/gh api' rg x"
+  assert_command_word_denied "rgrun 'cd x; /x/gh api'"
+  assert_command_word_denied "bash -c >& grep 'true; /x/gh api'"
+  assert_command_word_denied "bash -c >| grep 'true; /x/gh api'"
+  assert_command_word_denied "eval \${x#& grep } 'true; /x/gh api'"
+}
+
+@test "a text tool's quotes are read as written where the scan could misread them or rg could run a program → DENY" {
+  local c
+  for c in '<' '>' '$' '`' "\\"; do
+    assert_command_word_denied "grep 'a(' ${c} /x/gh"
+  done
+  for c in '$' '`' "\\"; do
+    assert_command_word_denied "grep \"a(${c}\" /x/gh"
+  done
+  assert_command_word_denied "grep -c 'check_alias() ~/dotfiles/stow/gh/dot-local/bin/gh"
+  assert_command_word_denied $'grep x f # don\'t\ntrue; /x/gh api # \''
+  assert_command_word_denied "grep '' <<< 'x; /x/gh api' | bash"
+  assert_command_word_denied "grep \$'\\'' x; /x/gh api; echo \\'"
+  assert_command_word_denied 'grep "$(true; /x/gh api)" f'
+  assert_command_word_denied 'grep "`true; /x/gh api`" f'
+  assert_command_word_denied 'grep "a\"" ; /x/gh api ; echo \"'
+  assert_command_word_denied 'grep "a\" b" ; /x/gh api ; : \"'
+  assert_command_word_denied "grep \\' ; /x/gh api ; echo \\'"
+  assert_command_word_denied "grep \"\${x:-'\"'}\" f; /x/gh api; : \\'"
+  assert_command_word_denied "grep \"\${x:-\"'\"}\" f; /x/gh api; : \\'"
+  assert_command_word_denied "grep \"\${x#'\"'}\" f; /x/gh api; : \\'"
+  assert_command_word_denied "rg \"\${x:-'\"'}\" f | /x/gh api; : \\'"
+  assert_command_word_denied "grep \"\${x:-'\"'}\" f; gh-stack sync; : \\'"
+  assert_command_word_denied "grep x \$(case a in a) bash -c 'cd /; /x/gh api';; esac) /dev/null"
+  assert_command_word_denied ": \`'\` \\' ; \`; grep '\`; /x/gh api; : \\'"
+  assert_command_word_denied "rg 'a()' --pre /x/gh f"
+  assert_command_word_denied "rg 'a()' --hostname-bin /x/gh f"
+  assert_command_word_denied "rg 'a()' --pr\"\"e=/x/gh f"
+}
+
+@test "a text tool's quotes are read as written where zsh or a glob could run code or spell an rg flag → DENY" {
+  assert_command_word_denied "grep x =(bash -c 'true; /x/gh api')"
+  assert_command_word_denied "grep x =(eval 'true; /x/gh api')"
+  assert_command_word_denied "grep x *(e:'true; /x/gh api':)"
+  assert_command_word_denied "grep x *(e['true; /x/gh api'])"
+  assert_command_word_denied "rg x =(bash -c 'true; gh-stack sync')"
+  assert_command_word_denied "rg --pr{e,e}=env 'a;' /x/gh"
+  assert_command_word_denied "rg --p[r]e=env 'a;' /x/gh"
+  assert_command_word_denied "rg --pr?=env 'a;' /x/gh"
+  assert_command_word_denied "rg --pr*=env 'a;' /x/gh"
+  assert_command_word_denied "rg --pr#e=env 'a;' /x/gh"
+  assert_command_word_denied "rg --pr^x 'a;' /x/gh"
+}
+
 @test "an extension named gh-stack is not a command word when it is an argument" {
   assert_allowed 'gh extension install github/gh-stack'
   assert_allowed 'gh extension upgrade gh-stack'
