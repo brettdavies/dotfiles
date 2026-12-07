@@ -32,8 +32,7 @@ usage() {
     "  --public   stdin is one authorized_keys line, options allowed; stores the line, no private key" \
     "  --gpg      stdin is gpg --export-secret-keys --armor <fpr>; stores the block and its fingerprint" \
     "  --retired  title prefix 'RETIRED - ', tag retired, and a purge-after date six months on" \
-    "  --pubkey   the .pub line beside the key, which must match it; a key type this OpenSSH cannot" \
-    "             read is stored as given, its pair checked on --machine" \
+    "  --pubkey   the .pub line beside the key, which must match it, also for a type this OpenSSH cannot read" \
     "  --dry-run  passes --dry-run to op item create and prints the item with the key redacted; --path names" \
     "             where the key lived (for --gpg, the keyring directory) and the item's title" \
     "example: ssh raspberry 'sudo cat /etc/ssh/ssh_host_rsa_key' | scripts/key-save-1p.sh --retired --role host \\" \
@@ -102,10 +101,7 @@ parse_line() {
   local word prev=""
   [[ $1 != *$'\n'* ]] || return 1
   for word in $1; do
-    if [[ $prev =~ ^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+$ && $word =~ ^[A-Za-z0-9+/]+=*$ ]]; then
-      L_TYPE=$prev L_BLOB=$word
-      return 0
-    fi
+    [[ $prev =~ ^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+$ && $word =~ ^[A-Za-z0-9+/]+=*$ ]] && L_TYPE=$prev L_BLOB=$word && return 0
     prev=$word
   done
   return 1
@@ -118,12 +114,19 @@ fingerprint() {
   printf 'SHA256:%s\n' "${fp%%=*}"
 }
 
-# gpg_sec: the "<fpr> <algo>/<bits>" of the first secret key in the armored block on stdin.
+# gpg_sec: the "<fpr> <algo>/<bits>" of the first secret key in the armored block on stdin;
+# fails when gpg cannot read all of it, which a truncated block can still yield a fingerprint from.
 gpg_sec() {
-  { gpg --batch --no-autostart --with-colons --show-keys 2>/dev/null || true; } | awk -F: '
-    $1 == "sec" { algo = $17 != "" ? $17 : ($4 <= 3 ? "rsa" : $4 == 17 ? "dsa" : $4); bits = $3; want = 1; next }
-    $1 == "fpr" && want { print $10, algo "/" bits; exit }'
+  gpg --batch --no-autostart --with-colons --show-keys 2>/dev/null | awk -F: '
+    $1 == "sec" && !want { algo = $17 != "" ? $17 : ($4 <= 3 ? "rsa" : $4 == 17 ? "dsa" : $4); bits = $3; want = 1 }
+    $1 == "fpr" && want == 1 { print $10, algo "/" bits; want = 2 }'
 }
+
+# hex: the bytes of the base64 on stdin as " xx xx ...", so a substring match stays byte-aligned.
+hex() { base64 -d 2>/dev/null | od -An -v -tx1 | tr -d '\n'; }
+
+mismatch() { die 3 pubkey-mismatch "--pubkey ($PK_TYPE) is not the public half of the key on stdin${1:+ ($1)}" \
+  "re-read the .pub beside $KEY_PATH on $MACHINE and pass that line"; }
 
 # encrypted: true for a PEM key marked ENCRYPTED or an OpenSSH key whose cipher is not "none".
 encrypted() { [[ $KEY == *ENCRYPTED* || ($KEY == *$'\n'b3BlbnNzaC1rZXktdjEAAAAA* && $KEY != *$'\n'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ*) ]]; }
@@ -141,11 +144,13 @@ case $MODE in
   private)
     [ -n "$KEY" ] || not_private
     if [ -n "$PUBKEY" ]; then
-      parse_line "$PUBKEY" || usage_error "--pubkey is not a public key line"
+      { parse_line "$PUBKEY" && fingerprint "$L_BLOB" >/dev/null; } || usage_error "--pubkey is not a public key line"
       PK_TYPE=$L_TYPE PK_BLOB=$L_BLOB
       if [[ $'\n'$(ssh -Q key)$'\n' != *$'\n'$PK_TYPE$'\n'* ]]; then
-        FIRST=${KEY%%$'\n'*}
-        [[ $FIRST == "-----BEGIN "*"PRIVATE KEY-----" && ${KEY##*$'\n'} == "-----END ${FIRST#-----BEGIN }" ]] || not_private
+        [[ $KEY == "-----BEGIN OPENSSH PRIVATE KEY-----"$'\n'b3BlbnNzaC1rZXktdjEA*$'\n'"-----END OPENSSH PRIVATE KEY-----" ]] || not_private
+        ! encrypted || not_private
+        BODY=$(printf '%s\n' "$KEY" | sed '1d;$d' | hex) || not_private
+        [[ $BODY == *"$(printf '%s' "$PK_BLOB" | hex)"* ]] || mismatch
         CHECKED_ELSEWHERE=true
       fi
     fi
@@ -154,9 +159,7 @@ case $MODE in
     else
       PUB_LINE=$(printf '%s\n' "$KEY" | ssh-keygen -y -P '' -f /dev/stdin 2>/dev/null) || not_private
       parse_line "$PUB_LINE" || not_private
-      [ -z "$PUBKEY" ] || [ "$PK_TYPE $PK_BLOB" = "$L_TYPE $L_BLOB" ] || die 3 pubkey-mismatch \
-        "--pubkey ($PK_TYPE) is not the public half of the key on stdin ($L_TYPE)" \
-        "re-read the .pub beside $KEY_PATH on $MACHINE and pass that line"
+      [ -z "$PUBKEY" ] || [ "$PK_TYPE $PK_BLOB" = "$L_TYPE $L_BLOB" ] || mismatch "$L_TYPE"
     fi
     parse_line "$PUB_LINE"
     KEY_TYPE=$L_TYPE
@@ -170,8 +173,9 @@ case $MODE in
       "pipe the line exactly as authorized_keys holds it"
     ;;
   gpg)
-    SEC=$(printf '%s\n' "$KEY" | gpg_sec)
-    [ -n "$SEC" ] || die 3 not-a-private-key "gpg finds no secret key on stdin" \
+    SEC=$(printf '%s\n' "$KEY" | gpg_sec) || SEC=""
+    [[ -n $SEC && $KEY == *$'\n'"-----END PGP PRIVATE KEY BLOCK-----" ]] || die 3 not-a-private-key \
+      "gpg finds no whole secret key on stdin" \
       "pipe gpg --export-secret-keys --armor <fpr>, or drop --gpg for an SSH key"
     FPR=${SEC%% *} KEY_TYPE="openpgp ${SEC#* }" PUB_LINE=""
     ;;
