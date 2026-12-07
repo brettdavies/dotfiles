@@ -198,8 +198,8 @@ and the same three commands then work on every host:
 | ---------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | the Linux server | Homebrew `trash-cli` 0.26.9.29 for Brett; `sudo apt install trash-cli` for root | on Brett's `PATH` (`stow/brew/Brewfile`); root's `sudo` `secure_path` on Ubuntu has no Homebrew directory, so the host side of U2 needs the apt package                                                                       |
 | the Pi           | `sudo apt install trash-cli` (0.17.1.14)                                        | not installed; apt candidate present. Fallback: `~/.local/bin/uvx --from trash-cli`, uv being there                                                                                                                           |
-| the NAS          | `uvx --from trash-cli` with a transient uv                                      | no trash-cli, Python, or uv. Copy uv's static musl release binary into `/root/.local/bin`, which Unraid keeps in RAM, so it is gone at the next boot                                                                          |
-| the Mac          | `uvx --from trash-cli` (`/opt/homebrew/bin/uvx`)                                | no trash-cli. macOS's `/usr/bin/trash` cannot empty one item, and Finder's Delete Immediately reaches only the user's own Trash, not root's. Homebrew's `trash-cli` would shadow `/usr/bin/trash`, so it is run through `uvx` |
+| the NAS          | `uvx --no-config --from trash-cli==0.17.1.14` with a transient uv               | no trash-cli, Python, or uv. Copy uv's static musl release binary into `/root/.local/bin`, which Unraid keeps in RAM, so it is gone at the next boot                                                                          |
+| the Mac          | `uvx --no-config --from trash-cli==0.17.1.14` (`/opt/homebrew/bin/uvx`)         | no trash-cli. macOS's `/usr/bin/trash` cannot empty one item, and Finder's Delete Immediately reaches only the user's own Trash, not root's. Homebrew's `trash-cli` would shadow `/usr/bin/trash`, so it is run through `uvx` |
 
 Root-owned files are trashed as root, so they land in root's trash (`/root/.local/share/Trash` on Linux,
 `/var/root/.local/share/Trash` on the Mac, or a `.Trash-0` directory at the top of another volume, such as the NAS's
@@ -491,8 +491,8 @@ that it runs on Linux, and the RETIRED convention.
 
 ### U2. `scripts/hostkey-rotate.sh`: rotate one host's sshd key
 
-**Touches:** `scripts/hostkey-rotate.sh` (new, executable: flags, transport, the client verbs, and `stage`'s saves),
-`scripts/hostkey-rotate/host.sh` (new: the host side's state, `check`, and `stage`), `scripts/hostkey-rotate/swap.sh`
+**Touches:** `scripts/hostkey-rotate.sh` (new, executable: flags, transport, and `stage`'s saves),
+`scripts/hostkey-rotate/client.sh` (new: `pin` and `prune`, which the controller sources), `scripts/hostkey-rotate/host.sh` (new: the host side's state, `check`, and `stage`), `scripts/hostkey-rotate/swap.sh`
 (new: `swap` and `empty`), `scripts/hostkey-rotate/platform.sh` (new: the per-platform code and tailscaled),
 `tests/hostkey-rotate.bats` (new), `AGENTS.md` (one section). Nothing under `config/`: the drop-in is one line that
 `platform.sh` writes (E6).
@@ -501,7 +501,8 @@ that it runs on Linux, and the RETIRED convention.
 
 **Shape (E6).** The controller runs as Brett wherever it is invoked. Every root action lives in
 `scripts/hostkey-rotate/`, whose three files the controller streams together to `bash -s` as root on the target: `sudo bash -s -- <verb> …` for `--host local`,
-`ssh <alias> bash -s -- …` when the remote login is root, and `ssh <alias> sudo -n bash -s -- …` otherwise. `host.sh`
+`ssh <alias> bash -s -- …` when the remote login is root, and `ssh <alias> sudo -n bash -s -- …` otherwise; `client.sh`
+runs in the controller's own shell. `host.sh`
 owns every file under `/etc/ssh` and `/boot/config/ssh`, the marker, the record, and root's trash; the controller owns
 1Password (through U1), `known_hosts`, and the pin cache. On the Mac `sudo`'s `secure_path` resolves `bash` to
 `/bin/bash` 3.2, so those files use no bash 4 construct; `tests/bash-version-guard.bats` already fails a script that
@@ -576,7 +577,11 @@ runs no `tailscaled`. Clients ask for RSA alone, so only an RSA key of its own m
   `/etc/ssh/ssh_host_rsa_key.pub` and, when present, `ssh_host_rsa_key.new.pub`, and appends `<A> ssh-rsa <blob>` to
   `${HOSTKEY_KNOWN_HOSTS:-$HOME/.ssh/known_hosts}` for each not already there. `--print` writes the lines to stdout and
   changes nothing; `--new-only` writes only the staged key's line, or the current key's when none is staged, and refuses
-  with `not-staged` when that key is under 4096 bits.
+  with `not-staged` when that key is under 4096 bits. The host is the untrusted party: each key it names must be one
+  `ssh-rsa` line, and its current key one that `ssh-keyscan` returns from the hostname and port `ssh -G` gives `<A>`;
+  otherwise `host-output-invalid`, and nothing is written (provisional). The cache keeps only the `.pub` lines
+  `ssh-keyscan` returns, and is written only while the host has a staged key or a current key under 4096 bits, so a
+  `pin` after the swap caches nothing.
 - **`swap`** (host), in state `staged`, or `swapping`, which resumes:
   1. Refuses unless every old key file's fingerprint is in the marker (`old-keys-not-saved`, naming the file).
   2. `cp -p` the current RSA pair to `ssh_host_rsa_key.retired` and `.retired.pub`.
@@ -644,6 +649,7 @@ next: scripts/hostkey-rotate.sh empty --host raspberry (ready: the served test p
 | `not-staged`           | 3    | `swap`, `pin --new-only`                                                                                      |
 | `old-keys-not-saved`   | 3    | `swap`                                                                                                        |
 | `not-swapped`          | 3    | `empty`, `prune`                                                                                              |
+| `host-output-invalid`  | 1    | `pin`: a key line that is not one `ssh-rsa` key, or a current key `ssh-keyscan` does not return (provisional) |
 | `no-pin-cache`         | 3    | `prune`                                                                                                       |
 | `trash-missing`        | 3    | `swap`, `empty`                                                                                               |
 | `sshd-config-invalid`  | 1    | `swap`                                                                                                        |
