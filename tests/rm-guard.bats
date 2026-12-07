@@ -265,6 +265,7 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   assert_rebuilt "r''m x" 'trash x'
   assert_rebuilt '"r"m -f x' 'trash x'
   assert_rebuilt '\r\m x' 'trash x'
+  assert_rebuilt "r\$''m x" 'trash x'
   assert_rebuilt 'find . -de""lete' 'find . -exec trash {} + -prune'
 }
 
@@ -291,6 +292,10 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 
 @test "a redirection between rm and its options stays in the rebuilt command" {
   assert_rebuilt 'rm 2>/dev/null -f x' 'trash 2>/dev/null x'
+}
+
+@test "a {name} redirection before rm stays in the rebuilt command" {
+  assert_rebuilt '{fd}>/tmp/l rm x' '{fd}>/tmp/l trash x'
 }
 
 @test "an rm or -delete spelled in \$'...' escapes is denied" {
@@ -396,7 +401,10 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 @test "a command word whose brace or glob expansion can make rm is denied, to be edited by hand" {
   local c
   for c in 'r{m,} x' '/bin/r[m] x' '/bin/r? x' '/bin{/rm,} x' '/bin/r(m) x' '=rm x' '/bin/rm~x x' \
-    'sudo r{m,} x' 'bash -c "r{m,} x"' 'echo $(/bin/r[m] x)' 'f() { r{m,} x; }'; do
+    'sudo r{m,} x' 'bash -c "r{m,} x"' 'echo $(/bin/r[m] x)' 'f() { r{m,} x; }' \
+    '/bin/r?~x/y x' '/bin/r?~x/git x' '/bin/r?~x/sudo x' '/bin/r[[:IDENT:]] x' "/bin/r\$''? x" \
+    '/bin/rx#m x' '/bin/rm^x x' '/bin/rm# x' '/bin/rm?(x) x' '/bin/rm?ir(:s/dir//) x' '/bin/{r..r}{m..m} x' \
+    '/bin/[r-r][m-m] x' '/bin/[!n]m x'; do
     decide "$c"
     echo "$c: decision=$DECISION text=$TEXT"
     [ "$DECISION" = DENY ]
@@ -511,7 +519,8 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   local c
   for c in "[ -f x ] && [[ -d y ]] && echo 'rm'" "case \$x in r*) echo 'rm' ;; *) ;; esac" "f() { echo 'rm'; }" \
     'for f in r*; do echo "$f"; done' '/usr/{bin,lib}/tool r{m,} /bin/r?' "./build/*/tool 'rm' && ~/bin/tool 'rm'" \
-    '"$RM" x && ${x}/tool r[m]' '"$EDITOR" f "rm" && $x x && ${dir}/$tool && python$ver x'; do
+    '"$RM" x && ${x}/tool r[m]' '"$EDITOR" f "rm" && $x x && ${dir}/$tool && python$ver x' \
+    'exec {fd}>/tmp/l; man rm' "cat<(echo) x; echo 'rm'"; do
     decide "$c"
     echo "$c: decision=$DECISION text=$TEXT"
     [ "$DECISION" = ALLOW ]

@@ -46,9 +46,11 @@
 # `"$EDITOR" f`; and a program not named above that runs its arguments as a
 # command (`parallel`, `tmux send-keys`, `docker exec`), since any program can.
 # The parse starts only when the text holds rm or -delete, whole or in parts,
-# so a command word whose glob or brace stands for both letters of rm, with
-# neither written beside it (`/bin/??`), passes unless the call holds rm
-# elsewhere.
+# or a lone r or m beside an expansion, so a command word that expands to rm
+# with no such r or m passes unless the call holds rm elsewhere: a glob that
+# stands for both letters (`/bin/??`), zsh's case-insensitive or approximate
+# glob flags (`/bin/(#i)RM`), a glob qualifier's modifier
+# (`/bin/rmdir(:s/dir//)`), and a glob read without case (zsh's NO_CASE_GLOB).
 #
 # The tokenizer is pr-draft-guard.sh's, carried here so this guard deploys as
 # one file. It differs in these ways:
@@ -119,16 +121,19 @@ readonly PRINTF_RUN='(\$\(|`|<\()[[:space:]]*printf|printf[^|;&]*\|[[:space:]]*(
 readonly FIND_SUBST='find[^|;&]*(\$\(|`)'
 
 # Whether text $1, whose quotes and backslashes match $2, can run a deletion
-# that no word in it spells whole: rm or -delete split by quotes or
-# backslashes, or by the edges of a substitution, whose output joins the text
-# around it; an escape; a printf a shell reads; a find built by a
-# substitution; or a lone r or m between the edge of a word and a brace, glob
-# or parameter expansion, which can make the rest of rm. In the JSON, a newline
-# or tab before the word is \n or \t.
+# that no word in it spells whole: rm or -delete split by quotes (a $'' or $""
+# too) or backslashes, or by the edges of a substitution, whose output joins
+# the text around it; an escape; a printf a shell reads; a find built by a
+# substitution; a lone r or m between the edge of a word and a brace, glob or
+# parameter expansion, which can make the rest of rm; or an r or m opening a
+# brace sequence or bracket range ({r..r}, [r-r]). In the JSON, a newline or
+# tab before the word is \n or \t.
 spelled() {
-  local split="(^|[^[:alnum:]_.-]|\\\\[nt])$2*(r$2*m|-$2*d$2*e$2*l$2*e$2*t$2*e)$2*([^[:alnum:]_.-]|$)"
+  local q="(\\\$?$2)"
+  local split="(^|[^[:alnum:]_.-]|\\\\[nt])$q*(r$q*m|-$q*d$q*e$q*l$q*e$q*t$q*e)$q*([^[:alnum:]_.-]|$)"
   local edge_r="r$2*[)\`\$]" edge_m="m$2*[)\`]|[)\`]$2*m"
-  local glob="(^|[^[:alnum:]_.\$-]|\\\\[nt])$2*[rm]$2*[][{}*?^#~()\$]|([][{}*?^#~()]|\\\$[0-9@!\$-])$2*[rm]$2*([^[:alnum:]_./-]|$)"
+  local glob="(^|[^[:alnum:]_.\$-]|\\\\[nt])$q*[rm]$q*[][{}*?^#~()\$]|([][{}*?^#~()]|\\\$[0-9@!\$-])$q*[rm]$q*([^[:alnum:]_./-]|$)"
+  glob+="|[{[]$q*[rm]$q*(\\.\\.|-)"
   [[ $1 =~ $split || $1 =~ $ESCAPE || $1 =~ $PRINTF_RUN || $1 =~ $FIND_SUBST || $1 =~ $glob ]] \
     || [[ $1 =~ $edge_r && $1 =~ $edge_m ]]
 }
@@ -395,7 +400,7 @@ BEGIN { RS = "\004" }
     if (c == ")") { op("C", i, i + 1, ")"); continue }
     if ((c == "<" || c == ">") && nx == "(") { op("O", i, i + 2, "("); i++; continue }
     if (c == "<" || c == ">") {
-      if (have && val ~ /^[0-9]+$/) { rstart = wstart; have = 0; val = "" } else { flush(); rstart = i }
+      if (have && val ~ /^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})$/) { rstart = wstart; have = 0; val = "" } else { flush(); rstart = i }
       if (c == "<" && nx == "<" && substr(s, i + 2, 1) != "<") {
         strip = substr(s, i + 2, 1) == "-"
         for (i += 2; substr(s, i, 1) ~ /[- \t]/; i++);
@@ -708,6 +713,10 @@ resolve() {
   while ((I < END)); do
     w=${WD[I]}
     I=$((I + 1))
+    if [[ ! $w =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] && expands_to_rm "$w"; then
+      NI=$((I - 1))
+      return 0
+    fi
     case ${w##*/} in
       if | then | elif | else | do | while | until | '!' | '{' | builtin | noglob | busybox) ;;
       nohup | setsid) skip_opts '' '' ;;
@@ -1224,12 +1233,14 @@ alias_values() {
 # parameter expansion, a brace group, a glob (zsh's extendedglob # ^ ~
 # included), or zsh's =name, which is name's path. A parameter expansion and
 # the text a brace group makes are taken to be anything, a brace group's with a
-# / when it holds one, and the last part of the path is matched as a glob
-# against rm. A last part made only of parameter expansions passes, since
-# denying it would deny "$EDITOR" f.
+# / when it holds one. zsh's ~ excludes what follows it, a / included, so the
+# word ends there. The last part of the path is matched as a glob against rm,
+# and one holding zsh's # or ^, or a [: class, which a bash pattern cannot read
+# as zsh does, is taken to match. A last part made only of parameter
+# expansions passes, since denying it would deny "$EDITOR" f.
 expands_to_rm() {
   # shellcheck disable=SC2016  # a regex for the parameter expansions in the word
-  local w=$1 group any param='\$\{[^{}]*\}|\$([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])'
+  local w=$1 group any rest param='\$\{[^{}]*\}|\$([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])'
   if [[ $w != *[][{}*?^#~\$]* && $w != =* ]]; then return 1; fi
   w=${w#=}
   while [[ $w =~ $param ]]; do
@@ -1240,11 +1251,13 @@ expands_to_rm() {
     if [[ $group == */* ]]; then any='/*'; fi
     w=${w/"$group"/"$any"}
   done
+  rest=${w:1} w=${w:0:1}
+  w+=${rest%%\~*}
   w=${w##*/}
   if [[ -z ${w//$'\001'/} ]]; then return 1; fi
-  if [[ $w == *^* ]]; then return 0; fi
-  w=${w%%\~*} any='*'
-  w=${w//\#/"$any"} w=${w//$'\001'/"$any"}
+  if [[ $w == *[#^]* || $w == *'[:'* ]]; then return 0; fi
+  any='*'
+  w=${w//$'\001'/"$any"}
   # shellcheck disable=SC2053  # $w is matched as the glob the shell expands
   [[ "rm" == $w ]]
 }
@@ -1259,6 +1272,15 @@ check() {
   if [[ ${WD[at]} == *$'\001'* ]]; then
     built_context
     splice "${WT[at]}" "${WT[at]}" "${S[WT[at]]}" "${E[WT[end - 1]]}" "$BCTX"
+    return 0
+  fi
+  # A ( right after the word, with no blank, opens a glob group inside it, in
+  # zsh always and in bash's extglob, and zsh's qualifiers in it can rewrite
+  # the whole word.
+  word=${WD[at]} t=${WT[at]}
+  if [[ ${K[t + 1]:-} == O && ${S[t + 1]} == "${E[t]}" && ${TX:S[t + 1]:1} == '(' ]]; then word='*'; fi
+  if expands_to_rm "$word"; then
+    offend rm "$at" "$end"
     return 0
   fi
   case ${WD[at]##*/} in
@@ -1277,13 +1299,6 @@ check() {
     alias) alias_values "$at" "$end" ;;
     find | gfind) find_actions "$at" "$end" ;;
     fd | fdfind) fd_exec "$at" "$end" ;;
-    *)
-      # A ( right after the word, with no blank, opens a glob group inside it:
-      # always in zsh, and in bash's extglob after ? * + @ or !.
-      word=${WD[at]} t=${WT[at]}
-      if [[ ${K[t + 1]:-} == O && ${S[t + 1]} == "${E[t]}" ]]; then word=${word%[?*+@!]}'*'; fi
-      if expands_to_rm "$word"; then offend rm "$at" "$end"; fi
-      ;;
   esac
 }
 
