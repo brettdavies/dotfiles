@@ -89,8 +89,10 @@ NAME=$HOST
 
 TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
+# The target can stop reading early (a refused or dropped ssh). Where SIGPIPE is ignored, as under a git hook, cat's
+# "write error" would then reach the operator ahead of the ERROR: line; a stream cut short fails on the target instead.
 # shellcheck disable=SC2016 # main's "$@" is the target's
-stream() { cat "$HERE/hostkey-rotate/host.sh" "$HERE/hostkey-rotate/swap.sh" "$HERE/hostkey-rotate/platform.sh" && echo 'main "$@" </dev/null'; }
+stream() { { cat "$HERE/hostkey-rotate/host.sh" "$HERE/hostkey-rotate/swap.sh" "$HERE/hostkey-rotate/platform.sh" && echo 'main "$@" </dev/null'; } 2>/dev/null; }
 rsh() { ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$@" 2>"$TMPD/err"; }
 
 # conn_fail ALIAS ERRFILE: dies for an ssh to ALIAS that exited 255. Once a connection has worked, one that fails
