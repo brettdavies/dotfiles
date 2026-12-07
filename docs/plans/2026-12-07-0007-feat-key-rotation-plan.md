@@ -95,7 +95,8 @@ runbook, and the ML-DSA path.
 
 - Brief in `.git/agent-slot-prompt.md` and the coordinating session's two answer messages (2026-12-06), which set the
   key model, names, vault, and retire definition.
-- Tailscale SSH host keys: `ssh/tailssh/hostkeys.go` on Tailscale's `main`, read 2026-12-06.
+- Tailscale SSH host keys: `ssh/tailssh/hostkeys.go` and `tailssh.go` at the v1.104.5 and v1.106.4 tags and on
+  Tailscale's `main`, read 2026-12-06 and 2026-12-07.
 - GitHub: persistent commit signature verification (changelog 2024-12-10); RSA minimum 3072 bits from 2026-10-14;
   `ssh-rsa` (SHA-1) signature brownout 2026-12-09 and removal 2027-01-13; ML-DSA not accepted (community discussion
   214623).
@@ -151,24 +152,30 @@ key's material, because it cannot add names a client never used, which is every 
 **KTD3. Tailscale SSH routes keep working under the RSA-only restriction.** The coordinating session asked whether
 Tailscale SSH, which serves its own host keys, offers RSA. Evidence:
 
-- `ssh/tailssh/hostkeys.go` serves one key for every type the build supports, RSA included (`allHostKeySpecs` lists
-  `rsa` with `rsa-sha2-256`). For each type it uses a key it generated earlier in `$TAILSCALE_VAR/ssh`, else the
-  system's `/etc/ssh/ssh_host_<type>_key` when readable, else it generates one (RSA-2048). Keys load once per process,
-  so a changed system key takes effect only when tailscaled restarts.
+- `ssh/tailssh/hostkeys.go` serves one key for every type the build supports, RSA included, and generates in
+  `$TAILSCALE_VAR/ssh` any type it has no key for (RSA at 2048 bits). Which key wins depends on the release. Through
+  v1.106.4, the latest release (the Linux server runs 1.104.5), `getHostKeys` runs on every connection (`newConn` in
+  `tailssh.go`) and prefers the system's `/etc/ssh/ssh_host_<type>_key` when readable. On `main` since bf353f9754
+  ("don't switch host keys when OpenSSH creates new ones", 2026-12-03, unreleased as of 2026-12-07), it prefers a key
+  it generated earlier and loads keys once per process, so a changed system key takes effect only when tailscaled
+  restarts.
 - Live, 2026-12-07: `ssh-keyscan` of the tailnet names on port 22 returns, for the Pi and the NAS, the same RSA-3072,
   ECDSA, and Ed25519 keys their sshd serves, and the same three keys appear in each peer's `sshHostKeys` in
   `tailscale status --json`. So tailssh reads the system keys there and has no keys of its own.
 - Live, 2026-12-07: `ssh -o HostKeyAlgorithms=rsa-sha2-512,rsa-sha2-256` against the Pi's and the NAS's tailnet names
   negotiated `kex: host key algorithm: rsa-sha2-512` and matched the system RSA key.
 
-So no per-route exception is needed. After a swap, tailscaled serves the new RSA-4096 once restarted, because it has no
-RSA key of its own. It generates fresh Ed25519 and ECDSA keys in its own directory, because the system ones are gone;
-clients never accept those, because they ask for RSA only. So on a host with Tailscale SSH, port 22 on the tailnet also
-offers those fresh curve keys: they are new, never retired, and accepted by no client, and REQ3 governs `sshd`. The
-hazard is a tailscaled that finds no readable system RSA key at some start: it would generate an RSA-2048 key in
-`<var root>/ssh` and prefer it from then on. U2's `check` fails on such a file and its `stage` refuses while one exists.
-U2 reads the var root from tailscaled's arguments, restarts tailscaled the way each platform does after a swap, and
-`empty` waits for that restart (E5).
+So no per-route exception is needed. After a swap, tailscaled serves the new RSA-4096, because it has no RSA key of its
+own: on the next connection through v1.106.4, and after the restart U2 schedules once a release carries `main`'s
+behavior. Every release advertises its keys to peers in Hostinfo (`sshHostKeys`) only at a start or a prefs change
+(bf353f9754's commit message), so U2's restart is also what updates the advertised key. It generates fresh Ed25519 and
+ECDSA keys in its own directory, because the system ones are gone; clients never accept those, because they ask for RSA
+only. So on a host with Tailscale SSH, port 22 on the tailnet also offers those fresh curve keys: they are new, never
+retired, and accepted by no client, and REQ3 governs `sshd`. The hazard is a tailscaled that finds no readable system
+RSA key at some connection or start: it would generate an RSA-2048 key in `<var root>/ssh`, and a release with `main`'s
+behavior would prefer it from then on. U2's `check` fails on such a file and its `stage` refuses while one exists. U2
+reads the var root from tailscaled's arguments, restarts tailscaled the way each platform does after a swap, and `empty`
+waits for that restart (E5).
 
 **KTD4. Retired copies go into 1Password through stdin only.** The 1password skill's wrappers take field values as
 `--field` arguments, which puts them in the process's argv. U1's script builds the item JSON with `jaq --rawfile` from a
@@ -1331,7 +1338,7 @@ plan, with U1 and U2 read as build specs, since Brett chose them for the first b
 | `op item create` reads a piped template                                      | the read-only probe was denied in this slot                       | unverified |
 | `rc.sshd`'s `sshd_build` edits only `Port`, `ListenAddress`, `AddressFamily` | `rc.sshd:38-58` on the NAS (measured)                             | true       |
 | `rc.sshd start` regenerates keys and copies them to the flash                | `rc.sshd:74-75` (measured)                                        | true       |
-| tailssh loads keys once per process, its own key first                       | `hostkeys.go:87-107`                                              | true       |
+| tailssh: system key first per connection to v1.106.4; `main` own key, cached | `hostkeys.go:37-40` at v1.106.4; `hostkeys.go:87-107` on `main`   | true       |
 
 ```text
 REALITY: premise-table pass 15 premises, 12 true, unverified=3 docs/plans/2026-12-07-0007-feat-key-rotation-plan.md:282

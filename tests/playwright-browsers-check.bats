@@ -52,6 +52,22 @@ state() {
   [[ "$stderr" == *"ffmpeg-1013 was not provisioned"* ]]
 }
 
+@test "on Ubuntu 26.04 a WebKit from the 24.04 archive is a provenance finding, and a deploy replaces it from the 26.04 archive" {
+  bs_os_release ubuntu 26.04
+  deploy --check
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"webkit-2311 was not provisioned from the archive and URL the pin names; reason: provenance-mismatch;"* ]]
+  [ "$(grep -c 'reason: ' <<<"$stderr")" -eq 1 ]
+  : >"$BS_CURL_LOG"
+  deploy
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$BS_CURL_LOG")" -eq 1 ]
+  grep -q 'builds/webkit/2311/webkit-ubuntu-26.04.zip$' "$BS_CURL_LOG"
+  grep -qx 'url https://cdn.playwright.dev/builds/webkit/2311/webkit-ubuntu-26.04.zip' "$BP/webkit-2311/.dotfiles-record"
+  deploy --check
+  [ "$status" -eq 0 ]
+}
+
 @test "a record naming another hash makes the deploy fetch that archive again and record the pin's" {
   local want
   want="$(sed -n 's/^sha256 ffmpeg-linux.zip //p' "$BS_TEST_PIN")"
