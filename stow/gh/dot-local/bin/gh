@@ -512,7 +512,8 @@ stack_trunks() {
 # keeps them: the first of GH_CONFIG_DIR, XDG_CONFIG_HOME/gh, and ~/.config/gh. A
 # key may hold several words, which gh files under the command its first words
 # name (`pr mm` is `mm` under `pr`). A more-indented line with no key continues the
-# value above it, as YAML folds a plain scalar, and a value that opens with # is a
+# value above it, as YAML folds a plain scalar; a line holding a colon and then
+# whitespace is a key YAML never folds, read here as no alias. A value that opens with # is a
 # YAML comment, leaving the value to those lines. A missing file holds no aliases. Returns 2 when
 # the file cannot be read or its aliases are not a block.
 read_aliases() {
@@ -545,6 +546,7 @@ read_aliases() {
       key=${line%:}
       value=''
     else
+      [[ "$line" == *:[[:space:]]* ]] && continue
       n=${#ALIAS_VALUES[@]}
       ((n)) && ALIAS_VALUES[n - 1]+=" $line"
       continue

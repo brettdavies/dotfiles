@@ -278,6 +278,9 @@ passed() {
   gh_aliases "    'p # x': pr create"
   run gh_in "$OTHER" p -R tobi/qmd --title t
   blocked
+  gh_aliases '    pc: pr create' $'    ic:\t-R brettdavies/qmd'
+  run gh_in "$FORK" pc --title t
+  blocked
 }
 
 @test "every alias key the call matches is checked, so a key gh ignores hides no pr create" {
