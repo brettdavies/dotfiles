@@ -14,17 +14,20 @@ NEW=$E/ssh_host_rsa_key.new
 OLD=$E/ssh_host_rsa_key.retired
 MARK=/etc/ssh/hostkey-rotate.saved
 REC=/etc/ssh/hostkey-rotate.trashed
-CHANGED=nothing VERB="" HOST="" NAME="" PLATFORM="" PROBLEM="" HOSTKEYS="" SERVED=""
+CHANGED=nothing VERB="" OP="" HOST="" NAME="" PLATFORM="" PROBLEM="" HOSTKEYS="" SERVED=""
 # Turns `ssh-keygen -l` lines into "<TYPE> <bits> <fingerprint>", joined by ", ".
 # shellcheck disable=SC2016 # an awk program
 DESC='{ t = $NF; gsub(/[()]/, "", t); printf "%s%s %s %s", sep, t, $1, $2; sep = ", " }'
 
 die() { printf 'ERROR: %s: %s\nchanged: %s\nnext: %s\n' "$2" "$3" "$CHANGED" "$4" >&2 && exit "$1"; }
-cmd() { printf 'scripts/hostkey-rotate.sh %s --host %s' "$1" "${2:-$HOST}"; }
+cmd() {
+  printf 'scripts/hostkey-rotate.sh %s --host %s' "$1" "${2:-$HOST}"
+  [ "$1/$PLATFORM" != stage/macos ] || printf ' --save-via <alias of the Linux server>'
+}
 on_err() {
   local rc=$?
   [ "$BASH_SUBSHELL" -eq 0 ] || exit "$rc"
-  trap - ERR && die 1 internal "$NAME: $2 failed at line $1 (exit $rc)" "$(cmd "$VERB"), which resumes from the state it finds"
+  trap - ERR && die 1 internal "$NAME: $2 failed at line $1 (exit $rc)" "$(cmd "$OP"), which resumes from the state it finds"
 }
 trap 'on_err "$LINENO" "$BASH_COMMAND"' ERR
 
@@ -85,7 +88,7 @@ next_step() {
       printf '%s once the served test passes; %s shows it' "$(cmd empty)" "$(cmd check)"
     fi ;;
     rotated) printf none ;;
-    drift) printf 'trash %s as root on %s, then %s' "$(lp "$NEW")" "$NAME" "$(cmd stage)" ;;
+    drift) printf 'as root on %s: %s, then %s' "$NAME" "$(tc_cmd trash-put "$(lp "$NEW")")" "$(cmd stage)" ;;
   esac
 }
 
@@ -141,7 +144,7 @@ valid_path() {
   [[ $1 =~ ^(/etc/ssh|/boot/config/ssh)/ssh_host_[a-z0-9_]+_key$ ]] \
     || die 2 bad-usage "not a host key path: $1" "run host.sh through scripts/hostkey-rotate.sh"
 }
-do_cat() { valid_path "$1" && cat "$R$1"; }
+do_cat() { valid_path "$1" && { cat "$R$1" || exit $?; }; }
 do_mark() {
   valid_path "$2" && [[ $1 =~ ^SHA256:[A-Za-z0-9+/]+$ ]] || die 2 bad-usage "not a fingerprint: $1" "run host.sh through scripts/hostkey-rotate.sh"
   marked "saved $1 $2" || printf 'saved %s %s\n' "$1" "$2" >>"$R$MARK"
@@ -155,6 +158,7 @@ do_stage() {
   [ -e "$NEW.pub" ] || ssh-keygen -y -f "$NEW" >"$NEW.pub"
   marked "new $(fp "$NEW")" || printf 'new %s\n' "$(fp "$NEW")" >>"$R$MARK"
   printf 'new %s %s\n' "$(fp "$NEW")" "$(lp "$NEW")"
+  [ "$CHANGED" = nothing ] || printf 'changed: %s\n' "$CHANGED"
 }
 
 do_pubs() {
@@ -165,8 +169,9 @@ do_pubs() {
 }
 
 main() {
-  VERB=$1 HOST=$2 NAME=$3
-  shift 3
+  VERB=$1 OP=$2 HOST=$3 NAME=$4
+  shift 4
+  cd /
   case $VERB in
     check | keys | cat | mark | stage | swap | empty | pubs) "do_$VERB" ${@+"$@"} ;;
     *) die 2 bad-usage "host.sh has no verb $VERB" "run it through scripts/hostkey-rotate.sh" ;;

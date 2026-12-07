@@ -62,6 +62,8 @@ restart_tailscaled() {
   esac
 }
 
+# The trash-cli apt installs on Debian, so every platform runs the version R0.6 checked.
+TC_FROM=(--no-config --from trash-cli==0.17.1.14)
 # tc COMMAND ARGS...: a trash-cli command as root, into root's own trash whatever HOME sudo kept.
 tc() {
   local home=/root uvx=$R/root/.local/bin/uvx
@@ -69,8 +71,16 @@ tc() {
   if [ "$PLATFORM" = debian ]; then
     HOME=$R$home "$@"
   else
-    HOME=$R$home "$uvx" --from trash-cli "$@"
+    HOME=$R$home "$uvx" "${TC_FROM[@]}" "$@"
   fi
+}
+# tc_cmd COMMAND ARGS...: the line tc runs, for the operator to run as root.
+tc_cmd() {
+  case $PLATFORM in
+    unraid) printf 'HOME=/root /root/.local/bin/uvx %s %s' "${TC_FROM[*]}" "$*" ;;
+    macos) printf 'HOME=/var/root /opt/homebrew/bin/uvx %s %s' "${TC_FROM[*]}" "$*" ;;
+    *) printf '%s' "$*" ;;
+  esac
 }
 
 have_trash() {
@@ -85,9 +95,9 @@ need_trash() { have_trash || die 3 trash-missing "no trash-cli for root on $NAME
 
 trash_install() {
   case $PLATFORM in
-    debian) echo "sudo apt install trash-cli, then rerun" ;;
-    unraid) echo "copy uv's static musl binary to /root/.local/bin/uvx on $NAME (runbook R0.6), then rerun" ;;
-    macos) echo "brew install uv, then rerun" ;;
+    debian) echo "sudo apt install trash-cli, then $(cmd "$OP")" ;;
+    unraid) echo "copy uv's static musl binary to /root/.local/bin/uvx on $NAME (runbook R0.6), then $(cmd "$OP")" ;;
+    macos) echo "brew install uv, then $(cmd "$OP")" ;;
   esac
 }
 
@@ -131,5 +141,6 @@ tailscale() {
 }
 no_ts_key() {
   [ -z "$TS_OWN" ] || die 3 tailscale-own-keys "tailscaled on $NAME holds an RSA host key of its own, $TS_OWN, and serves it" \
-    "trash $TS_OWN as root on $NAME and restart tailscaled, then rerun $(cmd "$VERB")"
+    "as root on $NAME: $(tc_cmd trash-put "$TS_OWN"), then $(ts_restart), then $(cmd "$OP")"
 }
+ts_restart() { if [ "$PLATFORM" = unraid ]; then printf '/etc/rc.d/rc.tailscale restart'; else printf 'systemctl restart tailscaled'; fi; }

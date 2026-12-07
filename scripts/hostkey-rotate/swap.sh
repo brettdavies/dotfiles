@@ -81,25 +81,33 @@ do_swap() {
     "$NAME" "$(desc "$R$RSA")" "$CHANGED" "$(cmd empty)" "$(cmd check)"
 }
 
+# pp PATH: PATH with its directory's symlinks resolved, as trash-cli records it: macOS's /etc is /private/etc.
+pp() {
+  local d
+  d=$(cd -P "${1%/*}" && pwd -P) && printf '%s/%s' "$d" "${1##*/}"
+}
+
 # do_empty: empties each recorded path from root's trash, checks it is gone, then does the same for the record.
 do_empty() {
   local k p left="" listed
   REGEN=""
   platform && need_trash && state
   { [ "$STATE" = swapped ] && [ -z "$PROBLEM" ]; } \
-    || die 3 not-swapped "$NAME is in state $STATE${PROBLEM:+: $PROBLEM}" "$(next_step)"
-  while read -r k p; do tc trash-rm "$R$p" </dev/null; done <"$R$REC"
+    || die 3 not-swapped "$NAME is not ready to empty: state $STATE${PROBLEM:+, and $PROBLEM}" "$(next_step)"
+  while read -r k p; do tc trash-rm "$(pp "$R$p")" </dev/null; done <"$R$REC"
   listed=$(tc trash-list 2>/dev/null </dev/null | cut -d' ' -f3-) || listed=""
   while read -r k p; do
     if still "$k" "$p"; then left="$left $p"; elif [ -e "$R$p" ]; then REGEN="$REGEN $p"; fi
-    if printf '%s\n' "$listed" | grep -qxF "$R$p"; then left="$left $p (in the trash)"; fi
+    if printf '%s\n' "$listed" | grep -qxF "$(pp "$R$p")"; then left="$left $p (in the trash)"; fi
   done <"$R$REC"
-  [ -z "$left" ] || die 1 trash-not-empty "on $NAME, still there:$left" "$(cmd empty) again, then trash-list as root on $NAME"
+  [ -z "$left" ] || die 1 trash-not-empty "on $NAME, still there:$left" \
+    "$(cmd empty) again; if it fails the same way, as root on $NAME: $(tc_cmd trash-list)"
   changed "emptied every recorded path from root's trash"
-  tc trash-put "$R$REC" </dev/null && tc trash-rm "$R$REC" </dev/null
-  if [ -e "$R$REC" ] || tc trash-list 2>/dev/null </dev/null | cut -d' ' -f3- | grep -qxF "$R$REC"; then
-    die 1 trash-not-empty "on $NAME, still there: $REC" "$(cmd empty) again, then trash-list as root on $NAME"
+  p=$(pp "$R$REC")
+  tc trash-put "$R$REC" </dev/null && tc trash-rm "$p" </dev/null
+  if [ -e "$R$REC" ] || tc trash-list 2>/dev/null </dev/null | cut -d' ' -f3- | grep -qxF "$p"; then
+    die 1 trash-not-empty "on $NAME, still there: $REC" "$(cmd empty) again; if it fails the same way, as root on $NAME: $(tc_cmd trash-list)"
   fi
   [ -z "$REGEN" ] || printf 'regenerated:%s (new keys the OS made; not served, harmless)\n' "$REGEN"
-  printf 'emptied: %s\nnext: %s on each client\n' "$NAME" "$(cmd prune "$NAME")"
+  changed "emptied $REC" && printf 'emptied: %s\nchanged: %s\nnext: %s on each client\n' "$NAME" "$CHANGED" "$(cmd prune "$NAME")"
 }

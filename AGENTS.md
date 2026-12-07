@@ -187,17 +187,20 @@ rewrite through `--config PATH`, which skips the root check, validation, and rel
 `scripts/hostkey-rotate.sh` moves one host's sshd to a single RSA-4096 host key, one verb at a time. Brett runs each verb
 by hand, and each one resumes from the state it reads off the host: `original`, `staged`, `swapping`, `swapped`,
 `rotated`, or `drift`. `check`, `stage`, `swap`, and `empty` act as root on the target. The controller streams
-`scripts/hostkey-rotate/host.sh`, `swap.sh`, and `platform.sh` to `bash -s`, through `sudo` for `--host local` and
-through `ssh <alias>` otherwise, with `sudo -n` unless the login is root. macOS's sudo runs `/bin/bash` 3.2, so those
-three files use no bash 4 construct. `pin` and `prune` run on a client and change only its `known_hosts` and the pin
-cache under `$XDG_STATE_HOME/hostkey-rotate`.
+`scripts/hostkey-rotate/host.sh`, `swap.sh`, and `platform.sh` to `bash -s`, through `sudo` for `--host local`
+(`sudo -n` for `check`, which never prompts) and through `ssh <alias>` otherwise, with `sudo -n` unless the login is
+root. macOS's sudo runs `/bin/bash` 3.2, so those three files use no bash 4 construct. `pin` and `prune`, in
+`scripts/hostkey-rotate/client.sh`, run on a client and change only its `known_hosts` and the pin cache under
+`$XDG_STATE_HOME/hostkey-rotate`.
 
 - `check` prints the state, what each port serves, tailscaled's own keys, and trash-cli, and exits 0 only once the host
   is `rotated`.
 - `stage` saves every old host key to 1Password through `scripts/key-save-1p.sh`, on macOS through `--save-via` and a
   Linux host. It marks each key in `/etc/ssh/hostkey-rotate.saved` and makes `ssh_host_rsa_key.new`.
 - `pin` adds `<alias> ssh-rsa` lines for the current and staged keys to the client's `known_hosts`, and caches the old
-  keys.
+  keys. The target is the untrusted party here: each key it names must be one `ssh-rsa` line, its current key and every
+  cached key must be one `ssh-keyscan` reads from the address and port `ssh -G` gives the alias, and otherwise `pin`
+  writes nothing.
 - `swap` moves the staged key into place and writes the `HostKey` line. When sshd does not then serve that key alone,
   it rolls back. Otherwise it records each old key file with its fingerprint in `/etc/ssh/hostkey-rotate.trashed`,
   trashes those files as root, and schedules a tailscaled restart.
@@ -208,11 +211,11 @@ The line `HostKey /etc/ssh/ssh_host_rsa_key` goes in the drop-in `/etc/ssh/sshd_
 and macOS. On Unraid it goes before the first `Match` in both `/boot/config/ssh/sshd_config` and
 `/etc/ssh/sshd_config`. With that line in place, sshd serves none of the key files the OS regenerates (Debian's
 postinst, macOS's `sshd-keygen-wrapper`, Unraid's `rc.sshd`), so they are harmless: `check` lists them as `unserved`.
-`swap`'s rerun and `empty` list a recorded path as `regenerated` when its key's fingerprint differs from the record's,
-and fail on one that still holds the recorded key. Errors read `ERROR: <reason>: <message>`, then `changed:` and
+`swap`'s rerun and `empty` list a recorded path as `regenerated` when its key's fingerprint differs from the record's.
+A path that still holds its recorded key is trashed again by `swap`'s rerun and fails `empty`. Errors read `ERROR: <reason>: <message>`, then `changed:` and
 `next:`, from `bad-usage`, `sudo-refused`, `host-key-unverified`, `unreachable`, `unsupported-platform`,
 `unsupported-sshd`, `tailscale-own-keys`, `wrong-state`, `not-staged`, `old-keys-not-saved`, `not-swapped`,
-`no-pin-cache`, `trash-missing`, `sshd-config-invalid`, `extra-hostkey`, `readback-mismatch`, `trash-not-empty`,
+`host-output-invalid`, `no-pin-cache`, `trash-missing`, `sshd-config-invalid`, `extra-hostkey`, `readback-mismatch`, `trash-not-empty`,
 `save-failed`, and `internal`. `tests/hostkey-rotate.bats` drives every verb against sandbox roots through
 `HOSTKEY_ROOT`, `HOSTKEY_KNOWN_HOSTS`, and `HOSTKEY_STATE_DIR`. It stubs `sudo`, `ssh`, `sshd`, `ssh-keyscan`,
 trash-cli, and the service managers.
