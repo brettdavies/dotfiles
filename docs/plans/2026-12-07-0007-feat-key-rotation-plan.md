@@ -301,8 +301,9 @@ To verify at execution, each with the step that checks it:
 - The router's Dropbear is 2020.79 or newer, so it serves `rsa-sha2-256`; OpenSSH 9.x clients refuse `ssh-rsa` SHA-1
   host signatures (R0, when it is reachable).
 - `trash-rm <original path>` empties exactly the entries trashed from that path, in trash-cli 0.17 (the Pi's apt
-  package) as in 0.26; and on the NAS's FAT32 `/boot`, `trash-put` uses a `/boot/.Trash-0` directory (R0.6 tries both on
-  a scratch file).
+  package) as in 0.26; on the NAS's FAT32 `/boot`, `trash-put` uses a `/boot/.Trash-0` directory; and on the Mac, a
+  file trashed from `/etc` lands in root's home trash, not a `/private/.Trash-0` that `trash-list` never shows (R0.6
+  tries all three on a scratch file).
 - `uvx --from trash-cli` runs on the NAS from uv's static musl binary, with Python fetched by uv (R0.6).
 
 ### Open decisions
@@ -543,8 +544,9 @@ scripts/hostkey-rotate.sh --help
 The **served test**: `sshd -T` lists exactly one `hostkey`, `/etc/ssh/ssh_host_rsa_key`, an RSA key of 4096 bits or
 more; `ssh-keyscan -p <port> 127.0.0.1` for each `port` that `sshd -T` lists returns that key and no other; and, when a
 `tailscaled` process runs, its var root holds no `ssh/ssh_host_rsa_key`, and in state `swapped` tailscaled started after
-the record was written (`ps -o etimes=` against the record's mtime). Key files the OS regenerates are listed as
-`unserved` and never fail the test.
+the record was written (`ps -o etimes=` against the record's mtime). On Unraid, `/boot/config/ssh/ssh_host_rsa_key`
+also holds `/etc/ssh`'s key and `/boot/config/ssh/sshd_config` holds the `HostKey` line, since the next boot copies the
+flash over `/etc/ssh`. Key files the OS regenerates are listed as `unserved` and never fail the test.
 
 **Tailscale (E5).** The var root comes from the oldest `tailscaled` process's arguments (`pgrep -xo tailscaled`, then
 `ps -o args= -p`): the `--statedir` or `-statedir` value; else the directory of an absolute `--state` or `-state` path
@@ -569,8 +571,8 @@ runs no `tailscaled`. Clients ask for RSA alone, so only an RSA key of its own m
   `ssh <alias> ~/dotfiles/scripts/key-save-1p.sh …` instead; on macOS `stage` requires it (`bad-usage` without it),
   because U1 runs on Linux only. Last, `host.sh stage` generates `/etc/ssh/ssh_host_rsa_key.new` with
   `ssh-keygen -q -t rsa -b 4096 -N '' -C '' -f …`, or keeps one already there of 4096 bits or more, and writes the `new`
-  line. For `--host local`, `<machine>` is `hostname -s` in lower case. Prints the old and new fingerprints and the
-  `pin` commands.
+  line. For `--host local`, `<machine>` is `hostname -s` in lower case. Prints a `saved: … (<path>)` line for each key
+  it saves, the old and new fingerprints, its `changed:` list, and the `pin` commands.
 - **`pin`** (client, no sudo, over a connection the client already trusts). The first time for a host, caches every
   `/etc/ssh/ssh_host_*_key.pub` line in
   `${HOSTKEY_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/hostkey-rotate}/<A>.old`. Then reads
@@ -586,8 +588,9 @@ runs no `tailscaled`. Clients ask for RSA alone, so only an RSA key of its own m
   1. Refuses unless every old key file's fingerprint is in the marker (`old-keys-not-saved`, naming the file).
   2. `cp -p` the current RSA pair to `ssh_host_rsa_key.retired` and `.retired.pub`.
   3. `mv` the staged pair over `ssh_host_rsa_key` and its `.pub`, public half first, so the private path always holds a
-     valid RSA key. On Unraid, also `cp -p` the new pair into `/boot/config/ssh/`.
-  4. Writes the platform's `HostKey /etc/ssh/ssh_host_rsa_key` line (table below).
+     valid RSA key.
+  4. On Unraid, `cp -p` the new pair into `/boot/config/ssh/`. Writes the platform's
+     `HostKey /etc/ssh/ssh_host_rsa_key` line (table below).
   5. `sshd -t` (else `sshd-config-invalid`); `sshd -T` lists that one `hostkey` (else `extra-hostkey`, naming the
      others); reloads; the read-back half of the served test (else `readback-mismatch`). Each failure renames `.retired`
      back, removes the line, reloads, and exits 1 with `changed: nothing`.
@@ -604,17 +607,19 @@ runs no `tailscaled`. Clients ask for RSA alone, so only an RSA key of its own m
   `trash-not-empty`, which names every one left. A path that holds another key is one the OS regenerated: it passes and
   is listed as `regenerated` (provisional). Then trashes and empties the record the same way.
 - **`prune`** (client). Refuses while the host still serves a key in the cache (`not-swapped`), and when there is no
-  cache (`no-pin-cache`). Removes from `known_hosts` every line, hashed or plain, whose key blob is in the cache,
-  through a temporary file in the same directory renamed over it, then deletes the cache.
+  cache (`no-pin-cache`). Removes from `known_hosts` each of `<A>`'s own lines, hashed or plain, as `ssh-keygen -F`
+  finds them, whose key blob is in the cache, but no marker line (`@revoked`, `@cert-authority`), since `ssh-keyscan`
+  does not prove the host holds a key it offers. It writes through a temporary file in the same directory renamed over
+  `known_hosts`, then deletes the cache.
 
 **Platforms (`platform.sh`):**
 
-| Platform, detected by                           | `HostKey` line                                                                                                                                                                                      | Reload                                                                                      | tailscaled restart                                                                        | trash-cli as root                        |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------- |
-| Debian family: `/etc/os-release` names `debian` | drop-in `/etc/ssh/sshd_config.d/10-hostkey-rsa.conf`, read first by the stock `Include`                                                                                                             | `systemctl reload ssh.service` when active; socket activation starts it with the new config | `systemd-run --on-active=5 --unit=hostkey-rotate-tailscaled systemctl restart tailscaled` | `trash-put` on root's `PATH` (apt, R0.6) |
-| Unraid: `/etc/unraid-version`                   | inserted before the first `Match` (at EOF when none) in `/boot/config/ssh/sshd_config` and `/etc/ssh/sshd_config`; `rc.sshd`'s `sshd_build` edits only `Port`, `ListenAddress`, and `AddressFamily` | `/etc/rc.d/rc.sshd reload`                                                                  | `setsid sh -c 'sleep 5; /etc/rc.d/rc.tailscale restart' </dev/null >/dev/null 2>&1 &`     | `/root/.local/bin/uvx --from trash-cli`  |
-| macOS: `uname -s` is `Darwin`                   | the same drop-in; `sshd_config` includes `sshd_config.d/*` ahead of Apple's `100-macos.conf`                                                                                                        | none: launchd starts `sshd` per connection                                                  | none: no `tailscaled`                                                                     | `/opt/homebrew/bin/uvx --from trash-cli` |
-| anything else                                   | `unsupported-platform`; a host with `dropbear` and no `sshd` is `unsupported-sshd`                                                                                                                  |                                                                                             |                                                                                           |                                          |
+| Platform, detected by                           | `HostKey` line                                                                                                                                                                                      | Reload                                                                                      | tailscaled restart                                                                              | trash-cli as root                        |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Debian family: `/etc/os-release` names `debian` | drop-in `/etc/ssh/sshd_config.d/10-hostkey-rsa.conf`, read first by the stock `Include`                                                                                                             | `systemctl reload ssh.service` when active; socket activation starts it with the new config | `systemd-run --on-active=5 --unit=hostkey-rotate-tailscaled-<pid> systemctl restart tailscaled` | `trash-put` on root's `PATH` (apt, R0.6) |
+| Unraid: `/etc/unraid-version`                   | inserted before the first `Match` (at EOF when none) in `/boot/config/ssh/sshd_config` and `/etc/ssh/sshd_config`; `rc.sshd`'s `sshd_build` edits only `Port`, `ListenAddress`, and `AddressFamily` | `/etc/rc.d/rc.sshd reload`                                                                  | `setsid sh -c 'sleep 5; /etc/rc.d/rc.tailscale restart' </dev/null >/dev/null 2>&1 &`           | `/root/.local/bin/uvx --from trash-cli`  |
+| macOS: `uname -s` is `Darwin`                   | the same drop-in; `sshd_config` includes `sshd_config.d/*` ahead of Apple's `100-macos.conf`                                                                                                        | none: launchd starts `sshd` per connection                                                  | none: no `tailscaled`                                                                           | `/opt/homebrew/bin/uvx --from trash-cli` |
+| anything else                                   | `unsupported-platform`; a host with `dropbear` and no `sshd` is `unsupported-sshd`                                                                                                                  |                                                                                             |                                                                                                 |                                          |
 
 A verb that trashes and finds no trash-cli stops with `trash-missing` and the install line, before it changes anything.
 The OS regenerates missing default host keys (Debian's postinst, macOS's `sshd-keygen-wrapper`, Unraid's `rc.sshd`
@@ -1114,6 +1119,13 @@ changed, and a retire pass for the RSA keys.
 - 2026-12-07 02:46 CST: U2 (PR #557) round 2 started at this commit: `ce-code-review` on Opus, `base:d4607e7`, on the
   round 1 P0 and P1 fixes alone (the staged `.pub`'s mode, `pin`'s checks of the host's output, the `&&` lists and the
   Unraid flash copy, macOS `empty`'s real paths, and `stage`'s `saved:` lines).
+- 2026-12-07 03:25 CST: U2 (PR #557) round 2 ended. `ce-code-review`: fixes 1, 3, 4, and 5 hold, fix 2 held in part;
+  no P0 or P1, three P2, three P3, "ready with fixes". The P2s were a target with root choosing what `prune` deletes
+  (`ssh-keyscan` does not prove possession), a second `internal` error block from `pin`, and step 3 still holding the
+  Unraid flash copy; its unproven risk on the Debian tailscaled restart (a fired transient timer keeps its name) was
+  real. All six findings and that risk are fixed in `8f5aaa8` and this commit. Left as they are: a host left `swapped`
+  with a stale flash key, which only a hand edit or the code before round 1 makes; aliases reached through `ProxyJump`;
+  and macOS trash-cli's trash for `/private`, now an R0.6 check on the Mac.
 
 ## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
 
