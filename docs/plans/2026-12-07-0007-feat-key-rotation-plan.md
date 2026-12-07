@@ -198,8 +198,8 @@ and the same three commands then work on every host:
 | ---------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | the Linux server | Homebrew `trash-cli` 0.26.9.29 for Brett; `sudo apt install trash-cli` for root | on Brett's `PATH` (`stow/brew/Brewfile`); root's `sudo` `secure_path` on Ubuntu has no Homebrew directory, so the host side of U2 needs the apt package                                                                       |
 | the Pi           | `sudo apt install trash-cli` (0.17.1.14)                                        | not installed; apt candidate present. Fallback: `~/.local/bin/uvx --from trash-cli`, uv being there                                                                                                                           |
-| the NAS          | `uvx --from trash-cli` with a transient uv                                      | no trash-cli, Python, or uv. Copy uv's static musl release binary into `/root/.local/bin`, which Unraid keeps in RAM, so it is gone at the next boot                                                                          |
-| the Mac          | `uvx --from trash-cli` (`/opt/homebrew/bin/uvx`)                                | no trash-cli. macOS's `/usr/bin/trash` cannot empty one item, and Finder's Delete Immediately reaches only the user's own Trash, not root's. Homebrew's `trash-cli` would shadow `/usr/bin/trash`, so it is run through `uvx` |
+| the NAS          | `uvx --no-config --from trash-cli==0.17.1.14` with a transient uv               | no trash-cli, Python, or uv. Copy uv's static musl release binary into `/root/.local/bin`, which Unraid keeps in RAM, so it is gone at the next boot                                                                          |
+| the Mac          | `uvx --no-config --from trash-cli==0.17.1.14` (`/opt/homebrew/bin/uvx`)         | no trash-cli. macOS's `/usr/bin/trash` cannot empty one item, and Finder's Delete Immediately reaches only the user's own Trash, not root's. Homebrew's `trash-cli` would shadow `/usr/bin/trash`, so it is run through `uvx` |
 
 Root-owned files are trashed as root, so they land in root's trash (`/root/.local/share/Trash` on Linux,
 `/var/root/.local/share/Trash` on the Mac, or a `.Trash-0` directory at the top of another volume, such as the NAS's
@@ -301,8 +301,9 @@ To verify at execution, each with the step that checks it:
 - The router's Dropbear is 2020.79 or newer, so it serves `rsa-sha2-256`; OpenSSH 9.x clients refuse `ssh-rsa` SHA-1
   host signatures (R0, when it is reachable).
 - `trash-rm <original path>` empties exactly the entries trashed from that path, in trash-cli 0.17 (the Pi's apt
-  package) as in 0.26; and on the NAS's FAT32 `/boot`, `trash-put` uses a `/boot/.Trash-0` directory (R0.6 tries both on
-  a scratch file).
+  package) as in 0.26; on the NAS's FAT32 `/boot`, `trash-put` uses a `/boot/.Trash-0` directory; and on the Mac, a
+  file trashed from `/etc` lands in root's home trash, not a `/private/.Trash-0` that `trash-list` never shows (R0.6
+  tries all three on a scratch file).
 - `uvx --from trash-cli` runs on the NAS from uv's static musl binary, with Python fetched by uv (R0.6).
 
 ### Open decisions
@@ -319,17 +320,17 @@ D1 to D3 are settled as S11 to S13, and the KTD6 override as S14.
 recommendation and be marked provisional. Each is applied in the units and runbook above; the evidence and the
 alternatives are in [Appendix: Engineering Review](#appendix-engineering-review-plan-eng-review-2026-12-07).
 
-| #   | Decision                                                                                                                                                      | Where       |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| E1  | Host verbs run remotely only with a root login or passwordless sudo (the NAS, the Pi); the Linux server and the Mac run their own with `--host local`.        | KTD13, R5.3 |
-| E2  | U1 runs on Linux only; the Mac's host keys reach it over SSH through `stage --save-via bigdaddy`, as the Pi's keys already do.                                | KTD14, U2   |
-| E3  | U1 takes `--pubkey`, so a key type the Linux server's OpenSSH cannot read (the NAS's ML-DSA hybrid host key) is still saved, its pair checked on the NAS.     | U1          |
-| E4  | U1 takes `--gpg`, and R9.3 saves the GPG key through it on the Linux server; no separate revocation certificate is stored.                                    | U1, R9.3    |
-| E5  | U2 reads tailscaled's var root from its arguments, restarts it per platform, refuses only a tailscaled RSA key of its own, and `empty` waits for the restart. | KTD3, U2    |
-| E6  | U2 is two files, the controller and `host.sh`, and writes the `HostKey` line itself; no copy of it under `config/`.                                           | U2          |
-| E7  | Root on the Linux server gets trash-cli from apt; the test suites stub trash-cli.                                                                             | KTD6, R0.6  |
-| E8  | Test seams: `HOSTKEY_ROOT`, `HOSTKEY_KNOWN_HOSTS`, `HOSTKEY_STATE_DIR`; no key-size or date seam; U1 found as a sibling of a copied script tree.              | U1, U2      |
-| E9  | U2 adds the reasons `unreachable` and `no-pin-cache` and a `--help`; U1 adds `pubkey-mismatch` and a `--help`.                                                | U1, U2      |
+| #   | Decision                                                                                                                                                                                        | Where       |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| E1  | Host verbs run remotely only with a root login or passwordless sudo (the NAS, the Pi); the Linux server and the Mac run their own with `--host local`.                                          | KTD13, R5.3 |
+| E2  | U1 runs on Linux only; the Mac's host keys reach it over SSH through `stage --save-via bigdaddy`, as the Pi's keys already do.                                                                  | KTD14, U2   |
+| E3  | U1 takes `--pubkey`, so a key type the Linux server's OpenSSH cannot read (the NAS's ML-DSA hybrid host key) is still saved, its pair checked on the NAS.                                       | U1          |
+| E4  | U1 takes `--gpg`, and R9.3 saves the GPG key through it on the Linux server; no separate revocation certificate is stored.                                                                      | U1, R9.3    |
+| E5  | U2 reads tailscaled's var root from its arguments, restarts it per platform, refuses only a tailscaled RSA key of its own, and `empty` waits for the restart.                                   | KTD3, U2    |
+| E6  | U2 is a controller and three root-side files (`host.sh`, `swap.sh`, `platform.sh`), with `pin` and `prune` in `client.sh`, and writes the `HostKey` line itself; no copy of it under `config/`. | U2          |
+| E7  | Root on the Linux server gets trash-cli from apt; the test suites stub trash-cli.                                                                                                               | KTD6, R0.6  |
+| E8  | Test seams: `HOSTKEY_ROOT`, `HOSTKEY_KNOWN_HOSTS`, `HOSTKEY_STATE_DIR`; no key-size or date seam; U1 found as a sibling of a copied script tree.                                                | U1, U2      |
+| E9  | U2 adds the reasons `unreachable` and `no-pin-cache` and a `--help`; U1 adds `pubkey-mismatch` and a `--help`.                                                                                  | U1, U2      |
 
 ---
 
@@ -491,20 +492,22 @@ that it runs on Linux, and the RETIRED convention.
 
 ### U2. `scripts/hostkey-rotate.sh`: rotate one host's sshd key
 
-**Touches:** `scripts/hostkey-rotate.sh` (new, executable: flags, transport, the client verbs, and `stage`'s saves),
-`scripts/hostkey-rotate/host.sh` (new: the host side, run as root on the target), `tests/hostkey-rotate.bats` (new),
-`AGENTS.md` (one section). Nothing under `config/`: the drop-in is one line that `host.sh` writes (E6).
+**Touches:** `scripts/hostkey-rotate.sh` (new, executable: flags, transport, and `stage`'s saves),
+`scripts/hostkey-rotate/client.sh` (new: `pin` and `prune`, which the controller sources), `scripts/hostkey-rotate/host.sh` (new: the host side's state, `check`, and `stage`), `scripts/hostkey-rotate/swap.sh`
+(new: `swap` and `empty`), `scripts/hostkey-rotate/platform.sh` (new: the per-platform code and tailscaled),
+`tests/hostkey-rotate.bats` (new), `AGENTS.md` (one section). Nothing under `config/`: the drop-in is one line that
+`platform.sh` writes (E6).
 
 **Goal:** the script S7 asks for, plus the client-side steps that keep `known_hosts` in step (KTD2, KTD11).
 
-**Shape (E6).** The controller runs as Brett wherever it is invoked. Every root action lives in `host.sh`, which the
-controller streams to `bash -s` as root on the target: `sudo bash -s -- <verb> …` for `--host local`,
-`ssh <alias> bash -s -- …` when the remote login is root, and `ssh <alias> sudo -n bash -s -- …` otherwise. `host.sh`
+**Shape (E6).** The controller runs as Brett wherever it is invoked. Every root action lives in
+`scripts/hostkey-rotate/`, whose three files the controller streams together to `bash -s` as root on the target: `sudo bash -s -- <verb> …` for `--host local`,
+`ssh <alias> bash -s -- …` when the remote login is root, and `ssh <alias> sudo -n bash -s -- …` otherwise; `client.sh`
+runs in the controller's own shell. The root side
 owns every file under `/etc/ssh` and `/boot/config/ssh`, the marker, the record, and root's trash; the controller owns
 1Password (through U1), `known_hosts`, and the pin cache. On the Mac `sudo`'s `secure_path` resolves `bash` to
-`/bin/bash` 3.2, so `host.sh` uses no bash 4 construct; `tests/bash-version-guard.bats` already fails a script that uses
-one without the guard block. Each file is held to the 200-line review trigger; past it, the platform code moves to a
-third file that the controller streams together with `host.sh`.
+`/bin/bash` 3.2, so those files use no bash 4 construct; `tests/bash-version-guard.bats` already fails a script that
+uses one without the guard block. Each file is held to the 200-line review trigger.
 
 **Interface:**
 
@@ -531,22 +534,24 @@ scripts/hostkey-rotate.sh --help
 
 | State      | Files on the host                                                                                                                                                                                                | `next:`                              |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `original` | no `ssh_host_rsa_key.new`, no `.retired`, no marker, no record                                                                                                                                                   | `stage`                              |
+| `original` | no `.retired` and no record, and not `staged`: no `ssh_host_rsa_key.new` yet, or a `stage` that stopped part way (a marker, or a `.new` key not yet in it), so the rerun resumes                                 | `stage`                              |
 | `staged`   | `ssh_host_rsa_key.new` (RSA, 4096 bits or more) and its `.pub`; the marker `/etc/ssh/hostkey-rotate.saved` (root, 0600) with a `saved <fingerprint> <path>` line per old key file and a `new <fingerprint>` line | `pin`, then `swap`                   |
 | `swapping` | `ssh_host_rsa_key.retired` and its `.pub`: a swap stopped part way                                                                                                                                               | `swap`, which resumes                |
 | `swapped`  | the record `/etc/ssh/hostkey-rotate.trashed` (root, 0600)                                                                                                                                                        | `empty`, once the served test passes |
 | `rotated`  | none of the above, and the served test passes                                                                                                                                                                    | none; exit 0                         |
-| `drift`    | anything else, with a `problem:` line naming what differs                                                                                                                                                        | per problem                          |
+| `drift`    | an `ssh_host_rsa_key.new` that is not an RSA key of 4096 bits or more, with a `problem:` line naming it                                                                                                          | trash it as root, then `stage`       |
 
 The **served test**: `sshd -T` lists exactly one `hostkey`, `/etc/ssh/ssh_host_rsa_key`, an RSA key of 4096 bits or
 more; `ssh-keyscan -p <port> 127.0.0.1` for each `port` that `sshd -T` lists returns that key and no other; and, when a
 `tailscaled` process runs, its var root holds no `ssh/ssh_host_rsa_key`, and in state `swapped` tailscaled started after
-the record was written (`ps -o etimes=` against the record's mtime). Key files the OS regenerates are listed as
-`unserved` and never fail the test.
+the record was written (`ps -o etimes=` against the record's mtime). On Unraid, `/boot/config/ssh/ssh_host_rsa_key`
+also holds `/etc/ssh`'s key and `/boot/config/ssh/sshd_config` holds the `HostKey` line, since the next boot copies the
+flash over `/etc/ssh`. Key files the OS regenerates are listed as `unserved` and never fail the test.
 
 **Tailscale (E5).** The var root comes from the oldest `tailscaled` process's arguments (`pgrep -xo tailscaled`, then
-`ps -o args= -p`): the `--statedir` or `-statedir` value, else the directory of `--state` or `-state`, else
-`/var/lib/tailscale`. Measured 2026-12-07: the Linux server and the Pi run
+`ps -o args= -p`): the `--statedir` or `-statedir` value; else the directory of an absolute `--state` or `-state` path
+when that directory is named `tailscale` (any case); else `/var/lib/tailscale` when neither flag is given; else none,
+and `check` reports the own-key test as not applicable. Measured 2026-12-07: the Linux server and the Pi run
 `--state=/var/lib/tailscale/tailscaled.state`, the NAS `-statedir /boot/config/plugins/tailscale/state`, and the Mac
 runs no `tailscaled`. Clients ask for RSA alone, so only an RSA key of its own matters: `tailscale-own-keys` fires for
 `<var root>/ssh/ssh_host_rsa_key` and nothing else.
@@ -556,7 +561,8 @@ runs no `tailscaled`. Clients ask for RSA alone, so only an RSA key of its own m
 - **`check`** (host, read-only, `sudo -n`): the lines of the sample below, ending with `state:` and `next:`. Exit 0 only
   in state `rotated`, 1 otherwise; a state is its answer, so it prints no reason line.
 - **`stage`** (host and controller). Refuses on Dropbear (`unsupported-sshd`), on a tailscaled RSA key of its own
-  (`tailscale-own-keys`), and in any state but `original` or `staged`. `host.sh keys` lists each `ssh_host_*_key` (on
+  (`tailscale-own-keys`), and in any state but `original` or `staged` (`wrong-state`, with that state's `next:`;
+  provisional). `host.sh keys` lists each `ssh_host_*_key` (on
   Unraid also each `/boot/config/ssh/ssh_host_*_key`) with its type, fingerprint, and `.pub` line, after the host's own
   `ssh-keygen -y` confirms the pair. For each key not yet in the marker, the controller streams the private key
   (`sudo cat` locally, `ssh <alias> [sudo -n] cat` remotely) into
@@ -565,45 +571,55 @@ runs no `tailscaled`. Clients ask for RSA alone, so only an RSA key of its own m
   `ssh <alias> ~/dotfiles/scripts/key-save-1p.sh …` instead; on macOS `stage` requires it (`bad-usage` without it),
   because U1 runs on Linux only. Last, `host.sh stage` generates `/etc/ssh/ssh_host_rsa_key.new` with
   `ssh-keygen -q -t rsa -b 4096 -N '' -C '' -f …`, or keeps one already there of 4096 bits or more, and writes the `new`
-  line. For `--host local`, `<machine>` is `hostname -s` in lower case. Prints the old and new fingerprints and the
-  `pin` commands.
+  line. For `--host local`, `<machine>` is `hostname -s` in lower case. Prints a `saved: … (<path>)` line for each key
+  it saves, the old and new fingerprints, its `changed:` list, and the `pin` commands.
 - **`pin`** (client, no sudo, over a connection the client already trusts). The first time for a host, caches every
   `/etc/ssh/ssh_host_*_key.pub` line in
   `${HOSTKEY_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/hostkey-rotate}/<A>.old`. Then reads
   `/etc/ssh/ssh_host_rsa_key.pub` and, when present, `ssh_host_rsa_key.new.pub`, and appends `<A> ssh-rsa <blob>` to
   `${HOSTKEY_KNOWN_HOSTS:-$HOME/.ssh/known_hosts}` for each not already there. `--print` writes the lines to stdout and
   changes nothing; `--new-only` writes only the staged key's line, or the current key's when none is staged, and refuses
-  with `not-staged` when that key is under 4096 bits.
+  with `not-staged` when that key is under 4096 bits. The host is the untrusted party: each key it names must be one
+  `ssh-rsa` line, and its current key one that `ssh-keyscan` returns from the hostname and port `ssh -G` gives `<A>`;
+  otherwise `host-output-invalid`, and nothing is written (provisional). The cache keeps only the `.pub` lines
+  `ssh-keyscan` returns, and is written only while the host has a staged key or a current key under 4096 bits, so a
+  `pin` after the swap caches nothing.
 - **`swap`** (host), in state `staged`, or `swapping`, which resumes:
   1. Refuses unless every old key file's fingerprint is in the marker (`old-keys-not-saved`, naming the file).
   2. `cp -p` the current RSA pair to `ssh_host_rsa_key.retired` and `.retired.pub`.
   3. `mv` the staged pair over `ssh_host_rsa_key` and its `.pub`, public half first, so the private path always holds a
-     valid RSA key. On Unraid, also `cp -p` the new pair into `/boot/config/ssh/`.
-  4. Writes the platform's `HostKey /etc/ssh/ssh_host_rsa_key` line (table below).
+     valid RSA key.
+  4. On Unraid, `cp -p` the new pair into `/boot/config/ssh/`. Writes the platform's
+     `HostKey /etc/ssh/ssh_host_rsa_key` line (table below).
   5. `sshd -t` (else `sshd-config-invalid`); `sshd -T` lists that one `hostkey` (else `extra-hostkey`, naming the
      others); reloads; the read-back half of the served test (else `readback-mismatch`). Each failure renames `.retired`
      back, removes the line, reloads, and exits 1 with `changed: nothing`.
-  6. For each old key file, the `.retired` pair, and the marker: appends its path to the record, then `trash-put`s it as
-     root. Schedules the tailscaled restart (table below), and prints the new fingerprint and the `changed:` list.
+  6. Writes the record whole before anything is trashed: a `<fingerprint> <path>` line for each old key file and its
+     `.pub`, the `.retired` pair, and the marker (`-` in place of its fingerprint). Then `trash-put`s each as root,
+     schedules the tailscaled restart (table below), and prints the new fingerprint and the `changed:` list.
 
   Rerun in state `swapping`, it compares `ssh_host_rsa_key`'s fingerprint with the marker's `new` line: equal means the
-  rename happened, so it continues from step 4, and otherwise from step 3. Rerun in state `swapped` with a recorded
-  path still on disk, it trashes that path.
+  rename happened, so it continues from step 4, and otherwise from step 3. Rerun in state `swapped`, it trashes each
+  recorded path that still holds its recorded fingerprint, and lists one that holds another key as `regenerated`.
 - **`empty`** (host, S14's separate step). Refuses unless the state is `swapped` and the served test passes
-  (`not-swapped`). Runs `trash-rm <path>` for each path in the record, checks each with `test ! -e` and for no line
-  naming it in `trash-list` (`trash-not-empty` names any left), then trashes and empties the record the same way.
+  (`not-swapped`). Runs `trash-rm <path>` for each path in the record, then checks each: a path on disk that still
+  holds its recorded fingerprint (or, for the marker, exists at all), or a line naming it in `trash-list`, is
+  `trash-not-empty`, which names every one left. A path that holds another key is one the OS regenerated: it passes and
+  is listed as `regenerated` (provisional). Then trashes and empties the record the same way.
 - **`prune`** (client). Refuses while the host still serves a key in the cache (`not-swapped`), and when there is no
-  cache (`no-pin-cache`). Removes from `known_hosts` every line, hashed or plain, whose key blob is in the cache,
-  through a temporary file in the same directory renamed over it, then deletes the cache.
+  cache (`no-pin-cache`). Removes from `known_hosts` each of `<A>`'s own lines, hashed or plain, as `ssh-keygen -F`
+  finds them, whose key blob is in the cache, but no marker line (`@revoked`, `@cert-authority`), since `ssh-keyscan`
+  does not prove the host holds a key it offers. It writes through a temporary file in the same directory renamed over
+  `known_hosts`, then deletes the cache.
 
-**Platforms (`host.sh`):**
+**Platforms (`platform.sh`):**
 
-| Platform, detected by                           | `HostKey` line                                                                                                                                                                                      | Reload                                                                                      | tailscaled restart                                                                        | trash-cli as root                        |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------- |
-| Debian family: `/etc/os-release` names `debian` | drop-in `/etc/ssh/sshd_config.d/10-hostkey-rsa.conf`, read first by the stock `Include`                                                                                                             | `systemctl reload ssh.service` when active; socket activation starts it with the new config | `systemd-run --on-active=5 --unit=hostkey-rotate-tailscaled systemctl restart tailscaled` | `trash-put` on root's `PATH` (apt, R0.6) |
-| Unraid: `/etc/unraid-version`                   | inserted before the first `Match` (at EOF when none) in `/boot/config/ssh/sshd_config` and `/etc/ssh/sshd_config`; `rc.sshd`'s `sshd_build` edits only `Port`, `ListenAddress`, and `AddressFamily` | `/etc/rc.d/rc.sshd reload`                                                                  | `setsid sh -c 'sleep 5; /etc/rc.d/rc.tailscale restart' </dev/null >/dev/null 2>&1 &`     | `/root/.local/bin/uvx --from trash-cli`  |
-| macOS: `uname -s` is `Darwin`                   | the same drop-in; `sshd_config` includes `sshd_config.d/*` ahead of Apple's `100-macos.conf`                                                                                                        | none: launchd starts `sshd` per connection                                                  | none: no `tailscaled`                                                                     | `/opt/homebrew/bin/uvx --from trash-cli` |
-| anything else                                   | `unsupported-platform`; a host with `dropbear` and no `sshd` is `unsupported-sshd`                                                                                                                  |                                                                                             |                                                                                           |                                          |
+| Platform, detected by                           | `HostKey` line                                                                                                                                                                                      | Reload                                                                                      | tailscaled restart                                                                              | trash-cli as root                        |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Debian family: `/etc/os-release` names `debian` | drop-in `/etc/ssh/sshd_config.d/10-hostkey-rsa.conf`, read first by the stock `Include`                                                                                                             | `systemctl reload ssh.service` when active; socket activation starts it with the new config | `systemd-run --on-active=5 --unit=hostkey-rotate-tailscaled-<pid> systemctl restart tailscaled` | `trash-put` on root's `PATH` (apt, R0.6) |
+| Unraid: `/etc/unraid-version`                   | inserted before the first `Match` (at EOF when none) in `/boot/config/ssh/sshd_config` and `/etc/ssh/sshd_config`; `rc.sshd`'s `sshd_build` edits only `Port`, `ListenAddress`, and `AddressFamily` | `/etc/rc.d/rc.sshd reload`                                                                  | `setsid sh -c 'sleep 5; /etc/rc.d/rc.tailscale restart' </dev/null >/dev/null 2>&1 &`           | `/root/.local/bin/uvx --from trash-cli`  |
+| macOS: `uname -s` is `Darwin`                   | the same drop-in; `sshd_config` includes `sshd_config.d/*` ahead of Apple's `100-macos.conf`                                                                                                        | none: launchd starts `sshd` per connection                                                  | none: no `tailscaled`                                                                           | `/opt/homebrew/bin/uvx --from trash-cli` |
+| anything else                                   | `unsupported-platform`; a host with `dropbear` and no `sshd` is `unsupported-sshd`                                                                                                                  |                                                                                             |                                                                                                 |                                          |
 
 A verb that trashes and finds no trash-cli stops with `trash-missing` and the install line, before it changes anything.
 The OS regenerates missing default host keys (Debian's postinst, macOS's `sshd-keygen-wrapper`, Unraid's `rc.sshd`
@@ -617,43 +633,45 @@ host: raspberry (Linux, debian, OpenSSH_9.2p1)
 hostkey: /etc/ssh/ssh_host_rsa_key RSA 4096 SHA256:…  (only HostKey in sshd -T)
 served on 5922 (sshd): RSA 4096 SHA256:…
 tailscale: var root /var/lib/tailscale, own RSA key: none, started after swap: yes
-unserved: /etc/ssh/ssh_host_ed25519_key ED25519 (regenerated by the OS; harmless)
+unserved: /etc/ssh/ssh_host_ed25519_key ED25519 (not served; harmless)
 trash-cli: trash-put 0.17.1.14
 state: swapped
-next: empty --host raspberry (ready: the served test passes)
+next: scripts/hostkey-rotate.sh empty --host raspberry (ready: the served test passes)
 ```
 
 **Errors (closed set, KTD10):** each prints `changed:` and a `next:` line with the command that resolves it.
 
-| Reason                 | Exit | Verbs                                                                                                         |
-| ---------------------- | ---- | ------------------------------------------------------------------------------------------------------------- |
-| `bad-usage`            | 2    | any: no `--host`, `local` on `pin` or `prune`, an unknown verb or flag, `stage` on macOS without `--save-via` |
-| `sudo-refused`         | 3    | `check`, `stage`, `swap`, `empty`                                                                             |
-| `host-key-unverified`  | 3    | any remote call                                                                                               |
-| `unreachable`          | 1    | any remote call                                                                                               |
-| `unsupported-platform` | 3    | `check`, `stage`, `swap`, `empty`                                                                             |
-| `unsupported-sshd`     | 3    | `stage`, `swap`                                                                                               |
-| `tailscale-own-keys`   | 3    | `stage`, `swap`                                                                                               |
-| `not-staged`           | 3    | `swap`, `pin --new-only`                                                                                      |
-| `old-keys-not-saved`   | 3    | `swap`                                                                                                        |
-| `not-swapped`          | 3    | `empty`, `prune`                                                                                              |
-| `no-pin-cache`         | 3    | `prune`                                                                                                       |
-| `trash-missing`        | 3    | `swap`, `empty`                                                                                               |
-| `sshd-config-invalid`  | 1    | `swap`                                                                                                        |
-| `extra-hostkey`        | 1    | `swap`                                                                                                        |
-| `readback-mismatch`    | 1    | `swap`                                                                                                        |
-| `trash-not-empty`      | 1    | `empty`                                                                                                       |
-| `save-failed`          | 1    | `stage`, carrying U1's reason and message                                                                     |
-| `internal`             | 1    | any: the `ERR` trap under `set -Eeuo pipefail`, with the command and line                                     |
+| Reason                 | Exit | Verbs                                                                                                                                                      |
+| ---------------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bad-usage`            | 2    | any: no `--host`, `local` on `pin` or `prune`, an unknown verb or flag, `stage` on macOS without `--save-via`                                              |
+| `sudo-refused`         | 3    | `check`, `stage`, `swap`, `empty`                                                                                                                          |
+| `host-key-unverified`  | 3    | any remote call                                                                                                                                            |
+| `unreachable`          | 1    | any remote call                                                                                                                                            |
+| `unsupported-platform` | 3    | `check`, `stage`, `swap`, `empty`                                                                                                                          |
+| `unsupported-sshd`     | 3    | `stage`, `swap`                                                                                                                                            |
+| `tailscale-own-keys`   | 3    | `stage`, `swap`                                                                                                                                            |
+| `wrong-state`          | 3    | `stage`, in a state past `staged` (provisional)                                                                                                            |
+| `not-staged`           | 3    | `swap`, `pin --new-only`                                                                                                                                   |
+| `old-keys-not-saved`   | 3    | `swap`                                                                                                                                                     |
+| `not-swapped`          | 3    | `empty`, `prune`                                                                                                                                           |
+| `host-output-invalid`  | 1    | `pin`, `prune`: a key line that is not one `ssh-rsa` key, a current key `ssh-keyscan` does not return, or a `.pub` the ssh login cannot read (provisional) |
+| `no-pin-cache`         | 3    | `prune`                                                                                                                                                    |
+| `trash-missing`        | 3    | `swap`, `empty`                                                                                                                                            |
+| `sshd-config-invalid`  | 1    | `swap`                                                                                                                                                     |
+| `extra-hostkey`        | 1    | `swap`                                                                                                                                                     |
+| `readback-mismatch`    | 1    | `swap`                                                                                                                                                     |
+| `trash-not-empty`      | 1    | `empty`                                                                                                                                                    |
+| `save-failed`          | 1    | `stage`, carrying U1's reason and message                                                                                                                  |
+| `internal`             | 1    | any: the `ERR` trap under `set -Eeuo pipefail`, with the command and line                                                                                  |
 
-**Test seams:** `HOSTKEY_ROOT` prefixes every absolute path `host.sh` reads or writes (`/etc/ssh`, `/boot/config/ssh`,
+**Test seams:** `HOSTKEY_ROOT` prefixes every absolute path the root side reads or writes (`/etc/ssh`, `/boot/config/ssh`,
 `/etc/os-release`, `/etc/unraid-version`, `/etc/rc.d`, the tailscaled var root) and is empty in production.
 `HOSTKEY_KNOWN_HOSTS` and `HOSTKEY_STATE_DIR` stand in for the client paths, because the core-env guard
 (`scripts/core-env-guard.sh`) fails a test that resets `HOME` or an `XDG_*` variable. Nothing lowers the key size.
 
 **Tests (`tests/hostkey-rotate.bats`, `# run-tests: parallel`):**
 
-- `setup_file` copies `hostkey-rotate.sh` and `hostkey-rotate/host.sh` into `BATS_FILE_TMPDIR/scripts/`, with a stub
+- `setup_file` copies `hostkey-rotate.sh` and `hostkey-rotate/` into `BATS_FILE_TMPDIR/scripts/`, with a stub
   `key-save-1p.sh` beside them that records its argv and stdin and prints a `saved:` line, so the suite needs no seam
   for U1's path. It builds one sandbox root per platform (Debian, Unraid, macOS) holding real `ssh-keygen` keys: an
   Ed25519, an ECDSA, and an RSA-1024 old set, and one RSA-4096 key made once for the tests that start from `staged`.
@@ -1089,6 +1107,25 @@ changed, and a retire pass for the RSA keys.
 - 2026-12-07 01:53 CST: U1 (PR #556) round 2 ended: "Ready to merge", P1 fixed, three P3. A stored GPG copy gpg
   cannot read now gives `fingerprint-mismatch` rather than `op-save-failed`, the passphrase guard for a type unknown
   here has a test, and the Read-back bullet states the `openssh-key-v1` rule; fixed in `70109dc` and this commit.
+- 2026-12-07 02:04 CST: U2 (PR #557) round 1 started at `d4607e7`: `ce-code-review`, `/devex-review`, and `/cso`,
+  each on Opus from its own clone of the pushed head.
+- 2026-12-07 02:44 CST: U2 (PR #557) round 1 ended. `/devex-review`: 7/10, one P1, three P2, eight P3. `/cso`, a
+  manual review because `gstack-cso` refuses a repo that tracks symlinks: one P1, one P2, two P3. `ce-code-review`: one
+  P0, three P1, four P2, five P3, "Not ready". The P0 was a staged `.pub` left 0600, so a non-root `pin` silently pinned
+  only the old key; the P1s were `pin` trusting the host's output, a silent failure inside `&&` lists on the root side,
+  and macOS `empty` missing trash-cli's `/private/etc` records. Every finding is fixed in `39622f8`, `1c7c2c3`,
+  `512a014`, and `ff8810a` but devex P3 12, the alias check, which belongs to the runbook (U6). `host-output-invalid`
+  (exit 1) is provisional, as the coordinating session decided.
+- 2026-12-07 02:46 CST: U2 (PR #557) round 2 started at this commit: `ce-code-review` on Opus, `base:d4607e7`, on the
+  round 1 P0 and P1 fixes alone (the staged `.pub`'s mode, `pin`'s checks of the host's output, the `&&` lists and the
+  Unraid flash copy, macOS `empty`'s real paths, and `stage`'s `saved:` lines).
+- 2026-12-07 03:25 CST: U2 (PR #557) round 2 ended. `ce-code-review`: fixes 1, 3, 4, and 5 hold, fix 2 held in part;
+  no P0 or P1, three P2, three P3, "ready with fixes". The P2s were a target with root choosing what `prune` deletes
+  (`ssh-keyscan` does not prove possession), a second `internal` error block from `pin`, and step 3 still holding the
+  Unraid flash copy; its unproven risk on the Debian tailscaled restart (a fired transient timer keeps its name) was
+  real. All six findings and that risk are fixed in `8f5aaa8` and this commit. Left as they are: a host left `swapped`
+  with a stale flash key, which only a hand edit or the code before round 1 makes; aliases reached through `ProxyJump`;
+  and macOS trash-cli's trash for `/private`, now an R0.6 check on the Mac.
 
 ## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
 
