@@ -34,7 +34,8 @@ execution: code
   - After the upgrade and before the reboot, `dpkg --audit` reports anything or DKMS has not built the nvidia module for
     the new kernel: do not reboot; go to [Rollback and recovery](#rollback-and-recovery).
   - A smoke line that passed on 24.04 fails on 26.04 with 580: the 620 move waits until it passes, so a GPU fault is
-    never mixed up with a release fault.
+    never mixed up with a release fault. A `docker-*` line is the exception (provisional, E-D1): Docker runs its 24.04
+    build until Phase 5.1, so that line is rechecked there.
 
 ---
 
@@ -81,8 +82,8 @@ assume one release.
 - R4. The `nvidia-gpu-verify` user timer runs daily on the server after the window. `nvidia-lts-watch`, whose job ends
   once the server runs 620, is retired as Procedure E of the GPU runbook directs.
 - R12. Every GPU consumer on the server passes the [GPU smoke list](#gpu-smoke-list) on 24.04, on 26.04 with 580, and on
-  26.04 with 620: CUDA compute, NVENC and NVDEC through ffmpeg, Vulkan, ollama, whisper.cpp, mineru, qmd, and the
-  personaplex virtualenv.
+  26.04 with 620: CUDA compute, NVENC and NVDEC through ffmpeg, Vulkan, ollama, whisper.cpp, mineru, qmd, the
+  personaplex virtualenv, and every Docker container that uses the GPU.
 
 **System configuration**
 
@@ -272,6 +273,9 @@ assume one release.
   - Vulkan: whisper.cpp reaches the GPU only through Homebrew ggml's Vulkan backend (`libggml-vulkan.so`; there is no
     CUDA backend), so its transcription of `jfk.wav` with `~/.cache/whisper.cpp/ggml-medium.en.bin` is the Vulkan
     workload, beside `vulkaninfo`.
+  - Docker: step 1.1 lists each running container whose runtime, device requests, or devices name the GPU, and the smoke
+    list runs `nvidia-smi -L` inside each one. Docker is enabled at boot (measured 2026-12-07), so at `580` and `620` it
+    runs its 24.04 build, until Phase 5.1 installs Docker's `resolute` build and reruns those lines.
 
 ### High-Level Technical Design
 
@@ -326,7 +330,16 @@ flowchart TD
 
 ### PR 1: before the window
 
-Ships U1 and U2 to `dev` in one PR. Both are version-neutral (R9) and must be in `~/dotfiles` before Phase 2.
+Ships U1 and U2 to `dev` in one PR. Both are version-neutral (R9) and must be in `~/dotfiles` before Phase 2. A slot the
+coordinating session launches builds it from this section alone, on a `feat/` branch cut from `dev`:
+
+- Touches: `scripts/playwright-browsers/lib/plan.sh`, `config/playwright/browsers.pin`,
+  `tests/playwright-browsers-pin.bats`, `tests/playwright-browsers-deploy.bats`, `tests/playwright-browsers-check.bats`,
+  `tests/lib/browser-set.bash`, `docs/runbooks/playwright-browser-launch.md`, `AGENTS.md`, `README.md`.
+- Adds: `scripts/tmp-on-disk-deploy.sh`, `tests/tmp-on-disk-deploy.bats`.
+- Gates: `scripts/run-tests tests/playwright-browsers-*.bats tests/tmp-on-disk-deploy.bats`, then `pre-push`. Each new
+  test is seen failing before its code is written, as each unit's test list marks.
+- Reviews: `ce-code-review`, plus `/devex-review` for the new command.
 
 ### U1. Playwright WebKit archive per Ubuntu release
 
@@ -336,36 +349,50 @@ Ships U1 and U2 to `dev` in one PR. Both are version-neutral (R9) and must be in
 
 **Dependencies:** none.
 
-**Files:**
+**Files (U1's part of PR 1's Touches):**
 
 - `scripts/playwright-browsers/lib/plan.sh`
 - `config/playwright/browsers.pin`
-- `scripts/playwright-browsers/lib/pin.sh`, if the required-archive rule needs a per-release case
 - `tests/playwright-browsers-pin.bats`, `tests/playwright-browsers-deploy.bats`, `tests/playwright-browsers-check.bats`,
   `tests/lib/browser-set.bash`
 - `docs/runbooks/playwright-browser-launch.md`
 
+`scripts/playwright-browsers/lib/pin.sh` needs no change: `PW_REQUIRED` in `plan.sh` takes every table row that is not
+`webkit-mac-*`, so the new row is a required archive and a pin without its hash already fails `pin-incomplete`.
+
 **Approach:**
 
-1. Add a `webkit-ubuntu-26.04.zip` row for `linux-x64` beside the 24.04 row in `PW_TABLE`.
-2. On Linux, choose between the two WebKit rows by the `ID` and `VERSION_ID` of `/etc/os-release`, mirroring the pinned
-   library's own mapping: Ubuntu 26.x and 27.x take the 26.04 archive, and every other host takes the 24.04 archive,
-   which is what the library itself falls back to.
-3. Read the file from a path a test can replace, defaulting to `/etc/os-release`.
-4. Hash `webkit-ubuntu-26.04.zip` at WebKit revision 2311 in the pin, so every host's pin carries both Linux WebKit
-   archives. Playwright's CDN serves both at that revision (HTTP 200, checked 2026-12-06), so the pin's revision stays.
+1. Add `'webkit-ubuntu-26.04.zip|linux-x64|webkit|webkit|pw_run.sh'` to `PW_TABLE` in `plan.sh`, after the 24.04 row.
+2. Add `pw_linux_webkit`, beside `pw_mac_webkit`, setting `PW_WEBKIT_ARCHIVE` from the `ID` and `VERSION_ID` of the file
+   `PW_OS_RELEASE` names (provisional name, E-D3; default `/etc/os-release`), read with a `while read` loop rather than
+   by sourcing it. `ID=ubuntu` with a `VERSION_ID` major of 26 or 27 takes `webkit-ubuntu-26.04.zip`; every other value,
+   and an unreadable file, takes `webkit-ubuntu-24.04.zip`, as the pinned library does.
+3. In `pw_plan`, call `pw_linux_webkit` on `linux-x64` and `pw_mac_webkit` otherwise, and widen the row filter
+   `[[ $archive != webkit-mac-* || … ]]` to every `webkit-*` row. Left at `webkit-mac-*`, both Linux WebKit rows pass it
+   and both provision into `webkit-2311` (eng review, A1).
+4. Hash `webkit-ubuntu-26.04.zip` at WebKit revision 2311 in the pin, beside the 24.04 line:
+   `curl -fsSL https://cdn.playwright.dev/builds/webkit/2311/webkit-ubuntu-26.04.zip | sha256sum`. The CDN served both
+   Linux archives at that revision (HTTP 200, checked 2026-12-06), so the revision stays.
+5. Add the archive to the fixture map in `tests/lib/browser-set.bash` (`webkit-ubuntu-26.04.zip=pw_run.sh`), and name
+   the per-release choice in `docs/runbooks/playwright-browser-launch.md`.
 
-**Patterns to follow:** the macOS WebKit choice in `plan.sh` (`pw_mac_webkit`), which already picks one archive per OS
-release from the same table.
+**Patterns to follow:** `pw_mac_webkit` in `plan.sh`, which picks one Mac archive per OS release from the same table;
+`stub_uname` and `bs_as_mac` in `tests/lib/browser-set.bash` for the host seams.
 
-**Test scenarios:**
+**Test scenarios** (red first: run each new test against the unchanged `plan.sh` and see it fail before writing the
+code; the two marked "regression" pass before and after):
 
-- An os-release with `ID=ubuntu`, `VERSION_ID="24.04"` provisions `webkit-ubuntu-24.04.zip`, exactly as today.
-- An os-release with `VERSION_ID="26.04"` provisions `webkit-ubuntu-26.04.zip` into `webkit-2311`.
+- Regression: an os-release with `ID=ubuntu`, `VERSION_ID="24.04"` provisions `webkit-ubuntu-24.04.zip`, exactly as
+  today.
+- `VERSION_ID="26.04"` provisions `webkit-ubuntu-26.04.zip` into `webkit-2311`, and no other WebKit archive is fetched.
+  Rows of the same test: `27.04` takes the 26.04 archive; `25.10` takes the 24.04 archive.
 - A `webkit-2311` whose `.dotfiles-record` names the 24.04 archive, on a 26.04 host, is re-provisioned from the 26.04
   archive, and `--check` reports it before the deploy runs.
-- A non-Ubuntu Linux os-release, or none readable at the path, takes the 24.04 archive.
-- A pin without the 26.04 WebKit sha256 fails as `pin-incomplete`, naming the archive.
+- Regression: a non-Ubuntu Linux os-release (`ID=debian`), or no file at `PW_OS_RELEASE`, takes the 24.04 archive.
+- A pin without the 26.04 WebKit sha256 fails as `pin-incomplete` naming `webkit-ubuntu-26.04.zip`, beside the 24.04
+  case at `tests/playwright-browsers-pin.bats:95`.
+- The existing Mac cases (`bs_as_mac`, `tests/playwright-browsers-deploy.bats:359` to `:393`) pass unchanged; they are
+  the regression contract for the widened filter.
 
 **Verification:** on the server after the upgrade, `scripts/playwright-browsers-deploy.sh --check` names the 26.04
 WebKit archive until the deploy runs and passes after it. A WebKit page opens through Playwright, and the full suite
@@ -379,30 +406,35 @@ passes on CI.
 
 **Dependencies:** none.
 
-**Files:**
+**Files (U2's part of PR 1's Touches and Adds):**
 
-- `scripts/tmp-on-disk-deploy.sh` (new)
+- `scripts/tmp-on-disk-deploy.sh` (new, executable, `#!/usr/bin/env bash`)
 - `tests/tmp-on-disk-deploy.bats` (new)
-- `AGENTS.md`, under the system-level configuration sections
+- `AGENTS.md`: a `### /tmp on disk (scripts/tmp-on-disk-deploy.sh)` subsection after "Kernel Settings", in the same
+  shape
 - `README.md`, in the paragraph listing the other system-level configs
 
 **Approach:**
 
-1. As root, mask `tmp.mount` and run `systemctl daemon-reload`. A mask exists before the unit does, so on 24.04 it
-   changes nothing (KTD6).
+1. As root, write the mask, the link `/etc/systemd/system/tmp.mount` to `/dev/null` (what `systemctl mask` writes), and
+   run `systemctl daemon-reload`. The link is the one way the script writes the mask, live and under `--dest`. A mask
+   exists before the unit does, so on 24.04 it changes nothing (KTD6).
 2. `--check` runs without root: exit 0 when the mask is in place and `/tmp` is not a tmpfs; on drift, print the command
    that fixes it and exit 1. When the mask is in place but `/tmp` is still a tmpfs, say a reboot is pending.
 3. Exit codes and messages follow `sysctl-deploy.sh`: 0 on success, including on a non-Linux host with a `NOTE:`; 1 on
    drift, a pending reboot, or a failed pre-flight; 2 on a usage error, with the `usage:` line. Every failure goes to
    stderr as `FATAL: <what>` and is followed by the exact command that fixes it: `sudo <path>/tmp-on-disk-deploy.sh` for
    a missing mask, `sudo systemctl reboot` for a pending one, `sudo` itself when run without root.
-4. `--dest DIR` writes the mask's link under `DIR` and skips the root check and the reload; the suite drives the script
-   through it, with a stub `findmnt` first on `PATH` to report the file system type of `/tmp`.
+4. `--dest DIR` writes the mask's link under `DIR` and skips the root check and the reload, and `--check --dest DIR`
+   reads the link there. The suite drives the script through it, with a stub `findmnt` written once in `setup_file` and
+   placed first on `PATH` (prepended, never replacing `PATH`, for the core-env guard) to report the file system type of
+   `/tmp`, and `stub_uname` from `tests/lib/platform.bash` for the non-Linux case.
 
 **Patterns to follow:** `scripts/sysctl-deploy.sh` for the `--check` and `--dest` shape and its error prefixes, and
 `tests/sysctl-deploy.bats`.
 
-**Test scenarios:**
+**Test scenarios** (red first: the suite is written before the script, and every case is seen failing because the script
+is missing):
 
 - `--dest DIR` creates `DIR/tmp.mount` as a link to `/dev/null`; a second run changes nothing and exits 0.
 - `--check` against a sandbox with the mask and a non-tmpfs `/tmp` exits 0.
@@ -458,7 +490,7 @@ its commands are proven before the window (KTD13).
 **Test scenarios:** Test expectation: none -- the archive's verification is the gate.
 
 **Verification:** `zstd -t` passes on both archives, and a listing of level 0 holds `./etc/ssh/sshd_config` and
-`./boot/grub/grub.cfg`.
+`boot/grub/grub.cfg` (tar names the members of the `boot` and `boot/efi` arguments without `./`).
 
 ### U5. The window
 
@@ -603,11 +635,15 @@ ck ollama sh -c 'ollama run qwen3:1.7b "Reply with one word: ok" && ollama ps | 
 ck mineru env MINERU_DEVICE_MODE=cuda mineru -p ~/dev/pdf-eval-corpus/pdfs/chart-04.pdf -o $D/mineru-out
 ck qmd ~/.local/bin/qmd-gpu-verify
 ck personaplex ~/dev/personaplex/venv/bin/python -c 'import torch; assert torch.cuda.is_available(); print(torch.cuda.get_device_name())'
+for n in $(<~/upgrade-26-04/baseline/docker-gpu.txt); do ck docker-$n sudo docker exec $n nvidia-smi -L; done
 ```
 
 Expected: every line of `summary.txt` ends `ok`. A check that fails at `noble` is a command to fix before the window,
-not a GPU fault. At a later stage, `diff ~/upgrade-26-04/smoke-<earlier>/summary.txt summary.txt` prints nothing, and a
-`FAIL` line's `<check>.log` holds the reason.
+not a GPU fault; a `docker-<name>` line that fails there because the image has no `nvidia-smi` gets a check of that
+container's own GPU work in its place. A `docker-*` line that fails at `580` while every other line passes is Docker's
+24.04 build on 26.04 (see Risks), not the driver: Phase 4 goes ahead, and Phase 5.1 reruns it (provisional, E-D1). At a
+later stage, `diff ~/upgrade-26-04/smoke-<earlier>/summary.txt summary.txt` prints nothing, and a `FAIL` line's
+`<check>.log` holds the reason.
 
 ### Phase 0: prerequisites
 
@@ -668,6 +704,8 @@ dpkg --get-selections > selections.txt; apt-mark showmanual > manual.txt
 cp -r /etc/apt/sources.list.d /etc/apt/preferences.d .
 tailscale serve status > tailscale-serve.txt
 sudo docker ps --format '{{.Names}} {{.Image}} {{.Status}}' > docker.txt
+sudo docker ps -q | xargs -r sudo docker inspect --format '{{.Name}} {{.HostConfig.Runtime}} {{json .HostConfig.DeviceRequests}} {{json .HostConfig.Devices}}' > docker-inspect.txt
+grep -iE '^[^ ]+ .*(nvidia|gpu)' docker-inspect.txt | cut -d' ' -f1 | tr -d / > docker-gpu.txt
 ```
 
 Expected: `gpu.txt` ends `all checks passed`. Measured 2026-12-06, the failed units were `nvidia-cdi-refresh.path`
@@ -682,9 +720,10 @@ bash ~/dotfiles/scripts/host-jobs-enable.sh
 systemctl --user list-timers nvidia-gpu-verify.timer nvidia-lts-watch.timer
 ```
 
-Expected: both timers list a next run. `nvidia-lts-watch.service` then fails at once with "NVIDIA 620-server-open
-620.70.06-0ubuntu0.24.04.1 is in noble-updates", as it would have since that release: the watch working, not a fault. It
-fails until Phase 4 retires it.
+Expected: both timers list a next run, after midnight. Neither runs now: the server has no stamp file for either timer
+(measured 2026-12-07), and a `Persistent=true` timer with no stamp waits for its first `OnCalendar` slot. The watch's
+first run, overnight, fails with "NVIDIA 620-server-open 620.70.06-0ubuntu0.24.04.1 is in noble-updates": the watch
+working, not a fault. The Phase 2 reboot clears that failed state, and Phase 4.4 retires the timer.
 
 1.3. Reboot rehearsal onto `6.8.0-151-generic`, with the live USB tested on the way (Q2). Stopping the Rex server first
 lets it save the tab layout, which a shutdown's five-second limit does not:
@@ -751,11 +790,13 @@ sudo tar --create --file=- --listed-incremental=/var/backups/ubuntu-26-04-level0
   --exclude='./tmp/*' --exclude='./var/tmp/*' --exclude='./swap.img' --exclude="./${HOME#/}/.cache/*" \
   -C / . boot boot/efi | zstd -T0 -3 > $BK/level0.tar.zst
 sudo cp /var/backups/ubuntu-26-04-level0.snar $BK/
-zstd -t $BK/level0.tar.zst && zstd -dc $BK/level0.tar.zst | tar -tf - | grep -cE '^\./(etc/ssh/sshd_config|boot/grub/grub\.cfg)$'
+zstd -t $BK/level0.tar.zst && zstd -dc $BK/level0.tar.zst | tar -tf - | grep -cE '^(\./etc/ssh/sshd_config|boot/grub/grub\.cfg)$'
 ```
 
-Expected: `zstd -t` reports OK and the count is 2. The read-back runs over WiFi too; start it overnight. Quote every
-pattern: unquoted, zsh expands `./tmp/*` itself.
+Expected: `zstd -t` reports OK and the count is 2. tar names what it finds under `.` with a leading `./` and the members
+of the `boot` and `boot/efi` arguments without one (tested on a mount point, 2026-12-07), hence the pattern. The
+read-back reads the archive again over WiFi, about two more hours [estimated]; start it overnight. Quote every pattern:
+unquoted, zsh expands `./tmp/*` itself.
 
 ### Phase 2: the window
 
@@ -958,6 +999,7 @@ later from `resolute`, and the simulation lists no `Remv`. Then upgrade and chec
 sudo apt-get upgrade
 sudo systemctl start docker.socket docker.service
 sudo docker ps --format '{{.Names}}' | sort | diff <(cut -d' ' -f1 ~/upgrade-26-04/baseline/docker.txt | sort) - # prints nothing
+for n in $(<~/upgrade-26-04/baseline/docker-gpu.txt); do sudo docker exec $n nvidia-smi -L; done   # each lists the GPU
 ```
 
 `~/upgrade-26-04/after/` keeps the upgrader's leftovers, the disabled CUDA list among them, for the CUDA follow-up.
@@ -997,14 +1039,19 @@ is fixed forward on 26.04.
 
 ```bash
 vgchange -ay ubuntu-vg
-mkfs.ext4 -F /dev/ubuntu-vg/ubuntu-lv && mount /dev/ubuntu-vg/ubuntu-lv /mnt/t
+mkfs.ext4 -F /dev/ubuntu-vg/ubuntu-lv && mkdir -p /mnt/t && mount /dev/ubuntu-vg/ubuntu-lv /mnt/t
 mkfs.ext4 -F -U <uuid of /boot from the backup's /etc/fstab> /dev/nvme0n1p2
 mkdir -p /mnt/t/boot && mount /dev/nvme0n1p2 /mnt/t/boot && mkdir -p /mnt/t/boot/efi && mount /dev/nvme0n1p1 /mnt/t/boot/efi
-zstd -dc /mnt/nas/backups/ubuntu-26-04/level0.tar.zst | tar --listed-incremental=/dev/null -xpf - --numeric-owner --acls --xattrs -C /mnt/t
-zstd -dc /mnt/nas/backups/ubuntu-26-04/level1.tar.zst | tar --listed-incremental=/dev/null -xpf - --numeric-owner --acls --xattrs -C /mnt/t
+zstd -dc /mnt/nas/backups/ubuntu-26-04/level0.tar.zst | tar --listed-incremental=/dev/null -xpf - --numeric-owner --acls --xattrs --xattrs-include='*' -C /mnt/t
+zstd -dc /mnt/nas/backups/ubuntu-26-04/level1.tar.zst | tar --listed-incremental=/dev/null -xpf - --numeric-owner --acls --xattrs --xattrs-include='*' -C /mnt/t
 for d in dev proc sys run; do mount --rbind /$d /mnt/t/$d; done
 chroot /mnt/t sh -c 'grub-install /dev/nvme0n1 && update-grub && update-initramfs -u -k all'
+chroot /mnt/t /usr/sbin/getcap /usr/bin/ping /usr/lib/snapd/snap-confine
 ```
+
+Expected: `getcap` prints `cap_net_raw=ep` for `ping` and a capability set for `snap-confine`. Without
+`--xattrs-include='*'`, tar restores only `user.*` extended attributes, and these file capabilities would be lost
+without an error (eng review, A3).
 
 `/etc/fstab` names the root LV by its LVM UUID, which `mkfs` does not change, and `/boot` by its file-system UUID, which
 `mkfs -U` restores. The EFI partition is extracted over in place, not reformatted.
@@ -1060,6 +1107,9 @@ Answered 2026-12-07 through the coordinating session.
   before then.
 - Q4. NVIDIA: the move to 620 runs in the same window, after the release upgrade has passed its checks on 580, with the
   GPU smoke list before and after (KTD2, KTD13, Phase 4). The prebuilt 580 module stays the rollback for a failed build.
+- Q5. `nvidia-lts-watch` (2026-12-07): removed after the move. Phase 4.4 disables its timer, and U9 deletes it in PR 2.
+- From the coordinating session's note of 2026-12-07: Brett runs `docker ps` himself, and every container that uses the
+  GPU joins the smoke list (step 1.1 lists them; KTD13).
 
 ## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
 
@@ -1278,6 +1328,223 @@ is at 7 or above.
 
 Unresolved decisions: none.
 
+## Appendix: Engineering Review (plan-eng-review, 2026-12-07)
+
+FULL_REVIEW, one round. The slot runs unattended, so each question was answered from evidence on the server and in the
+repo. Choices that are more than a correction are marked provisional (pending Brett) and went to the coordinating
+session, as it asked on 2026-12-07; corrections are applied.
+
+### Scope Challenge
+
+- What exists: Procedure E of the GPU runbook, `nvidia-gpu-verify`, `qmd-gpu-verify`, `qmd-llama-rebuild.sh`,
+  `sysctl-deploy.sh` and its suite, `pw_mac_webkit`. The plan reuses each; nothing is rebuilt.
+- Minimum change: PR 1 is two units the window needs (WebKit for `libicu78`, `/tmp` on disk); PR 2 is docs and a
+  retirement that are true only afterwards. Nothing defers cleanly without breaking a requirement.
+- Complexity gate: PR 1 touches nine files and adds two, so the structure question applied
+  (`plan-eng-review-structure`). Auto-decided, Original arrangement, provisional (E-D2): one PR for U1 and U2. Splitting
+  them adds a PR, a review round, and a CI run without removing a file, and no smaller arrangement keeps the tests and
+  the docs AGENTS.md requires for a system-level deploy script. Scope record: feature answers none; structure: A
+  (Original arrangement, E-D2); accepted scope: U1, U2, and the runbook as written; pending remedies: none.
+- Search: both patterns are tools' own documented mechanisms, `systemctl mask` (U2 writes the same link) and GNU tar's
+  `--listed-incremental` [Layer 1]. Each was checked against the tool itself rather than the web: tar on a real mount
+  point, and the mask against `systemctl` behaviour in KTD6.
+- TODOS: the repo keeps no tracked TODO file; follow-ups stay under "Deferred to Follow-Up Work".
+- Distribution: no new artifact; the scripts ship by `git pull` like every other.
+- Result: scope accepted as-is.
+
+### Reality rows
+
+Premise table (`unverified=2`):
+
+| Premise                                                        | Receipt                                                                                  | Verdict    |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------- |
+| gcc-13 stays through the upgrade, so DKMS still builds for 6.8 | rehearsal log: `Inst gcc-13 [13.3.0-6ubuntu2~24.04.1] (13.4.0-10ubuntu1 …)`              | verified   |
+| The guard refuses `libnvidia-encode-620`                       | `apt-cache policy libnvidia-encode-620`: `Candidate: (none)`, 2026-12-07                 | verified   |
+| 620 `-server` is a candidate today                             | `nvidia-headless-620-server-open` candidate `620.70.06-0ubuntu0.24.04.1`                 | verified   |
+| Docker and ollama start at boot                                | `systemctl is-enabled docker.service docker.socket ollama.service`: enabled ×3           | verified   |
+| Level 0's check counts 2 on a good archive                     | tar test, 2026-12-07: `boot` members are `boot/…`, not `./boot/…`                        | false (A2) |
+| Two-level restore across a mount point replays correctly       | tar test on `/run/user/1000` (own tmpfs): L0 then L1 keeps, changes, adds                | verified   |
+| Extraction restores `security.capability` without an include   | GNU tar's extract default is `user.*` only; not run, setting it needs root               | unverified |
+| A new `Persistent=true` timer fires at enable                  | no stamp files under `~/.local/share/systemd/timers/`; systemd schedules from activation | unverified |
+| `/mnt/t` exists in the live session                            | R5 never creates it                                                                      | false (A4) |
+| Phase 4.1's package set is Procedure E's                       | `docs/runbooks/headless-gpu-server-nvidia-driver.md:420`                                 | verified   |
+| `host-jobs-enable.sh` enables both GPU timers and `rex-server` | `scripts/host-jobs-enable.sh` `TIMERS` and `SERVICES`                                    | verified   |
+| `pin.sh` needs no change for a new Linux row                   | `scripts/playwright-browsers/lib/plan.sh:26` (`PW_REQUIRED` takes every non-Mac row)     | verified   |
+| Both Linux WebKit rows pass today's filter                     | `scripts/playwright-browsers/lib/plan.sh:86` filters `webkit-mac-*` only                 | verified   |
+| The Mac WebKit choice has regression tests                     | `tests/playwright-browsers-deploy.bats:359` to `:393`                                    | verified   |
+| `ping` and `snap-confine` carry file capabilities              | `getcap`: `cap_net_raw=ep`; `snap-confine` a ten-capability set                          | verified   |
+
+```text
+REALITY: premise-table finding 15 premises, 2 false (A2, A4), unverified=2 docs/plans/2026-12-06-2350-feat-ubuntu-26-04-upgrade-plan.md:793
+REALITY: already-done pass origin/dev since 2026-12-05 touches no named file but #545 (gh wrapper); no tmp.mount or webkit-ubuntu-26 work git:874828c
+REALITY: surface-check pass agent-slot doctor/resume/list, run-tests --perf-only, nvidia-deploy.sh --check, qmd-llama-rebuild.sh, qmd-gpu-verify exist scripts/run-tests:12
+REALITY: binding-decisions pass Decisions by Brett Q1 to Q5 kept; branch decisions are other plans' and none is reintroduced docs/plans/2026-12-06-2350-feat-ubuntu-26-04-upgrade-plan.md:1110
+REALITY: numbers finding level 0 is 430 GB [measured: docs/plans/2026-12-06-2350-feat-ubuntu-26-04-upgrade-plan.md:210]; 43.8 MB/s NAS read [measured: docs/plans/2026-12-06-2350-feat-ubuntu-26-04-upgrade-plan.md:210]; read-back time was unstated, now [estimated] docs/plans/2026-12-06-2350-feat-ubuntu-26-04-upgrade-plan.md:798
+REALITY: deferred-asks pass no linked issue; every brief item and the coordinator's container ask are covered docs/plans/2026-12-06-2350-feat-ubuntu-26-04-upgrade-plan.md:84
+REALITY: pr-count pass no ship policy, so one PR per wave; PR 2 is a second wave whose facts hold only after the window docs/plans/2026-12-06-2350-feat-ubuntu-26-04-upgrade-plan.md:548
+```
+
+`PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=2 verdict=complete`
+
+### Architecture
+
+Two shapes, for the one new public surface (`tmp-on-disk-deploy.sh`):
+
+- Shape A, the plan's: a script with apply, `--check`, and `--dest`, the `sysctl-deploy.sh` shape.
+- Shape B: no script; a runbook line `sudo systemctl mask tmp.mount`, and a sentence in AGENTS.md.
+- Pick: A. It hides the mask, the reload, and the pending-reboot reading behind one command and one rootless check, and
+  the global rule puts machine config in the repo, where the fleet's 24.04 hosts find it when they upgrade. B is smaller
+  but leaves drift invisible.
+
+Red flags screened: one owner for the WebKit choice (`PW_WEBKIT_ARCHIVE`, set per platform); the release mapping copies
+the pinned library's rule, a dependency boundary the pin test and the 26.04 row already watch; no pass-through, split
+ownership, or second way to write the mask (A1, U2 step 1).
+
+Findings, most severe first:
+
+- A3 (P1, confidence 8/10, GNU tar's extract defaults): R5 extracted with `--xattrs` alone, and tar then restores only
+  `user.*` attributes. A full restore would drop `ping`'s `cap_net_raw` and `snap-confine`'s capabilities with no error.
+  Applied: `--xattrs-include='*'` on both extracts, and a `getcap` check after the chroot. Critical gap until fixed.
+- A2 (P1, 9/10, tested): step 1.6's check expected `./boot/grub/grub.cfg`, which tar never writes, so a good level 0
+  counted 1 and the runbook said stop. Applied: the pattern takes `boot/…` without `./`, and U4 says why.
+- A1 (P2, 9/10, `plan.sh:86`): the row filter covers `webkit-mac-*` only, so both Linux WebKit rows would provision into
+  `webkit-2311`. Applied: U1 step 3 widens it, with the Mac cases as its regression contract.
+- A4 (P2, 9/10): R5 mounted on `/mnt/t` without creating it. Applied: `mkdir -p /mnt/t`.
+- A5 (P2, 7/10): step 1.2 expected the watch to fail at once; with no stamp file the timers wait for midnight. Applied:
+  the expected line says when each runs and what the overnight failure is.
+- A6 (P2, from the coordinating session): no GPU container was in the smoke list. Applied: step 1.1 lists them, the
+  smoke list runs `nvidia-smi -L` in each, and Phase 5.1 reruns them on Docker's `resolute` build. Docker runs its 24.04
+  build at `580` and `620`, so a `docker-*` failure there does not hold the 620 move (provisional, E-D1).
+
+Failure per new path: U1, a 26.04 host holding the 24.04 build (re-provisioned, tested); U2, a 24.04 host given the mask
+(inert, KTD6); the smoke's container loop on an empty list (runs nothing, checked in zsh).
+
+### Code quality
+
+- Shared code: `sysctl-deploy.sh` and `tmp-on-disk-deploy.sh` share a root check and the `--check`/`--dest` shape, but
+  one copies files and reads `/proc/sys`, the other writes one link and reads `findmnt`. A shared helper would save
+  about 10 lines and couple two deploy contracts; rejected.
+- U2 names one way to write the mask (the link, live and under `--dest`), so the suite tests the live path's code.
+- No other finding beyond A1.
+
+### Tests
+
+```text
+CODE PATHS                                                   USER FLOWS
+[+] plan.sh pw_plan / pw_linux_webkit (U1)                   [+] Brett on the server
+  ├── [GAP→planned] 26.04 → 26.04 archive                      ├── [MANUAL] smoke at noble, 580, 620 (summary diff)
+  ├── [GAP→planned] 27.04 → 26.04; 25.10 → 24.04               ├── [MANUAL] docker-* lines, rerun in 5.1
+  ├── [GAP→planned] debian / no file → 24.04                   ├── [MANUAL] level-0 check counts 2 (A2 fixed)
+  ├── [★★★ TESTED] 24.04 → 24.04 (today's behaviour)           └── [MANUAL] R5 getcap after restore (A3 fixed)
+  ├── [GAP→planned] 24.04 record on 26.04 → re-provision
+  └── [★★★ TESTED] Mac rows, deploy.bats:359-393
+[+] pin.sh required archives
+  └── [GAP→planned] no 26.04 hash → pin-incomplete
+[+] tmp-on-disk-deploy.sh (U2), all planned
+  ├── apply --dest, idempotent; --check ok / no mask / tmpfs pending
+  └── no root → exit 1, usage → 2, Darwin → 0 NOTE
+
+COVERAGE: 2/14 paths tested today; 14/14 once PR 1's planned tests land
+QUALITY:  ★★★:2  |  GAPS: 12 planned in U1 and U2, 4 manual on the server
+```
+
+Every planned test carries a value card in the test plan artifact
+(`~/.gstack/projects/brettdavies-dotfiles/brett-dev-eng-review-test-plan-20261207-002804.md`). Added to U1: the `27.04`
+and `25.10` rows (boundary of the mapping). Regression contract: the 24.04 case and the Mac cases pass before and after
+PR 1. Tests made obsolete: `tests/nvidia-lts-watch.bats`, in U9.
+
+### Performance
+
+- Level 0: 430 GB at the 43.8 MB/s measured read is 2.7 h; the write to the NAS was not measured, and the read-back pass
+  costs about two hours more [estimated]. Both run overnight, so the window does not move. Applied: 1.6 says so.
+- The smoke list runs ten to a dozen checks of seconds to a minute each; nothing loops over data.
+- No other finding.
+
+### NOT in scope
+
+- An automated GPU smoke test in the repo: it runs only on this host, by hand, at three points.
+- Restoring xattrs in other namespaces than the archive holds: `--xattrs-include='*'` restores what tar stored.
+
+### What already exists
+
+Procedure E (Phase 4, R6), `sysctl-deploy.sh` (U2's shape), `pw_mac_webkit` (U1's), `nvidia-gpu-verify` and
+`qmd-gpu-verify` (the smoke list calls them).
+
+### Failure modes
+
+| Path                    | Failure                              | Covered by                    | Seen as       |
+| ----------------------- | ------------------------------------ | ----------------------------- | ------------- |
+| R5 restore              | file capabilities dropped            | A3: include flag, `getcap`    | was silent    |
+| 1.6 backup check        | a good archive fails the check       | A2: pattern                   | false stop    |
+| U1 on 26.04             | two WebKit builds in one directory   | A1: filter, re-provision test | broken WebKit |
+| Smoke `docker-*` at 580 | Docker's 24.04 build, not the driver | E-D1, Phase 5.1 rerun         | `FAIL` line   |
+| U2 on a 24.04 host      | none; the mask is inert              | KTD6                          | none          |
+
+Critical gaps flagged: 1 (A3), fixed in the plan.
+
+### Worktree parallelization strategy
+
+| Step | Modules touched                                             | Depends on |
+| ---- | ----------------------------------------------------------- | ---------- |
+| U1   | `scripts/playwright-browsers/`, `config/playwright/`, tests | none       |
+| U2   | `scripts/` (new script), `tests/`, `AGENTS.md`, `README.md` | none       |
+
+Lane A: U1. Lane B: U2. They share no file, so one builder can run them in either order; one PR ships both.
+
+### Implementation tasks (eng review)
+
+- [ ] **U26-T3 (P1, human: ~30min / CC: ~5min)** — browser set — widen the WebKit row filter to every `webkit-*` row
+  - Surfaced by: Architecture A1, `plan.sh:86`.
+  - Files: `scripts/playwright-browsers/lib/plan.sh`, `tests/playwright-browsers-deploy.bats`
+  - Verify: `scripts/run-tests tests/playwright-browsers-deploy.bats`
+- [ ] **U26-T4 (P2, human: ~15min / CC: ~5min)** — browser set — the `27.04` and `25.10` rows of the 26.04 case
+  - Surfaced by: Tests, boundary of the release mapping.
+  - Files: `tests/playwright-browsers-deploy.bats`
+  - Verify: `scripts/run-tests tests/playwright-browsers-deploy.bats`
+
+A2 to A6 are runbook text, applied in this review, with no build task. The tasks listed earlier on `dev` belong to other
+plans and are carried forward unchanged.
+
+### Decision ledger
+
+| #    | Source and evidence                                   | Was                             | Now                                                 | Approval                   |
+| ---- | ----------------------------------------------------- | ------------------------------- | --------------------------------------------------- | -------------------------- |
+| E-D1 | Docker enabled at boot; Docker upgraded only in 5.1   | any failed smoke line holds 620 | a `docker-*` failure at 580 does not; 5.1 reruns it | provisional, pending Brett |
+| E-D2 | nine files touched, two added; no smaller arrangement | one PR 1                        | one PR 1 (Original arrangement)                     | auto-decided, provisional  |
+| E-D3 | U1 needs a test seam for the os-release path          | "a path a test can replace"     | `PW_OS_RELEASE`, default `/etc/os-release`          | provisional, pending Brett |
+| A1   | `plan.sh:86`                                          | filter on `webkit-mac-*`        | filter on every `webkit-*` row                      | correctness fix            |
+| A2   | tar test, 2026-12-07                                  | `^\./(…boot/grub…)`             | `boot/grub/grub.cfg` without `./`                   | factual correction         |
+| A3   | GNU tar extract default; `getcap` on the server       | `--xattrs`                      | `--xattrs --xattrs-include='*'`, then `getcap`      | correctness fix, rollback  |
+| A4   | R5 has no `mkdir`                                     | `mount … /mnt/t`                | `mkdir -p /mnt/t` first                             | correctness fix            |
+| A5   | no timer stamps; systemd schedules from activation    | "fails at once"                 | runs after midnight; Phase 2 reboot clears it       | factual correction         |
+| A6   | coordinating session, 2026-12-07                      | no container in the smoke list  | containers listed in 1.1, checked, rerun in 5.1     | coordinating session       |
+| B2   | Brett, Q5 (2026-12-07)                                | lts-watch reading open          | removed: 4.4 disables, U9 deletes                   | Brett                      |
+
+Approval readiness: PASS. Each applied remedy cites its evidence (A1 to A5), Brett's answer (B2), or the coordinating
+session's request (A6); E-D1 to E-D3 are applied on the recommendation and stay provisional until Brett answers.
+
+### Unresolved decisions
+
+E-D1, E-D2, and E-D3 are provisional, applied on the recommendation, and pending Brett through the coordinating session.
+None blocks PR 1's build: E-D3 only names a test seam.
+
+### Completion summary
+
+- Step 0: Scope Challenge — scope accepted as-is
+- Reality rows: 7/7 applicable rows emitted, 2 unverified premises
+- Architecture Review: 6 issues found (A1 to A6)
+- Code Quality Review: 0 issues found beyond A1
+- Test Review: diagram produced, 1 gap added to the plan (boundary rows), 12 paths planned
+- Performance Review: 1 issue found (read-back time unstated)
+- NOT in scope: written
+- What already exists: written
+- TODOS.md updates: 0 items proposed (no tracked TODO file)
+- Failure modes: 1 critical gap flagged (A3), fixed
+- Unresolved decisions: 3 provisional, pending Brett
+- Outside voice: codex, disabled by configuration
+- Parallelization: 2 lanes, 2 parallel / 0 sequential
+- Lake Score: N/A (no question was scored for completeness)
+
 ## Review log
 
 - 2026-12-06 23:50 CST: plan written.
@@ -1291,20 +1558,34 @@ Unresolved decisions: none.
   states its exit and message contract; U1 names the missing-os-release case; the CI wording names `ubuntu-latest`.
   Ledger in the DX appendix.
 - 2026-12-07 00:16 CST: `/plan-eng-review` started.
+- 2026-12-07 00:45 CST: `/plan-eng-review` ended (FULL_REVIEW, native only; the outside voice is disabled by
+  configuration): 8 issues, 1 critical gap, all applied in the plan. R5's restore keeps file capabilities
+  (`--xattrs-include='*'` and a `getcap` check) and creates `/mnt/t`; step 1.6's check matches tar's `boot/…` member
+  names; U1 widens the WebKit row filter and adds boundary rows; step 1.2's timer expectation is corrected; GPU
+  containers join the smoke list. Brett's Q5 (retire `nvidia-lts-watch` after the move) is recorded. U1 and U2 now name
+  PR 1's exact Touches and Adds and their red-first tests, for the slot that builds it. Three choices are provisional,
+  pending Brett: E-D1, E-D2, E-D3. Appendix: Engineering Review.
 
 ## GSTACK REVIEW REPORT
 
-| Review         | Trigger               | Why                             | Runs | Status   | Findings                                               |
-| -------------- | --------------------- | ------------------------------- | ---- | -------- | ------------------------------------------------------ |
-| CEO Review     | `/plan-ceo-review`    | Scope & strategy                | 0    | not run  | not in the brief                                       |
-| Outside Review | codex, plan review    | Independent 2nd opinion         | 0    | disabled | `codex_reviews` is set to disabled                     |
-| Eng Review     | `/plan-eng-review`    | Architecture & tests (required) | 0    | pending  | runs next, per the brief                               |
-| Design Review  | `/plan-design-review` | UI/UX gaps                      | 0    | not run  | no UI                                                  |
-| DX Review      | `/plan-devex-review`  | Developer experience gaps       | 1    | clean    | score: 6/10 → 8/10, TTHW: ~20 min → current trajectory |
+| Review         | Trigger               | Why                             | Runs | Status      | Findings                                                              |
+| -------------- | --------------------- | ------------------------------- | ---- | ----------- | --------------------------------------------------------------------- |
+| CEO Review     | `/plan-ceo-review`    | Scope & strategy                | 0    | not run     | not in the brief                                                      |
+| Outside Review | codex, plan review    | Independent 2nd opinion         | 0    | disabled    | `codex_reviews` is set to disabled, in both reviews                   |
+| Eng Review     | `/plan-eng-review`    | Architecture & tests (required) | 1    | ISSUES OPEN | 8 issues, 1 critical gap (fixed in the plan); 3 provisional decisions |
+| Design Review  | `/plan-design-review` | UI/UX gaps                      | 0    | not run     | no UI                                                                 |
+| DX Review      | `/plan-devex-review`  | Developer experience gaps       | 1    | CLEAR       | score: 6/10 → 8/10, TTHW: ~20 min → current trajectory                |
 
-Rows count this plan's runs only; the review log's earlier `dev` rows belong to other plans.
+Rows count this plan's runs only; the review log's earlier `dev` rows belong to other plans. The eng review's eight
+findings are applied in the plan; it reads ISSUES OPEN because findings were found, and three choices await Brett.
 
-- **OUTSIDE COVERAGE:** codex, plan-review phase: disabled by configuration; no outside review ran.
-- **VERDICT:** DX CLEARED. Eng review required.
+- **OUTSIDE COVERAGE:** codex, plan-review phase, for the DX and the eng review: disabled by configuration; no outside
+  review ran.
+- **VERDICT:** DX CLEARED. Eng review ran once, with every finding applied and three provisional decisions pending
+  Brett; eng review required.
 
-NO UNRESOLVED DECISIONS
+**UNRESOLVED DECISIONS:**
+
+- E-D1: a `docker-*` smoke line that fails at `580` does not hold the 620 move; Phase 5.1 reruns it (provisional).
+- E-D2: PR 1 ships U1 and U2 together, the Original arrangement (auto-decided, provisional).
+- E-D3: U1's os-release seam is named `PW_OS_RELEASE` (provisional).
