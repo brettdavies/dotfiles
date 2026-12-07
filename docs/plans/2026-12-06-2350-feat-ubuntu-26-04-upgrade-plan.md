@@ -841,3 +841,4 @@ chroot /mnt/t sh -c 'grub-install /dev/nvme0n1 && update-grub && update-initramf
 ## Review log
 
 - 2026-12-06 23:50 CST: plan written.
+- 2026-12-07 00:00 CST: `/plan-devex-review` started.
