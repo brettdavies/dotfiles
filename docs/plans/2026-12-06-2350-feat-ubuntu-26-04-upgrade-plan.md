@@ -1567,6 +1567,8 @@ None blocks PR 1's build: E-D3 only names a test seam.
   containers join the smoke list. Brett's Q5 (retire `nvidia-lts-watch` after the move) is recorded. U1 and U2 now name
   PR 1's exact Touches and Adds and their red-first tests, for the slot that builds it. Three choices are provisional,
   pending Brett: E-D1, E-D2, E-D3. Appendix: Engineering Review.
+- 2026-12-07 00:44 CST: PR 1 built as #555 (U1 and U2). `ce-code-review` round 1 and `/devex-review` started on head
+  `f81f0be`.
 
 ## GSTACK REVIEW REPORT
 
