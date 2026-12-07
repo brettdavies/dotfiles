@@ -282,11 +282,12 @@ and are deployed via `scripts/nas-deploy.sh`, which copies them to `/etc/systemd
 
 **Deploy:** `sudo scripts/nas-deploy.sh` (requires `/root/.smbcredentials-<nas-host>` from 1Password).
 
-Four more system-level configs deploy through their own paths: `apparmor-playwright.service` (with the AppArmor profile,
+Five more system-level configs deploy through their own paths: `apparmor-playwright.service` (with the AppArmor profile,
 via `scripts/apparmor-deploy.sh`, below), the `ollama` loopback override (`sudo stow -t /etc`, see the `ollama`
 package), the sshd locale change (`sudo scripts/sshd-locale-deploy.sh`, which edits `/etc/ssh/sshd_config` in place; see
-[BOOTSTRAP.md § SSH session locale](BOOTSTRAP.md#ssh-session-locale)), and the kernel settings in `config/sysctl.d/`
-(`sudo scripts/sysctl-deploy.sh`; see [BOOTSTRAP.md § Kernel settings](BOOTSTRAP.md#kernel-settings)).
+[BOOTSTRAP.md § SSH session locale](BOOTSTRAP.md#ssh-session-locale)), the `tmp.mount` mask that keeps `/tmp` on disk
+on Ubuntu 26.04 (`sudo scripts/tmp-on-disk-deploy.sh`; `--check` reads it without root), and the kernel settings in
+`config/sysctl.d/` (`sudo scripts/sysctl-deploy.sh`; see [BOOTSTRAP.md § Kernel settings](BOOTSTRAP.md#kernel-settings)).
 
 ### launchd User PATH (`config/launchd/user-path`, macOS)
 

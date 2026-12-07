@@ -26,14 +26,14 @@ pin_with() {
   run "$BASH" -c 'source "$1/scripts/playwright-browsers/lib/pin.sh"; pin_load "$2"
     echo "$PIN_CFT_VERSION $PW_CFT_NUMBER $PIN_WEBKIT_REVISION $PIN_FFMPEG_REVISION $PIN_LIBRARY_VERSION $PIN_SOURCE_RELEASE ${#PIN_SHA[@]}"' _ "$BS_ROOT" "$BS_PIN"
   [ "$status" -eq 0 ]
-  [[ "$output" =~ ^157\.0\.8103\.38\ 8103038\ 2311\ 1013\ 1\.61\.1\ 1\.65\.0\ 8$ ]]
+  [[ "$output" =~ ^157\.0\.8103\.38\ 8103038\ 2311\ 1013\ 1\.61\.1\ 1\.65\.0\ 9$ ]]
 }
 
 @test "the pin's WebKit is the revision the pinned Playwright library names for every platform the set serves" {
   bs_need_core
   local want key got
   want=$("$BASH" -c 'source "$1/scripts/playwright-browsers/lib/pin.sh"; pin_load "$2"; echo "$PIN_WEBKIT_REVISION"' _ "$BS_ROOT" "$BS_PIN")
-  for key in ubuntu24.04-x64 mac15-arm64 mac26-arm64; do
+  for key in ubuntu24.04-x64 ubuntu26.04-x64 mac15-arm64 mac26-arm64; do
     got=$(jq -r --arg k "$key" '.browsers[] | select(.name == "webkit") | .revisionOverrides[$k] // .revision' "$CORE/browsers.json")
     [ "$got" = "$want" ] || {
       echo "library names WebKit $got for $key; the pin has $want" >&2
@@ -94,6 +94,8 @@ pin_with() {
   [[ "$stderr" == *"the pin lacks a required key; reason: pin-incomplete; value: library-version;"* ]]
   pin_with '/^sha256 webkit-ubuntu-24.04.zip /d'
   [[ "$stderr" == *"the pin lacks the sha256 of a required archive; reason: pin-incomplete; value: webkit-ubuntu-24.04.zip;"* ]]
+  pin_with '/^sha256 webkit-ubuntu-26.04.zip /d'
+  [[ "$stderr" == *"the pin lacks the sha256 of a required archive; reason: pin-incomplete; value: webkit-ubuntu-26.04.zip;"* ]]
 }
 
 @test "the pin is data: a value that is a command runs nothing, and its text cannot forge the line that reports it" {

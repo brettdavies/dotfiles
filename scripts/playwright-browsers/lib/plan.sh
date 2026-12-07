@@ -12,6 +12,7 @@ PW_TABLE=(
   'chrome-linux64.zip|linux-x64|cft|chromium|chrome-linux64/chrome'
   'chrome-headless-shell-linux64.zip|linux-x64|cft|chromium_headless_shell|chrome-headless-shell-linux64/chrome-headless-shell'
   'webkit-ubuntu-24.04.zip|linux-x64|webkit|webkit|pw_run.sh'
+  'webkit-ubuntu-26.04.zip|linux-x64|webkit|webkit|pw_run.sh'
   'ffmpeg-linux.zip|linux-x64|ffmpeg|ffmpeg|ffmpeg-linux'
   'chrome-mac-arm64.zip|mac-arm64|cft|chromium|chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
   'chrome-headless-shell-mac-arm64.zip|mac-arm64|cft|chromium_headless_shell|chrome-headless-shell-mac-arm64/chrome-headless-shell'
@@ -42,6 +43,26 @@ pw_detect_platform() {
     Darwin/arm64) PW_PLATFORM=mac-arm64 PW_CFT_DIR=mac-arm64 ;;
     *) pw_fail "no browser set is built for this platform" unsupported-platform \
       "nothing changed" "$PW_DEPLOY --help" "$(uname -s) $(uname -m)" ;;
+  esac
+}
+
+# Playwright's registry maps an Ubuntu host by the major of VERSION_ID in
+# /etc/os-release and, in the library the pin names, downloads the 26.04 archive
+# for 26 and 27; the set does the same there. Every other Linux host, and one
+# whose os-release cannot be read, takes the 24.04 archive. PW_OS_RELEASE names
+# another file to read, for the tests.
+pw_linux_webkit() {
+  local key val id="" version=""
+  {
+    while IFS='=' read -r key val || [ -n "$key" ]; do
+      val=${val#\"}
+      val=${val%\"}
+      case "$key" in ID) id=$val ;; VERSION_ID) version=$val ;; esac
+    done <"${PW_OS_RELEASE:-/etc/os-release}"
+  } 2>/dev/null || true
+  case "$id/${version%%.*}" in
+    ubuntu/26 | ubuntu/27) PW_WEBKIT_ARCHIVE=webkit-ubuntu-26.04.zip ;;
+    *) PW_WEBKIT_ARCHIVE=webkit-ubuntu-24.04.zip ;;
   esac
 }
 
@@ -79,11 +100,11 @@ pw_plan() {
   local row archive plat kind prefix exe rev url r
   PW_DIR=() PW_EXE=() PW_ARCHIVE=() PW_URL=() PW_ALIAS=()
   pw_detect_platform
-  [ "$PW_PLATFORM" = linux-x64 ] || pw_mac_webkit
+  if [ "$PW_PLATFORM" = linux-x64 ]; then pw_linux_webkit; else pw_mac_webkit; fi
   for row in "${PW_TABLE[@]}"; do
     IFS='|' read -r archive plat kind prefix exe <<<"$row"
     [ "$plat" = "$PW_PLATFORM" ] || continue
-    [[ $archive != webkit-mac-* || $archive = "$PW_WEBKIT_ARCHIVE" ]] || continue
+    [[ $archive != webkit-* || $archive = "$PW_WEBKIT_ARCHIVE" ]] || continue
     case "$kind" in
       cft) rev=$PW_CFT_NUMBER url=$PW_CFT_HOST/$PIN_CFT_VERSION/$PW_CFT_DIR/$archive ;;
       webkit) rev=$PIN_WEBKIT_REVISION url=$PW_CDN/webkit/$PIN_WEBKIT_REVISION/$archive ;;
