@@ -1064,6 +1064,8 @@ changed, and a retire pass for the RSA keys.
   (KTD13); U1 runs on Linux only (KTD14), takes `--pubkey` and `--gpg`; U2 is a controller and `host.sh`, reads
   tailscaled's var root, and restarts it per platform; root gets trash-cli from apt; tests stub trash-cli and use seams
   the core-env guard allows. D5 and E1 to E9 are provisional, pending Brett, at the coordinating session's request.
+- 2026-12-07 01:02 CST: U1 (PR #556) round 1 started at `8de2454`: `ce-code-review`, `/devex-review`, and `/cso`,
+  each on Opus from its own clone of the pushed head.
 
 ## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
 
