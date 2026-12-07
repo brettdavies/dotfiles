@@ -849,6 +849,7 @@ changed, and a retire pass for the RSA keys.
   and `next:`; R0 starts with a `check` sweep; R4 uses `ssh-copy-id`; R9 ends with a purge-date reminder. Brett's
   answers of 2026-12-07 folded in at the same time: D1 to D3 as S11 to S13, and the KTD6 override as S14 (trash, then
   `empty`), with R10 for a returning host and D5 raised for the router, which has no trash-cli.
+- 2026-12-07 00:22 CST: `/plan-eng-review` started.
 
 ## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
 
