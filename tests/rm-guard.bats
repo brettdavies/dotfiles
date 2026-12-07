@@ -494,6 +494,23 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   done
 }
 
+@test "a substitution's output that a pipe or a here-string hands a shell is read in place, so an rm in it is denied" {
+  local c
+  for c in 'echo "$(echo rm x)" | bash' 'bash <<<"$(echo rm x)"' 'sh <<<"$(echo rm x)"' 'bash <(echo "$(echo rm x)")' \
+    'cat <<<"$(echo rm x)" | bash' "echo \"\$(printf '%s%s x' r m)\" | bash" 'bash <<< $(echo "$(:)rm x")' \
+    'echo "`echo \"\`:\`rm x\"`" | bash' 'echo "$(echo rm)" x | bash'; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = DENY ]
+    [[ "$TEXT" == *"edit it by hand."* ]]
+  done
+  for c in 'echo "$(echo ls x)" | bash' 'bash <<<"$(echo ls)"' 'echo "$(echo rm x)" | wc -c' 'echo "$(date)" | bash'; do
+    decide "$c"
+    echo "$c: decision=$DECISION"
+    [ "$DECISION" = ALLOW ]
+  done
+}
+
 @test "WALKED holds every name resolve(), check() and static_out() branch on, but rm and the grammar words" {
   local arms walked
   # bash prints each case arm on a line of its own, however the hook lays it out.

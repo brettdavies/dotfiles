@@ -32,7 +32,9 @@
 # substitution, quoted or not, inside ${...} and $(( )) as well, and in a
 # heredoc body whose delimiter is unquoted. What a cat heredoc, echo or printf
 # writes into a substitution is read in its place where it runs: as a
-# command's name, among a find's words, or as a script handed on.
+# command's name, among a find's words, or in a script handed on, as an
+# argument, a here-string, or the output of a cat, echo or printf piped into a
+# shell.
 # Passed: trash, and text that only names rm: a quoted string, a search
 # pattern, a heredoc body, a comment, a commit or PR body.
 #
@@ -1096,7 +1098,8 @@ trap_command() {
 }
 
 # Sets HT to the heredoc or here-string that redirection token $1 feeds to
-# stdin, and HA to its offset in TX or -1; returns 1 when it feeds none.
+# stdin, HA to its offset in TX or -1, and HW to where a here-string's word
+# starts in TX; returns 1 when it feeds none.
 here_text() {
   local raw=${TX:S[$1]:E[$1]-S[$1]} word id
   case $raw in
@@ -1113,17 +1116,25 @@ here_text() {
       HT=${V[$1]#s} HT=${HT//$'\002'/$'\n'} HT=${HT//$'\003'/$'\t'}
       word=${raw#*<<<}
       while [[ $word == [[:blank:]]* ]]; do word=${word:1}; done
-      text_at "$HT" "$word" $((S[$1] + ${#raw} - ${#word}))
+      HW=$((S[$1] + ${#raw} - ${#word}))
+      text_at "$HT" "$word" "$HW"
       ;;
     *) return 1 ;;
   esac
 }
 
 # Queues the heredoc or here-string that redirection token $1 feeds to stdin
-# as the script $2 reads; returns 1 when it feeds none.
+# as the script $2 reads, with a here-string's substitutions read in place as
+# queue_words() reads them; returns 1 when it feeds none.
 stdin_text() {
+  local from to
   here_text "$1" || return 1
   queue "$HT" "$HA" "${CTX:+$CTX, }inside $2"
+  if [[ ${V[$1]} == s* && $HT == *$'\001'* ]]; then
+    from=$HW to=${E[$1]}
+    if [[ ${TX:from:to-from} == \"*\" ]]; then from=$((from + 1)) to=$((to - 1)); fi
+    splice "$1" "$1" "$from" "$to" "${CTX:+$CTX, }inside $2"
+  fi
 }
 
 # Sets OUT to what command $1 writes, and OA to its offset in TX or -1, when
@@ -1177,7 +1188,25 @@ static_out() {
 # Queues as the script $2 reads what command $1 writes to a pipe or a process
 # substitution.
 piped_script() {
-  if static_out "$1"; then queue "$OUT" "$OA" "${CTX:+$CTX, }inside $2"; fi
+  if static_out "$1"; then
+    queue "$OUT" "$OA" "${CTX:+$CTX, }inside $2"
+    splice_out "$1" "${CTX:+$CTX, }inside $2"
+  fi
+}
+
+# Has the substitution in command $1 queue OUT, what that command writes, with
+# the substitution's output in place, as the text that $2 names runs. printf
+# can repeat or reorder what its arguments hold, so OUT's \001 is matched to a
+# substitution only when the command has one of each.
+splice_out() {
+  local t x=-1 rest=${OUT#*$'\001'}
+  if [[ $OUT != *$'\001'* || $rest == *$'\001'* || $OUT == *$'\006'* ]]; then return 0; fi
+  for ((t = CF[$1]; t <= CL[$1]; t++)); do
+    if [[ ${K[t]} != X ]]; then continue; fi
+    if ((x >= 0)); then return 0; fi
+    x=$t
+  done
+  if ((x >= 0)); then QO[XQ[x]]=${OUT%%$'\001'*}$'\006'$rest QL[XQ[x]]=$2; fi
 }
 
 # Queues what each command in the process substitution that token $1 opens
