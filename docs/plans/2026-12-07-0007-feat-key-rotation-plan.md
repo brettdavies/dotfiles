@@ -1104,6 +1104,13 @@ changed, and a retire pass for the RSA keys.
   here has a test, and the Read-back bullet states the `openssh-key-v1` rule; fixed in `70109dc` and this commit.
 - 2026-12-07 02:04 CST: U2 (PR #557) round 1 started at `d4607e7`: `ce-code-review`, `/devex-review`, and `/cso`,
   each on Opus from its own clone of the pushed head.
+- 2026-12-07 02:44 CST: U2 (PR #557) round 1 ended. `/devex-review`: 7/10, one P1, three P2, eight P3. `/cso`, a
+  manual review because `gstack-cso` refuses a repo that tracks symlinks: one P1, one P2, two P3. `ce-code-review`: one
+  P0, three P1, four P2, five P3, "Not ready". The P0 was a staged `.pub` left 0600, so a non-root `pin` silently pinned
+  only the old key; the P1s were `pin` trusting the host's output, a silent failure inside `&&` lists on the root side,
+  and macOS `empty` missing trash-cli's `/private/etc` records. Every finding is fixed in `39622f8`, `1c7c2c3`,
+  `512a014`, and `ff8810a` but devex P3 12, the alias check, which belongs to the runbook (U6). `host-output-invalid`
+  (exit 1) is provisional, as the coordinating session decided.
 
 ## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
 
