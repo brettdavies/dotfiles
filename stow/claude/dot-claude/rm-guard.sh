@@ -9,10 +9,10 @@
 #     xargs, fd -x, or a wrapper (sudo, doas, env, timeout, gtimeout, nice,
 #     nohup, exec, time, gtime, coproc, flock, setsid, noglob, busybox, stdbuf,
 #     ionice, chrt, taskset, caffeinate, arch, chronic, unbuffer, runuser)
-#   - a command word that a brace group, a glob (zsh's included) or zsh's
-#     =name can expand to rm or to a path ending in /rm: r{m,}, /bin/r[m],
-#     /bin/r?, /bin/r(m), =rm. The guard does not work out the expansion, so
-#     the command is not rebuilt.
+#   - a command word that a parameter expansion, a brace group, a glob (zsh's
+#     included) or zsh's =name can expand to rm or to a path ending in /rm:
+#     r$x, r${x}m, r{m,}, /bin/r[m], /bin/r?, /bin/r(m), =rm. The guard does
+#     not work out the expansion, so the command is not rebuilt.
 #   - git rm
 #   - find or gfind with -delete, or with -exec, -execdir, -ok or -okdir
 #     running rm
@@ -41,8 +41,9 @@
 # The guard reads the call's text and runs none of its programs, so these
 # pass: a script a shell reads from a file (`bash x.sh`, `source x`), which the
 # call can write before it runs it; what a program other than cat, echo or
-# printf writes; a value the shell takes as it runs (`$RM`, `${x:-rm}`,
-# `$(<f)`); and a program not named above that runs its arguments as a
+# printf writes; a command word whose last part is only a value the shell
+# takes as it runs (`$RM`, `${x:-rm}`, `$(<f)`), since denying it would deny
+# `"$EDITOR" f`; and a program not named above that runs its arguments as a
 # command (`parallel`, `tmux send-keys`, `docker exec`), since any program can.
 # The parse starts only when the text holds rm or -delete, whole or in parts,
 # so a command word whose glob or brace stands for both letters of rm, with
@@ -121,13 +122,13 @@ readonly FIND_SUBST='find[^|;&]*(\$\(|`)'
 # that no word in it spells whole: rm or -delete split by quotes or
 # backslashes, or by the edges of a substitution, whose output joins the text
 # around it; an escape; a printf a shell reads; a find built by a
-# substitution; or a lone r or m between the edge of a word and a brace or
-# glob character, which can make the rest of rm. In the JSON, a newline or tab
-# before the word is \n or \t.
+# substitution; or a lone r or m between the edge of a word and a brace, glob
+# or parameter expansion, which can make the rest of rm. In the JSON, a newline
+# or tab before the word is \n or \t.
 spelled() {
   local split="(^|[^[:alnum:]_.-]|\\\\[nt])$2*(r$2*m|-$2*d$2*e$2*l$2*e$2*t$2*e)$2*([^[:alnum:]_.-]|$)"
   local edge_r="r$2*[)\`\$]" edge_m="m$2*[)\`]|[)\`]$2*m"
-  local glob="(^|[^[:alnum:]_.\$-]|\\\\[nt])$2*[rm]$2*[][{}*?^#~()]|[][{}*?^#~()]$2*[rm]$2*([^[:alnum:]_./-]|$)"
+  local glob="(^|[^[:alnum:]_.\$-]|\\\\[nt])$2*[rm]$2*[][{}*?^#~()\$]|([][{}*?^#~()]|\\\$[0-9@!\$-])$2*[rm]$2*([^[:alnum:]_./-]|$)"
   [[ $1 =~ $split || $1 =~ $ESCAPE || $1 =~ $PRINTF_RUN || $1 =~ $FIND_SUBST || $1 =~ $glob ]] \
     || [[ $1 =~ $edge_r && $1 =~ $edge_m ]]
 }
@@ -1219,24 +1220,31 @@ alias_values() {
   done
 }
 
-# Whether command word $1 can expand to rm or a path ending in /rm, by a brace
-# group, a glob (zsh's extendedglob # ^ ~ included), or zsh's =name, which is
-# name's path. The text a brace group makes is taken to be anything, with a /
-# when the group holds one, and the last part of the path is matched as a glob
-# against rm.
+# Whether command word $1 can expand to rm or a path ending in /rm, by a
+# parameter expansion, a brace group, a glob (zsh's extendedglob # ^ ~
+# included), or zsh's =name, which is name's path. A parameter expansion and
+# the text a brace group makes are taken to be anything, a brace group's with a
+# / when it holds one, and the last part of the path is matched as a glob
+# against rm. A last part made only of parameter expansions passes, since
+# denying it would deny "$EDITOR" f.
 expands_to_rm() {
-  local w=$1 group any
-  if [[ $w != *[][{}*?^#~]* && $w != =* ]]; then return 1; fi
+  # shellcheck disable=SC2016  # a regex for the parameter expansions in the word
+  local w=$1 group any param='\$\{[^{}]*\}|\$([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])'
+  if [[ $w != *[][{}*?^#~\$]* && $w != =* ]]; then return 1; fi
   w=${w#=}
+  while [[ $w =~ $param ]]; do
+    w=${w/"${BASH_REMATCH[0]}"/$'\001'}
+  done
   while [[ $w =~ \{[^{}]*\} ]]; do
     group=${BASH_REMATCH[0]} any='*'
     if [[ $group == */* ]]; then any='/*'; fi
     w=${w/"$group"/"$any"}
   done
   w=${w##*/}
+  if [[ -z ${w//$'\001'/} ]]; then return 1; fi
   if [[ $w == *^* ]]; then return 0; fi
   w=${w%%\~*} any='*'
-  w=${w//\#/"$any"}
+  w=${w//\#/"$any"} w=${w//$'\001'/"$any"}
   # shellcheck disable=SC2053  # $w is matched as the glob the shell expands
   [[ "rm" == $w ]]
 }

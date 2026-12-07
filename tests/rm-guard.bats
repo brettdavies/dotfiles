@@ -404,6 +404,16 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   done
 }
 
+@test "a command word that a parameter expansion can make rm is denied, to be edited by hand" {
+  local c
+  for c in 'r${x}m x' 'x=m; r$x x' '/bin/r$x x' '${x}m x' 'sudo "r$x" x'; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = DENY ]
+    [[ "$TEXT" == *"edit it by hand."* ]]
+  done
+}
+
 @test "git rm --cached and --dry-run are denied, sending the call to the user" {
   decide 'git rm --cached .env'
   [ "$DECISION" = DENY ]
@@ -501,7 +511,7 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   local c
   for c in "[ -f x ] && [[ -d y ]] && echo 'rm'" "case \$x in r*) echo 'rm' ;; *) ;; esac" "f() { echo 'rm'; }" \
     'for f in r*; do echo "$f"; done' '/usr/{bin,lib}/tool r{m,} /bin/r?' "./build/*/tool 'rm' && ~/bin/tool 'rm'" \
-    '"$RM" x && ${x}/tool r[m]'; do
+    '"$RM" x && ${x}/tool r[m]' '"$EDITOR" f "rm" && $x x && ${dir}/$tool && python$ver x'; do
     decide "$c"
     echo "$c: decision=$DECISION text=$TEXT"
     [ "$DECISION" = ALLOW ]
