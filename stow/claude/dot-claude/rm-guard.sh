@@ -11,7 +11,9 @@
 #     ionice, chrt, taskset, caffeinate, arch, chronic, unbuffer, runuser)
 #   - a command word that a parameter expansion, a brace group, a glob (zsh's
 #     included) or zsh's =name can expand to rm or to a path ending in /rm:
-#     r$x, $x"m", r${x}m, r{m,}, /bin/r[m], /bin/r?, /bin/r(m), =rm. The guard
+#     r$x, $x"m", r${x}m, r{m,}, /bin/r[m], /bin/r?, /bin/r(m), =rm; or to a
+#     name in WALKED, a wrapper or command whose words the guard reads as a
+#     command: sud[o] rm x, gi[t] rm x, bas[h] -c '...', =sudo rm x. The guard
 #     does not work out the expansion, so the command is not rebuilt.
 #   - git rm
 #   - find or gfind with -delete, or with -exec, -execdir, -ok or -okdir
@@ -43,9 +45,9 @@
 # call can write before it runs it; what a program other than cat, echo or
 # printf writes; a command word whose last part is only a value the shell
 # takes as it runs (`$RM`, `${x:-rm}`, `$(<f)`), or whose value splits into
-# words before the rest (`${x}f` with x set to `rm `), since denying them would
-# deny `"$EDITOR" f` and `$HOME/bin/tool`; and a program not named above that
-# runs its arguments as a command (`parallel`, `tmux send-keys`,
+# words before the rest (`${x}foo` with x set to `rm `), since denying them
+# would deny `"$EDITOR" f` and `$HOME/bin/tool`; and a program not named above
+# that runs its arguments as a command (`parallel`, `tmux send-keys`,
 # `docker exec`), since any program can.
 # The parse starts only when the text holds rm or -delete, whole or in parts,
 # or a lone r or m beside an expansion, so a command word that expands to rm
@@ -114,6 +116,12 @@ readonly DOCS='~/.claude/CLAUDE.md § "CLI tools"'
 readonly BUILT="from a substitution's output"
 # ssh's short options that take a value.
 readonly SSH_VALUE=BbcDEeFIiJLlmOoPpQRSWw
+# Every name the case arms in resolve() and check() branch on, but rm and the
+# grammar words no expansion can make (if, then, elif, else, do, while, until,
+# !, { and function). tests/rm-guard.bats holds the two lists equal.
+readonly -a WALKED=(builtin noglob busybox nohup setsid coproc flock command exec sudo env timeout gtimeout nice
+  time gtime xargs stdbuf ionice chrt taskset caffeinate doas chronic unbuffer arch watch su runuser
+  git bash sh zsh dash ssh eval trap sg source . alias find gfind fd fdfind)
 # A quote or backslash as the JSON payload writes it, and as the command does.
 readonly QJ="('|\\\\\"|\\\\\\\\)" QC="[\"'\\\\]"
 # An escape, in hex or octal, that spells one of the characters of rm and
@@ -719,7 +727,7 @@ resolve() {
     I=$((I + 1))
     # A reserved word before a ( opens a group in bash.
     if [[ ! $w =~ ^(if|then|elif|else|do|while|until|!|\{|time|coproc)$|^[A-Za-z_][A-Za-z0-9_]*\+?= ]] \
-      && expands_to_rm $((I - 1)); then
+      && expands_to_walked $((I - 1)); then
       NI=$((I - 1))
       return 0
     fi
@@ -1235,7 +1243,8 @@ alias_values() {
   done
 }
 
-# Whether command word WD[$1] can expand to rm or a path ending in /rm, by a
+# Whether command word WD[$1] can expand to rm or a path ending in /rm, or to
+# a name in WALKED that the case arms do not already see in it, by a
 # parameter expansion, a brace group, a glob (zsh's extendedglob # ^ ~
 # included), zsh's =name, which is name's path, or a ( right after it with no
 # blank, which opens a glob group, in zsh always and in bash's extglob, whose
@@ -1246,9 +1255,9 @@ alias_values() {
 # so the word is read both ways; a cut that leaves a [ open, whose set held the
 # ~, is taken to match. A last part made only of parameter expansions, as
 # written, passes, since denying it would deny "$EDITOR" f.
-expands_to_rm() {
+expands_to_walked() {
   # shellcheck disable=SC2016  # a regex for the parameter expansions in the word
-  local t=${WT[$1]} w=${WD[$1]} group any raw rest param='\$\{[^{}]*\}|\$([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])'
+  local t=${WT[$1]} w=${WD[$1]} seen=${WD[$1]##*/} group any raw rest param='\$\{[^{}]*\}|\$([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])'
   if [[ ${K[t + 1]:-} == O && ${S[t + 1]} == "${E[t]}" && ${TX:S[t + 1]:1} == '(' ]]; then return 0; fi
   if [[ $w != *[][{}*?^#~\$]* && $w != =* ]]; then return 1; fi
   raw=${TX:S[t]:E[t]-S[t]}
@@ -1269,22 +1278,28 @@ expands_to_rm() {
     w=${w/"$group"/"$any"}
   done
   rest=${w:1}
-  if rm_glob "$w"; then return 0; fi
+  if walked_glob "$w" "$seen"; then return 0; fi
   if [[ $rest != *'~'* ]]; then return 1; fi
   w=${w:0:1}${rest%%\~*}
   w=${w##*/}
-  [[ $w == *'['* && ${w##*\[} != *']'* ]] || rm_glob "$w"
+  [[ $w == *'['* && ${w##*\[} != *']'* ]] || walked_glob "$w" "$seen"
 }
 
 # Whether the last part of path pattern $1, with \001 for each parameter
-# expansion, can match rm. One holding zsh's # or ^, or a [: class, which a
-# bash pattern cannot read as zsh does, is taken to match.
-rm_glob() {
-  local w=${1##*/} any='*'
+# expansion, can match rm, or a name in WALKED other than $2, the last part
+# the case arms see. One holding zsh's # or ^, or a [: class, which a bash
+# pattern cannot read as zsh does, is taken to match.
+walked_glob() {
+  local w=${1##*/} any='*' name
   if [[ $w == *[#^]* || $w == *'[:'* ]]; then return 0; fi
   w=${w//$'\001'/"$any"}
   # shellcheck disable=SC2053  # $w is matched as the glob the shell expands
-  [[ "rm" == $w ]]
+  if [[ "rm" == $w ]]; then return 0; fi
+  for name in "${WALKED[@]}"; do
+    # shellcheck disable=SC2053  # $w is matched as the glob the shell expands
+    if [[ $name != "$2" && $name == $w ]]; then return 0; fi
+  done
+  return 1
 }
 
 # Records each deletion that WD[$1..$2) runs, and queues each script it hands on.
@@ -1299,7 +1314,7 @@ check() {
     splice "${WT[at]}" "${WT[at]}" "${S[WT[at]]}" "${E[WT[end - 1]]}" "$BCTX"
     return 0
   fi
-  if expands_to_rm "$at"; then
+  if expands_to_walked "$at"; then
     offend rm "$at" "$end"
     return 0
   fi
