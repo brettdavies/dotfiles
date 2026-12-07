@@ -12,24 +12,29 @@ execution: code
 ## Goal Capsule
 
 - **Objective:** SSH to and from the Linux server, GitHub included, negotiates the ML-KEM hybrid key exchange
-  (`mlkem768x25519-sha256`) through the system OpenSSH, and every service and check the server ran on Ubuntu 24.04 works
-  again on 26.04, while the 24.04 hosts that run the same dotfiles see no change.
-- **Means:** an in-place `do-release-upgrade` to 26.04.1 LTS (KTD1), preceded by one version-neutral dotfiles PR (U1,
-  U2) and a two-level backup to the NAS (KTD5), run by Brett from the [Runbook](#runbook).
-- **Authority:** Brett runs every `sudo` step, picks the window, and answers the [Open Questions](#open-questions). The
-  slot's brief sets scope and limits; this plan decides mechanism within them. Evidence measured on the server on
-  2026-12-06 is marked as such.
+  (`mlkem768x25519-sha256`) through the system OpenSSH; the server runs the NVIDIA 620 `-server` driver with every GPU
+  consumer passing the smoke list; and every service and check the server ran on Ubuntu 24.04 works again on 26.04,
+  while the 24.04 hosts that run the same dotfiles see no change.
+- **Means:** an in-place `do-release-upgrade` to 26.04.1 LTS on the 580 driver (KTD1), then, in the same window and only
+  once the upgraded server passes its checks on 580, the move to 620 (KTD2). One version-neutral dotfiles PR (U1, U2)
+  and a two-level backup to the NAS (KTD5) come first. Brett runs it all from the [Runbook](#runbook).
+- **Authority:** Brett runs every `sudo` step. His answers to Q1 to Q4 are under
+  [Decisions by Brett](#decisions-by-brett): the window is Saturday 2026-12-12, with the level-0 backup on the evening
+  of Friday 2026-12-11. The slot's brief sets scope and limits; this plan decides mechanism within them. Evidence
+  measured on the server on 2026-12-06 is marked as such.
 - **Execution profile:** three parts.
-  - PR 1 to `dev` (U1, U2): repository changes, no root, merged and pulled into `~/dotfiles` before the window.
-  - The runbook (U3 to U6): Brett at a terminal on the server; nothing in it runs unattended.
-  - PR 2 to `dev` (U7): docs brought to present truth, opened only after the upgrade, because only then are its facts
-    true.
+  - PR 1 to `dev` (U1, U2): repository changes, no root, merged and pulled into `~/dotfiles` before Friday 2026-12-11.
+  - The runbook (U3 to U6, U8): Brett at a terminal on the server; nothing in it runs unattended.
+  - PR 2 to `dev` (U7, U9): docs brought to present truth and `nvidia-lts-watch` retired, opened only after the window,
+    because only then are its facts true.
 - **Stop conditions:**
   - Any pre-flight gate in [Phase 1](#phase-1-the-day-before) fails, or the level-0 backup does not verify: do not start
     the window.
   - The upgrader's removal list names a package from the keep list in KTD9: answer `N` and stop.
   - After the upgrade and before the reboot, `dpkg --audit` reports anything or DKMS has not built the nvidia module for
     the new kernel: do not reboot; go to [Rollback and recovery](#rollback-and-recovery).
+  - A smoke line that passed on 24.04 fails on 26.04 with 580: the 620 move waits until it passes, so a GPU fault is
+    never mixed up with a release fault.
 
 ---
 
@@ -41,7 +46,8 @@ Upgrade the Linux server in place from Ubuntu 24.04.5 to 26.04.1 LTS so its syst
 negotiates `mlkem768x25519-sha256` by default. Before the window, one dotfiles PR makes two host behaviours
 version-neutral: Playwright's WebKit archive follows the Ubuntu release, and `/tmp` stays on disk. The window itself is
 a runbook Brett runs: quiesce, incremental backup, upgrade, gated reboot, verification. The NVIDIA `-server` 580 branch
-carries through unchanged, since 26.04 ships the same driver version.
+carries through the release upgrade unchanged, since 26.04 ships the same driver version; once the upgraded server
+passes its checks and the GPU smoke list on 580, the same window moves it to 620 and runs the smoke list again.
 
 ### Problem Frame
 
@@ -70,9 +76,13 @@ assume one release.
 
 **GPU**
 
-- R3. The NVIDIA `-server` driver loads on the 26.04 kernel from a DKMS build, and `nvidia-gpu-verify` passes every
-  check, the apt guard included.
-- R4. The `nvidia-gpu-verify` and `nvidia-lts-watch` user timers run daily on the server after the upgrade.
+- R3. The NVIDIA `-server` driver loads on the 26.04 kernel from a DKMS build, 580 after the release upgrade and 620
+  after the branch move, and `nvidia-gpu-verify` passes every check on each, the apt guard included.
+- R4. The `nvidia-gpu-verify` user timer runs daily on the server after the window. `nvidia-lts-watch`, whose job ends
+  once the server runs 620, is retired as Procedure E of the GPU runbook directs.
+- R12. Every GPU consumer on the server passes the [GPU smoke list](#gpu-smoke-list) on 24.04, on 26.04 with 580, and on
+  26.04 with 620: CUDA compute, NVENC and NVDEC through ffmpeg, Vulkan, ollama, whisper.cpp, mineru, qmd, and the
+  personaplex virtualenv.
 
 **System configuration**
 
@@ -100,8 +110,8 @@ assume one release.
 ### Scope Boundaries
 
 - SSH keys stay as they are; another slot plans their move to RSA-4096.
-- No driver branch change in the window. Procedure E of `docs/runbooks/headless-gpu-server-nvidia-driver.md` (the 620
-  move) stays a separate decision.
+- One driver branch change, 580 to 620, in the window and after the release upgrade has passed its checks (KTD2). No
+  move to the non-server family.
 - No other host is upgraded. The fleet's 24.04 hosts upgrade later under their own plan.
 - No Homebrew `openssh`.
 
@@ -114,9 +124,6 @@ assume one release.
 - Decide whether CUDA comes from Ubuntu's archive, which carries the toolkit from 26.04 on, or from NVIDIA's repository;
   the 12.8 toolkit from NVIDIA's `ubuntu2404` repository stays installed through the upgrade (KTD9).
 - Move time sync to chrony, which 26.04 installs on new systems only and leaves to the operator on an upgrade.
-- The 620 driver move (Procedure E of the GPU runbook). `nvidia-lts-watch` already exits 1 on 24.04, naming
-  `620.70.06-0ubuntu0.24.04.1` in `noble-updates`, and `resolute-updates` carries `620.70.06-0ubuntu0.26.04.1` (measured
-  2026-12-06). It is a branch change, so it runs on its own after the server has settled on 26.04 (Q4).
 - Write a reusable fleet runbook from this one once the server has run on 26.04.
 
 #### Considered and not built
@@ -124,8 +131,8 @@ assume one release.
 - **An LVM snapshot as the rollback point.** The root LV fills the whole volume group (1997117849600 of 1997122043904
   bytes), so there is nothing to snapshot into without shrinking ext4 offline.
 - **A remote GRUB fallback** (`GRUB_DEFAULT=saved` with `grub-reboot`). It would let a failed first boot fall back
-  without a console, but it changes the host's GRUB config for one boot, and the console is within reach (Open Question
-  Q1). It becomes worth building if the window has to run without anyone at the server.
+  without a console, but it changes the host's GRUB config for one boot, and Brett can reach the console (Q1). It
+  becomes worth building if the window has to run without anyone at the server.
 - **A full rehearsal in a VM or container.** The rootless resolution rehearsal (KTD3) covers what a container could show
   about packages, and no container reproduces DKMS, the GPU, or WiFi.
 - **Switching to dracut or to the amd64v3 variants.** The upgrade keeps `initramfs-tools` (rehearsal), and neither
@@ -166,13 +173,21 @@ assume one release.
   release '26.04.1 LTS' available", and `meta-release-lts` lists `resolute` as supported (both 2026-12-06), so the
   LTS-to-LTS path is open now. A fresh install would mean re-provisioning slots, keys, services, and caches over days;
   the in-place path keeps them.
-- KTD2. **Keep the 580 `-server` branch.** `resolute-updates` and `resolute-security` carry
-  `580.196.07-0ubuntu0.26.04.1` for every package `nvidia-gpu-verify` checks: the headless metapackage,
-  `nvidia-dkms-580-server-open`, `nvidia-utils`, `libnvidia-compute`, `-gl`, `-encode`, `-decode`, the firmware, and the
-  common packages (rehearsal). The upstream version matches the loaded module, so the upgrade rebuilds the same driver
-  for kernel `7.0.0-48-generic` and nothing else about the GPU changes. The apt guard's `src:` pattern names no release
-  and stays as it is. The release notes' `ubuntu-drivers install nvidia:595` path is the non-server family the guard
-  refuses, and is not taken.
+- KTD2. **Carry 580 through the release upgrade, then move to 620 in the same window** (Brett's answer to Q4).
+  `resolute-updates` and `resolute-security` carry `580.196.07-0ubuntu0.26.04.1` for every package `nvidia-gpu-verify`
+  checks: the headless metapackage, `nvidia-dkms-580-server-open`, `nvidia-utils`, `libnvidia-compute`, `-gl`,
+  `-encode`, `-decode`, the firmware, and the common packages (rehearsal). The upstream version matches the loaded
+  module, so the release upgrade rebuilds the same driver for kernel `7.0.0-48-generic` and nothing else about the GPU
+  changes. Phase 3 verifies the release on 580, the GPU smoke list included. Phase 4 then runs Procedure E of the GPU
+  runbook with `B=620`, whose packages both pockets carry at `620.70.06-0ubuntu0.26.04.1`, and runs the smoke list
+  again, so a fault after the move is the branch's and a fault before it the release's. Nothing in the repo changes
+  for 620. The guard's `src:` pattern is anchored, `^nvidia-graphics-drivers(-[0-9]+)?$`, so it refuses the non-server
+  620 family as it does 580's and leaves `nvidia-graphics-drivers-620-server` installable. No other file in
+  `/etc/apt/preferences.d` names a branch (it holds the guard, `cuda-repository-pin-600`, `nodejs`, `nsolid`, and
+  `rex`), and `nvidia-gpu-verify` reads the loaded branch at run time. Driver 620's NVENC API 13.1 serves every encoder
+  built for 13.0 or older (GPU runbook). The way back is Procedure E with `B=580` and a reboot (R6); the prebuilt 580
+  module stays the rollback for a failed DKMS build (R1). The release notes' `ubuntu-drivers install nvidia:595` path is
+  the non-server family the guard refuses, and is not taken.
 - KTD3. **Rehearse the package resolution without root.** `apt-get -s dist-upgrade` against `resolute` indexes kept in a
   scratch directory (`Dir::State::Lists`, `Dir::Cache`, `Debug::NoLocking`) reads the real dpkg status, the apt
   preferences, and the guard, and changes nothing. On 2026-12-06 it showed 969 upgrades, 183 new packages, about 2067 MB
@@ -242,6 +257,21 @@ assume one release.
   `abi <abi/5.0>`, so take the maintainer's version. `/etc/rex/accounts.jsonc` and `/etc/ld.so.conf.d/gds-12-8.conf`
   belong to packages whose sources are disabled, so they raise no prompt. Any other prompt: keep the local version and
   note it for U6.
+- KTD13. **One GPU smoke list, run at three points** ([GPU smoke list](#gpu-smoke-list)): on 24.04 in Phase 1, which
+  proves the commands before the window, then on 26.04 with 580, then with 620. Each run writes
+  `~/upgrade-26-04/smoke-<stage>/summary.txt`, one `ok` or `FAIL` line per check, so two stages compare with one `diff`.
+  It drives each GPU path a consumer here uses (measured 2026-12-06):
+  - CUDA: mineru's torch 2.15 on the CUDA 13.2 runtime runs a matrix multiply; ollama's bundled `cuda_v12` and
+    `cuda_v13` runners load a model; qmd's node-llama-cpp is pinned to CUDA (`NODE_LLAMA_CPP_GPU=cuda`); the personaplex
+    virtualenv's torch 2.4.1+cu124 reports the device. CUDA 13 needs driver 580 or later, which both branches meet.
+  - NVENC and NVDEC: Homebrew's ffmpeg has neither (0 `nvenc` encoders, 0 `cuvid` decoders), so the smoke uses BtbN's
+    static ffmpeg 8.1 build from the dated release `autobuild-2026-12-06-12-40`, checked against that release's
+    `checksums.sha256`. Its NVENC headers are 13.0, which 580 supports and 620 exceeds, so one build serves every stage.
+    The RTX 3090 Ti has no AV1 encoder, so the smoke encodes H.264 and HEVC and decodes both through CUDA;
+    `nvidia-gpu-verify` covers the AV1 decode capability.
+  - Vulkan: whisper.cpp reaches the GPU only through Homebrew ggml's Vulkan backend (`libggml-vulkan.so`; there is no
+    CUDA backend), so its transcription of `jfk.wav` with `~/.cache/whisper.cpp/ggml-medium.en.bin` is the Vulkan
+    workload, beside `vulkaninfo`.
 
 ### High-Level Technical Design
 
@@ -258,10 +288,14 @@ flowchart TD
   W3 --> G3{dpkg --audit empty, DKMS built for 7.0, netplan generates?}
   G3 -- no --> RC[Rollback and recovery, before any reboot]
   G3 -- yes --> W4[sshd-locale-deploy, tmp-on-disk-deploy, reboot]
-  W4 --> V[Phase 3: verification list]
+  W4 --> V[Phase 3: verification on 580, GPU smoke list]
   V --> G4{every check passes or matches the baseline?}
   G4 -- no --> RC
-  G4 -- yes --> A[Phase 4: re-enable third-party sources, resume slots, PR 2]
+  G4 -- yes --> B1[Phase 4: Procedure E with B=620, reboot, smoke list]
+  B1 --> G5{smoke on 620 matches smoke on 580?}
+  G5 -- no --> RB[R6: Procedure E with B=580, reboot]
+  G5 -- yes --> A[Phase 5: re-enable third-party sources, resume slots, PR 2]
+  RB --> A
 ```
 
 ### Assumptions
@@ -274,15 +308,17 @@ flowchart TD
 
 ### Risks
 
-| Risk                                                                              | Signal                                                                                                    | Response                                                                                                                                                                                                                          |
-| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DKMS cannot build 580 for kernel 7.0                                              | the `nvidia-dkms-580-server-open` postinst fails; `/usr/sbin/dkms status nvidia` lacks `7.0.0-48-generic` | Stop condition: no reboot. Procedure C of the GPU runbook; if unresolved, reboot and run the GPU services on CPU, or boot 6.8.0-151 at the console.                                                                               |
-| WiFi does not come up on 26.04                                                    | no ping after the reboot                                                                                  | Console: `networkctl`, `journalctl -u netplan-wpa-wlp8s0`; boot 6.8.0-151 if the kernel is at fault. Gate G3 runs `netplan generate` first.                                                                                       |
-| `sshd` refuses the merged config                                                  | `sudo sshd -t` fails                                                                                      | Tailscale SSH, then restore the file from the upgrader's `.ucf-old` copy and rerun the script.                                                                                                                                    |
-| A third-party package breaks on 26.04 libraries                                   | its service fails in Phase 3                                                                              | Re-enable its source with the `resolute` suite and upgrade it; otherwise it waits. None is on the critical path for SSH or the GPU.                                                                                               |
-| 26.04's new `kernel.apparmor_restrict_unprivileged_unconfined=1` breaks a sandbox | Chromium's sandbox, Obsidian, or a container fails in Phase 3                                             | Docker 29.10.1, in Docker's `resolute` suite, fixes its default profile for this setting (Docker release notes); Phase 4 upgrades to it. For Chromium or Obsidian, read `journalctl -k --grep apparmor` before changing anything. |
-| The upgrade stops partway                                                         | the upgrader reports an error                                                                             | `sudo dpkg --configure -a`, then `sudo apt-get -f install`; no reboot until `dpkg --audit` is empty.                                                                                                                              |
-| Nothing recovers                                                                  | the server cannot boot or serve                                                                           | Full restore from the NAS (Rollback R5), about four to five hours.                                                                                                                                                                |
+| Risk                                                                              | Signal                                                                                                                 | Response                                                                                                                                                                                                                          |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DKMS cannot build 580 for kernel 7.0                                              | the `nvidia-dkms-580-server-open` postinst fails; `/usr/sbin/dkms status nvidia` lacks `7.0.0-48-generic`              | Stop condition: no reboot. Procedure C of the GPU runbook; if unresolved, reboot and run the GPU services on CPU, or boot 6.8.0-151 at the console.                                                                               |
+| The 620 module does not build or load on kernel 7.0                               | `/usr/sbin/dkms status nvidia` lacks 620 for `7.0.0-48-generic`, or `nvidia-gpu-verify` fails after the Phase 4 reboot | R6: back to 580, already verified on this release. Ubuntu also publishes the prebuilt `linux-modules-nvidia-620-server-open-7.0.0-48-generic`.                                                                                    |
+| A GPU consumer regresses on 620                                                   | a line of `smoke-620/summary.txt` reads `FAIL` where `smoke-580` read `ok`                                             | qmd: `~/dotfiles/scripts/qmd-llama-rebuild.sh` (Procedure E step 5) and a rerun. Anything else: R6.                                                                                                                               |
+| WiFi does not come up on 26.04                                                    | no ping after the reboot                                                                                               | Console: `networkctl`, `journalctl -u netplan-wpa-wlp8s0`; boot 6.8.0-151 if the kernel is at fault. Gate G3 runs `netplan generate` first.                                                                                       |
+| `sshd` refuses the merged config                                                  | `sudo sshd -t` fails                                                                                                   | Tailscale SSH, then restore the file from the upgrader's `.ucf-old` copy and rerun the script.                                                                                                                                    |
+| A third-party package breaks on 26.04 libraries                                   | its service fails in Phase 3                                                                                           | Re-enable its source with the `resolute` suite and upgrade it; otherwise it waits. None is on the critical path for SSH or the GPU.                                                                                               |
+| 26.04's new `kernel.apparmor_restrict_unprivileged_unconfined=1` breaks a sandbox | Chromium's sandbox, Obsidian, or a container fails in Phase 3                                                          | Docker 29.10.1, in Docker's `resolute` suite, fixes its default profile for this setting (Docker release notes); Phase 5 upgrades to it. For Chromium or Obsidian, read `journalctl -k --grep apparmor` before changing anything. |
+| The upgrade stops partway                                                         | the upgrader reports an error                                                                                          | `sudo dpkg --configure -a`, then `sudo apt-get -f install`; no reboot until `dpkg --audit` is empty.                                                                                                                              |
+| Nothing recovers                                                                  | the server cannot boot or serve                                                                                        | Full restore from the NAS (Rollback R5), about four to five hours.                                                                                                                                                                |
 
 ---
 
@@ -328,7 +364,7 @@ release from the same table.
 - An os-release with `VERSION_ID="26.04"` provisions `webkit-ubuntu-26.04.zip` into `webkit-2311`.
 - A `webkit-2311` whose `.dotfiles-record` names the 24.04 archive, on a 26.04 host, is re-provisioned from the 26.04
   archive, and `--check` reports it before the deploy runs.
-- A non-Ubuntu Linux os-release takes the 24.04 archive.
+- A non-Ubuntu Linux os-release, or none readable at the path, takes the 24.04 archive.
 - A pin without the 26.04 WebKit sha256 fails as `pin-incomplete`, naming the archive.
 
 **Verification:** on the server after the upgrade, `scripts/playwright-browsers-deploy.sh --check` names the 26.04
@@ -356,7 +392,11 @@ passes on CI.
    changes nothing (KTD6).
 2. `--check` runs without root: exit 0 when the mask is in place and `/tmp` is not a tmpfs; on drift, print the command
    that fixes it and exit 1. When the mask is in place but `/tmp` is still a tmpfs, say a reboot is pending.
-3. `--dest DIR` writes the mask's link under `DIR` and skips the root check and the reload; the suite drives the script
+3. Exit codes and messages follow `sysctl-deploy.sh`: 0 on success, including on a non-Linux host with a `NOTE:`; 1 on
+   drift, a pending reboot, or a failed pre-flight; 2 on a usage error, with the `usage:` line. Every failure goes to
+   stderr as `FATAL: <what>` and is followed by the exact command that fixes it: `sudo <path>/tmp-on-disk-deploy.sh` for
+   a missing mask, `sudo systemctl reboot` for a pending one, `sudo` itself when run without root.
+4. `--dest DIR` writes the mask's link under `DIR` and skips the root check and the reload; the suite drives the script
    through it, with a stub `findmnt` first on `PATH` to report the file system type of `/tmp`.
 
 **Patterns to follow:** `scripts/sysctl-deploy.sh` for the `--check` and `--dest` shape and its error prefixes, and
@@ -368,7 +408,9 @@ passes on CI.
 - `--check` against a sandbox with the mask and a non-tmpfs `/tmp` exits 0.
 - `--check` with no mask exits 1 and prints the `sudo` command.
 - `--check` with the mask while `/tmp` reports `tmpfs` exits 1 and names the pending reboot.
-- Run live without root, the script exits 1 before changing anything.
+- Run live without root, the script exits 1 before changing anything, and its last stderr line is the `sudo` command.
+- An unknown flag exits 2 with the `usage:` line.
+- With `stub_uname` answering `Darwin`, the script exits 0 with a `NOTE:` and writes nothing.
 
 **Verification:** on the server after the reboot, `findmnt -n -o FSTYPE /tmp` prints `ext4` and
 `scripts/tmp-on-disk-deploy.sh --check` exits 0.
@@ -382,7 +424,7 @@ U3 to U6 are Brett's, and their commands are in the [Runbook](#runbook). They ch
 **Goal:** the server enters the window rebooted onto its newest 24.04 kernel, with one fallback kernel, a recorded
 baseline, a fresh resolution rehearsal, and the GPU timers on.
 
-**Requirements:** R3, R4, R7, R10.
+**Requirements:** R3, R4, R7, R10, R12.
 
 **Dependencies:** U1, U2 merged and pulled.
 
@@ -393,7 +435,8 @@ pending (the server runs `6.8.0-146`), and doing it a day early proves a plain r
 failure after the upgrade is the upgrade's. Purging `6.8.0-146` and the image-less `6.8.0-111` headers leaves DKMS one
 24.04 kernel to rebuild for during the upgrade, as Procedure A.1 step 3 of the GPU runbook does for a driver change.
 `scripts/host-jobs-enable.sh` turns on the two GPU timers, which are linked but not enabled on the server (measured
-2026-12-06).
+2026-12-06). The live USB is made and tested on the rehearsal reboot (Q2), and the GPU smoke list runs once on 24.04, so
+its commands are proven before the window (KTD13).
 
 **Test scenarios:** Test expectation: none -- operator procedure; its checks are the gates in Phase 1.
 
@@ -437,23 +480,43 @@ failure after the upgrade is the upgrade's. Purging `6.8.0-146` and the image-le
 
 **Goal:** every check in the baseline passes again on 26.04, and the third-party sources and the agent slots are back.
 
-**Requirements:** R1 to R8.
+**Requirements:** R1 to R8, R12.
 
 **Dependencies:** U5.
 
 **Files:** none.
 
-**Approach:** [Phase 3](#phase-3-verification) then [Phase 4](#phase-4-after-the-window). A result that matches the
-Phase 1 baseline, such as a unit that already failed before, is not a regression.
+**Approach:** [Phase 3](#phase-3-verification), the GPU smoke list on 580 included, then
+[Phase 5](#phase-5-after-the-window) once U8 is done. A result that matches the Phase 1 baseline, such as a unit that
+already failed before, is not a regression.
 
 **Test scenarios:** Test expectation: none -- Phase 3 is the test list.
 
 **Verification:** Phase 3 passes, and the full suite passes on the upgraded server.
 
+### U8. The 620 move
+
+**Goal:** the server runs the 620 `-server` driver on kernel `7.0.0-48-generic`, every smoke line that passed on 580
+passes on 620, and the `nvidia-lts-watch` timer is off.
+
+**Requirements:** R3, R4, R12.
+
+**Dependencies:** U6's Phase 3, the smoke list on 580 included.
+
+**Files:** none.
+
+**Approach:** [Phase 4](#phase-4-the-620-move): Procedure E of the GPU runbook with `B=620` (KTD2), then the smoke list
+(KTD13).
+
+**Test scenarios:** Test expectation: none -- operator procedure; the smoke list decides.
+
+**Verification:** `nvidia-gpu-verify` passes at 620, and `diff smoke-580/summary.txt smoke-620/summary.txt` prints
+nothing.
+
 ### PR 2: after the upgrade
 
-Waits on: the upgrade (U6) having run, since every fact it writes is true only afterwards. PR 1 merges first, in merge
-order only.
+Waits on: the window (U6, U8) having run, since every fact it writes is true only afterwards. PR 1 merges first, in
+merge order only.
 
 ### U7. Docs to present truth on 26.04
 
@@ -467,9 +530,7 @@ order only.
 
 - `docs/runbooks/headless-gpu-server-nvidia-driver.md`: the server's release in the title and canonical state, the
   kernel list, and the Debian version suffix in its examples; Procedure E's "noble-updates or noble-security" becomes
-  the running release's `-updates` or `-security` pocket.
-- `stow/local/dot-local/bin/nvidia-lts-watch`: the header comment names `noble-proposed`; the logic already matches any
-  release.
+  the running release's `-updates` or `-security` pocket; and the canonical branch becomes 620.
 - `AGENTS.md` and `README.md`, only where a sentence states this server's release.
 
 **Approach:** edit only statements the upgrade made false; leave statements about 24.04 that stay true for the fleet.
@@ -479,6 +540,33 @@ run unchanged.
 
 **Verification:** `rg -n 'noble|24\.04'` over the changed files finds only statements still true on the fleet's 24.04
 hosts.
+
+### U9. Retire `nvidia-lts-watch`
+
+**Goal:** the watch whose job ended when the server moved to 620 leaves the repo, as Procedure E of the GPU runbook
+directs.
+
+**Requirements:** R4, R9.
+
+**Dependencies:** U8.
+
+**Files:**
+
+- Deleted: `stow/local/dot-local/bin/nvidia-lts-watch`, `stow/local/dot-config/systemd/user/nvidia-lts-watch.service`,
+  `stow/local/dot-config/systemd/user/nvidia-lts-watch.timer`, `tests/nvidia-lts-watch.bats`
+- `scripts/host-jobs-enable.sh` and `tests/host-scheduled-jobs.bats`: the timer's lines
+- `docs/runbooks/headless-gpu-server-nvidia-driver.md`: Procedure E's paragraph on the watch
+- `AGENTS.md` and `README.md`: the lines naming it
+
+**Approach:** delete what Procedure E lists. Only the Linux server enables the timer (`scripts/host-jobs-enable.sh`), so
+no other host changes (R9). After the merge, `scripts/stow-deploy --headless --only local` on the server drops the links
+to the deleted files.
+
+**Test scenarios:** Test expectation: none -- a removal; the suite going green with `tests/host-scheduled-jobs.bats`
+updated is the check.
+
+**Verification:** `rg -n nvidia-lts-watch` finds nothing outside `docs/plans/`, the suite passes, and
+`find ~/.local/bin ~/.config/systemd/user -xtype l` on the server prints nothing.
 
 ---
 
@@ -491,6 +579,35 @@ hosts.
 - Lines starting `sudo` are Brett's. Unprefixed lines run as Brett's user and change nothing unless marked.
 - `BK=/mnt/nas/backups/ubuntu-26-04` in every shell the steps use.
 - Each step's expected result follows it. When the result differs, stop at that step.
+- Phase 1 runs on Friday 2026-12-11, the level-0 backup that evening, and Phases 2 to 4 on Saturday 2026-12-12 (Q3).
+
+### GPU smoke list
+
+Run with `S` set to the stage: `noble` in Phase 1, `580` in Phase 3, `620` in Phase 4 (KTD13). Each check writes its
+output to `<check>.log` and one line to `summary.txt`; a run takes a few minutes.
+
+```bash
+S=noble
+D=~/upgrade-26-04/smoke-$S; mkdir -p $D && cd $D && : > summary.txt
+ck() { local n=$1; shift; if "$@" > $n.log 2>&1; then echo "$n ok"; else echo "$n FAIL"; fi | tee -a summary.txt; }
+FF=~/upgrade-26-04/ffmpeg/bin/ffmpeg
+ck verify nvidia-gpu-verify
+ck cuda "$(head -1 ~/.local/bin/mineru | cut -c3-)" -c 'import torch; x = torch.randn(8192, 8192, device="cuda"); y = x @ x; torch.cuda.synchronize(); print(torch.cuda.get_device_name(), float(y.abs().mean()))'
+for c in h264 hevc; do
+  ck nvenc-$c $FF -hide_banner -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 10 -c:v ${c}_nvenc -y $c.mp4
+  ck nvdec-$c $FF -hide_banner -hwaccel cuda -hwaccel_output_format cuda -i $c.mp4 -f null -
+done
+ck vulkan sh -c 'vulkaninfo --summary | grep "deviceName *= NVIDIA"'
+ck whisper sh -c 'whisper-cli -m ~/.cache/whisper.cpp/ggml-medium.en.bin -f "$(brew --prefix whisper-cpp)/share/whisper.cpp/jfk.wav" > whisper.out 2>&1 && grep "ggml_vulkan: 0 = NVIDIA" whisper.out && grep "fellow Americans" whisper.out'
+ck ollama sh -c 'ollama run qwen3:1.7b "Reply with one word: ok" && ollama ps | grep "100% GPU"'
+ck mineru env MINERU_DEVICE_MODE=cuda mineru -p ~/dev/pdf-eval-corpus/pdfs/chart-04.pdf -o $D/mineru-out
+ck qmd ~/.local/bin/qmd-gpu-verify
+ck personaplex ~/dev/personaplex/venv/bin/python -c 'import torch; assert torch.cuda.is_available(); print(torch.cuda.get_device_name())'
+```
+
+Expected: every line of `summary.txt` ends `ok`. A check that fails at `noble` is a command to fix before the window,
+not a GPU fault. At a later stage, `diff ~/upgrade-26-04/smoke-<earlier>/summary.txt summary.txt` prints nothing, and a
+`FAIL` line's `<check>.log` holds the reason.
 
 ### Phase 0: prerequisites
 
@@ -500,15 +617,44 @@ hosts.
 git -C ~/dotfiles pull --ff-only
 ```
 
-0.2. A 24.04 desktop live USB is written and next to the server, and a keyboard and monitor can reach it (Q1, Q2).
+0.2. The live USB (Q2). The image stays on the NAS, so the stick can be made again without a download. The newest 24.04
+desktop image is 24.04.4 (checked 2026-12-07). Brett can reach the server's console (Q1).
+
+```bash
+I=/mnt/nas/backups/ubuntu-26-04/iso; mkdir -p $I && cd $I
+U=https://releases.ubuntu.com/24.04
+curl -fLO $U/ubuntu-24.04.4-desktop-amd64.iso -O $U/SHA256SUMS -O $U/SHA256SUMS.gpg
+gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys 843938DF228D22F7B3742BC0D94AA3F0EFE21092
+gpg --verify SHA256SUMS.gpg SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+lsblk -d -o NAME,TRAN,SIZE,MODEL
+sudo dd if=ubuntu-24.04.4-desktop-amd64.iso of=/dev/<stick> bs=4M conv=fsync status=progress
+```
+
+Expected: `gpg` reports a good signature from the Ubuntu CD Image Automatic Signing Key, and `sha256sum` prints `OK` for
+the image. `<stick>` is the one `lsblk` line whose `TRAN` is `usb`; `dd` overwrites it. Step 1.3 boots it.
 
 0.3. Agent work is wound down: `agent-slot list --output json` shows no slot mid-task that cannot be interrupted.
+
+0.4. The smoke list's ffmpeg (KTD13), in user space:
+
+```bash
+F=ffmpeg-n8.1.4-4-g49be4137df-linux64-gpl-8.1.tar.xz
+U=https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-06-12-40
+mkdir -p ~/upgrade-26-04/ffmpeg && cd ~/upgrade-26-04
+curl -fLO $U/$F -O $U/checksums.sha256
+grep "  $F\$" checksums.sha256 | sha256sum -c -
+tar -xf $F -C ffmpeg --strip-components=1
+ffmpeg/bin/ffmpeg -hide_banner -encoders | grep -c _nvenc
+```
+
+Expected: `OK`, then a count above 0.
 
 ### Phase 1: the day before
 
 Downtime: one reboot, about 5 minutes unreachable and 15 minutes until the slots are back.
 
-1.1. Record the baseline on disk, never in `/tmp`, which every boot empties. The copy of `/etc/apt` is what Phase 4
+1.1. Record the baseline on disk, never in `/tmp`, which every boot empties. The copy of `/etc/apt` is what Phase 5
 restores the third-party sources from (KTD9):
 
 ```bash
@@ -527,6 +673,8 @@ sudo docker ps --format '{{.Names}} {{.Image}} {{.Status}}' > docker.txt
 Expected: `gpu.txt` ends `all checks passed`. Measured 2026-12-06, the failed units were `nvidia-cdi-refresh.path`
 (system) and `box-bisync.service` (user), and the GitHub key exchange was `sntrup761x25519-sha512@openssh.com`.
 
+Then run the [GPU smoke list](#gpu-smoke-list) with `S=noble`.
+
 1.2. Turn on the GPU timers, linked but not enabled on the server:
 
 ```bash
@@ -535,19 +683,32 @@ systemctl --user list-timers nvidia-gpu-verify.timer nvidia-lts-watch.timer
 ```
 
 Expected: both timers list a next run. `nvidia-lts-watch.service` then fails at once with "NVIDIA 620-server-open
-620.70.06-0ubuntu0.24.04.1 is in noble-updates", as it would have since that release: the watch working, not a fault
-(Q4).
+620.70.06-0ubuntu0.24.04.1 is in noble-updates", as it would have since that release: the watch working, not a fault. It
+fails until Phase 4 retires it.
 
-1.3. Reboot rehearsal onto `6.8.0-151-generic`. Stopping the Rex server first lets it save the tab layout, which a
-shutdown's five-second limit does not:
+1.3. Reboot rehearsal onto `6.8.0-151-generic`, with the live USB tested on the way (Q2). Stopping the Rex server first
+lets it save the tab layout, which a shutdown's five-second limit does not:
 
 ```bash
 systemctl --user stop rex-server.service
 sudo systemctl reboot
 ```
 
-After it: `uname -r` prints `6.8.0-151-generic`, `nvidia-gpu-verify` passes, and the [Phase 3](#phase-3-verification)
-checks V4 to V6 match the baseline. Resume any slot with `agent-slot resume`.
+At the console, pick the stick from the firmware's one-time boot menu. In the live session, join the WiFi and open a
+terminal. `<nas>` is the host in the `What=` line of `config/systemd/system/mnt-nas.mount`:
+
+```bash
+sudo apt-get update && sudo apt-get install -y cifs-utils zstd
+sudo mkdir -p /mnt/nas && sudo mount -t cifs -o sec=none,vers=3.1.1 //<nas>/openclaw /mnt/nas
+ls /mnt/nas/backups/ubuntu-26-04/iso
+sudo reboot
+```
+
+Expected: the listing shows the image, and with the stick out the server boots from disk. Then `uname -r` prints
+`6.8.0-151-generic`, `nvidia-gpu-verify` passes, and these match the baseline in `~/upgrade-26-04/baseline`:
+`systemctl --failed --no-legend` and `systemctl --user --failed --no-legend` against `failed-system.txt` and
+`failed-user.txt`, `tailscale serve status` against `tailscale-serve.txt`, the `is-active` lines of V5, and
+`ls /mnt/nas`. The rest of Phase 3 checks 26.04 and does not apply yet. Resume any slot with `agent-slot resume`.
 
 1.4. Drop the older kernel and the stale headers. Simulate first; the `Remv` lines must name only these packages:
 
@@ -581,7 +742,7 @@ Expected: `Remv` names only the five packages in KTD3 (and the purged kernel no 
 module (`cat /sys/module/nvidia/version`); `openssh-server` to `1:10.2p1-*`. A newer 580 point release is fine. A
 different branch, or a missing `-server` package, means stop.
 
-1.6. Level-0 backup, online, about three hours (KTD5):
+1.6. Level-0 backup, online, about three hours, on the evening of Friday 2026-12-11 (KTD5):
 
 ```bash
 BK=/mnt/nas/backups/ubuntu-26-04; mkdir -p $BK
@@ -622,7 +783,9 @@ sudo tar --create --file=- --listed-incremental=/var/backups/ubuntu-26-04-level1
 zstd -t $BK/level1.tar.zst
 ```
 
-2.3. Upgrade, 60 to 90 minutes:
+2.3. Upgrade, 60 to 90 minutes. First open a second tmux window (`C-Space c`) with `sudo -i`, and leave it open until
+the reboot: the upgrade replaces `sudo` with sudo-rs partway through (KTD11), and the root shell keeps root at hand for
+G3 and the fix-ups if the new `sudo` refuses. `C-Space n` switches windows. Then, in the first window:
 
 ```bash
 sudo do-release-upgrade
@@ -646,11 +809,11 @@ Answer the upgrader as follows.
 2.4. Pre-reboot gate G3, every line must hold:
 
 ```bash
-sudo dpkg --audit                                   # prints nothing
-/usr/sbin/dkms status nvidia                        # installed for 7.0.0-48-generic and 6.8.0-151-generic
-ls /boot/vmlinuz-7.0.* /boot/initrd.img-7.0.*       # both present
-sudo netplan generate                               # exits 0
-sudo sshd -t                                        # exits 0
+sudo dpkg --audit                                   # prints nothing; else R4
+/usr/sbin/dkms status nvidia                        # installed for 7.0.0-48-generic and 6.8.0-151-generic; else R1
+ls /boot/vmlinuz-7.0.* /boot/initrd.img-7.0.*       # both present; else R4
+sudo netplan generate                               # exits 0; else R3
+sudo sshd -t                                        # exits 0; else R2
 ```
 
 2.5. Fix-ups before the reboot:
@@ -679,13 +842,14 @@ Compare each result with the Phase 1 baseline.
   - From the Mac, a new `ssh <server>` session works and `echo $LANG` prints `C.UTF-8`. Its `ssh -v` names the key
     exchange the Mac's OpenSSH negotiates; `mlkem768x25519-sha256` needs 9.9 or later on the Mac.
   - `grep -n AcceptEnv /etc/ssh/sshd_config` shows `AcceptEnv COLORTERM NO_COLOR`.
-- V3. GPU (R3, R4):
+- V3. GPU on 580 (R3, R12):
   - `nvidia-gpu-verify` passes every check. Expect `0ubuntu0.26.04.1` versions and DKMS builds for `7.0.0-48-generic`
     and `6.8.0-151-generic`.
   - `~/dotfiles/scripts/nvidia-deploy.sh --check` reports the guard deployed.
-  - `nvidia-lts-watch` exits 1 naming `620.70.06-0ubuntu0.26.04.1` in `resolute-updates` or `resolute-security`, as the
-    rehearsal's package lists show. That is the expected state, not a failure of the upgrade; the 620 move is Q4.
-  - `systemctl --user list-timers nvidia-gpu-verify.timer nvidia-lts-watch.timer` lists both.
+  - The [GPU smoke list](#gpu-smoke-list) with `S=580`, and `diff ~/upgrade-26-04/smoke-noble/summary.txt summary.txt`
+    prints nothing.
+  - `nvidia-lts-watch` exits 1 naming `620.70.06-0ubuntu0.26.04.1`, as it did on 24.04, until Phase 4 retires it.
+  - `systemctl --user list-timers nvidia-gpu-verify.timer` lists a next run.
 - V4. System config (R5, R6):
   - `systemctl is-active apparmor-playwright.service` prints `active`, and `sudo aa-status | grep playwright` lists both
     profiles.
@@ -699,7 +863,7 @@ Compare each result with the Phase 1 baseline.
   - `systemctl --user is-active rex-server.service qmd-serve.service caddy.service codex-proxy.service obsidian.service`
     and `systemctl is-active ollama.service` print `active`. Obsidian's Electron runs under the AppArmor profile whose
     conffile the upgrade replaces (KTD12); if it is not active, read `journalctl -k --grep apparmor` first.
-  - Docker's containers are checked in Phase 4.1, after Docker's own `resolute` build is installed.
+  - Docker's containers are checked in Phase 5.1, after Docker's own `resolute` build is installed.
   - Rex.app on the Mac connects and shows the restored tabs.
   - `agent-slot doctor --output json` reports `ok`; `agent-slot resume` brings back each slot that was live.
   - `~/.local/bin/qmd-gpu-verify` passes, and a `qmd query` returns results.
@@ -716,9 +880,59 @@ Compare each result with the Phase 1 baseline.
 - V7. The repo on 26.04 (R9): from `~/dotfiles`, `scripts/run-tests --all` passes, run in the background, and
   `scripts/run-tests --perf-only` passes.
 
-### Phase 4: after the window
+### Phase 4: the 620 move
 
-4.1. Re-enable the third-party sources from the Phase 1 copy (KTD9). Copying a baseline file back undoes both of the
+Downtime: about 45 minutes more for the GPU services, with one reboot. Start only once Phase 3 has passed, the smoke
+list included (KTD2). The steps are Procedure E of the GPU runbook with `B=620`.
+
+4.1. Check the candidate and simulate:
+
+```bash
+B=620
+P="nvidia-headless-$B-server-open libnvidia-gl-$B-server libnvidia-encode-$B-server libnvidia-decode-$B-server nvidia-utils-$B-server"
+apt-cache policy nvidia-headless-$B-server-open | grep -E 'Candidate|resolute'
+apt-get install -s ${=P} | grep -E '^(Inst|Remv)|upgraded'
+```
+
+Expected: the candidate is `620.70.06-0ubuntu0.26.04.1` or a later 620 from `resolute-updates` or `resolute-security`;
+`Remv` names only 580 `-server` packages, and no package without `-server` appears under `Inst`. Anything else: stop,
+and the server stays on 580.
+
+4.2. Install without restarting services, then confirm DKMS built 620 for both kernels:
+
+```bash
+sudo NEEDRESTART_MODE=l apt-get install -y ${=P}
+/usr/sbin/dkms status nvidia
+nvidia-gpu-verify
+```
+
+Expected: DKMS lists 620 `installed` for `7.0.0-48-generic` and `6.8.0-151-generic`. `nvidia-gpu-verify` reports the
+pending reboot; run any `next:` line it prints for a 580 package left behind (GPU runbook A.5). A failed build: R6.
+
+4.3. Reboot onto 620, rebuild qmd's bindings, and run the smoke list again:
+
+```bash
+sudo systemctl reboot
+nvidia-gpu-verify
+~/dotfiles/scripts/qmd-llama-rebuild.sh && systemctl --user restart qmd-serve.service
+```
+
+Then the [GPU smoke list](#gpu-smoke-list) with `S=620`, and `diff ~/upgrade-26-04/smoke-580/summary.txt summary.txt`
+prints nothing. A difference: R6.
+
+4.4. Retire the watch's timer, and confirm the guard still refuses the non-server build of the new branch:
+
+```bash
+systemctl --user disable --now nvidia-lts-watch.timer
+systemctl --user reset-failed nvidia-lts-watch.service
+apt-cache policy libnvidia-encode-620 | grep Candidate
+```
+
+Expected: `Candidate: (none)`. U9 removes the watch from the repo in PR 2.
+
+### Phase 5: after the window
+
+5.1. Re-enable the third-party sources from the Phase 1 copy (KTD9). Copying a baseline file back undoes both of the
 upgrader's changes: it drops `Enabled: no` from a `.sources` file and recreates a deleted `.list` file. Docker and
 Tailscale move to `resolute` on the way; the CUDA list stays out.
 
@@ -748,9 +962,9 @@ sudo docker ps --format '{{.Names}}' | sort | diff <(cut -d' ' -f1 ~/upgrade-26-
 
 `~/upgrade-26-04/after/` keeps the upgrader's leftovers, the disabled CUDA list among them, for the CUDA follow-up.
 
-4.2. Start the stopped timers if a unit did not start at boot (`systemctl --user start <unit>.timer`), and resume slots.
+5.2. Start the stopped timers if a unit did not start at boot (`systemctl --user start <unit>.timer`), and resume slots.
 
-4.3. Open PR 2 (U7). After a week on 26.04, run the follow-ups under
+5.3. Open PR 2 (U7, U9). After a week on 26.04, run the follow-ups under
 [Deferred to Follow-Up Work](#deferred-to-follow-up-work).
 
 ### Rollback and recovery
@@ -778,16 +992,16 @@ is fixed forward on 26.04.
   kernel's WiFi driver is at fault, boot 6.8.0-151 as in R1.
 - R4 Upgrade stopped partway. `sudo dpkg --configure -a`, `sudo apt-get -f install`, then `sudo apt-get dist-upgrade`;
   the upgrader's logs are in `/var/log/dist-upgrade/`. No reboot until `dpkg --audit` is empty.
-- R5 Full restore, about four to five hours. Boot the live USB, join the WiFi, mount the NAS share, and open a root
-  shell, then:
+- R5 Full restore, about four to five hours. Boot the live USB, join the WiFi, install `cifs-utils` and `zstd` and mount
+  the share as step 1.3 does, and open a root shell (`sudo -i`), then:
 
 ```bash
 vgchange -ay ubuntu-vg
 mkfs.ext4 -F /dev/ubuntu-vg/ubuntu-lv && mount /dev/ubuntu-vg/ubuntu-lv /mnt/t
 mkfs.ext4 -F -U <uuid of /boot from the backup's /etc/fstab> /dev/nvme0n1p2
 mkdir -p /mnt/t/boot && mount /dev/nvme0n1p2 /mnt/t/boot && mkdir -p /mnt/t/boot/efi && mount /dev/nvme0n1p1 /mnt/t/boot/efi
-zstd -dc <share>/backups/ubuntu-26-04/level0.tar.zst | tar --listed-incremental=/dev/null -xpf - --numeric-owner --acls --xattrs -C /mnt/t
-zstd -dc <share>/backups/ubuntu-26-04/level1.tar.zst | tar --listed-incremental=/dev/null -xpf - --numeric-owner --acls --xattrs -C /mnt/t
+zstd -dc /mnt/nas/backups/ubuntu-26-04/level0.tar.zst | tar --listed-incremental=/dev/null -xpf - --numeric-owner --acls --xattrs -C /mnt/t
+zstd -dc /mnt/nas/backups/ubuntu-26-04/level1.tar.zst | tar --listed-incremental=/dev/null -xpf - --numeric-owner --acls --xattrs -C /mnt/t
 for d in dev proc sys run; do mount --rbind /$d /mnt/t/$d; done
 chroot /mnt/t sh -c 'grub-install /dev/nvme0n1 && update-grub && update-initramfs -u -k all'
 ```
@@ -795,14 +1009,20 @@ chroot /mnt/t sh -c 'grub-install /dev/nvme0n1 && update-grub && update-initramf
 `/etc/fstab` names the root LV by its LVM UUID, which `mkfs` does not change, and `/boot` by its file-system UUID, which
 `mkfs -U` restores. The EFI partition is extracted over in place, not reformatted.
 
+- R6 The 620 move. A step of Phase 4 fails, or a smoke line that passed on 580 fails on 620: run Phase 4.1 to 4.3 with
+  `B=580`, whose packages stay in `resolute-updates` at `580.196.07-0ubuntu0.26.04.1`; their expectations then read with
+  the branches swapped. Run the smoke list with `S=580-back` and compare it with `smoke-580`. If DKMS cannot build 580
+  either, install the prebuilt 580 module as in R1. The release upgrade stands either way.
+
 ### Downtime
 
-| Phase                      | Wall clock           | Unreachable             | Services down                             |
-| -------------------------- | -------------------- | ----------------------- | ----------------------------------------- |
-| Phase 1, reboot rehearsal  | 15 min               | about 5 min             | slots and Rex, 15 min                     |
-| Phase 1, level-0 backup    | about 3 h, overnight | none                    | none                                      |
-| Phase 2 and 3, the window  | about 2.5 h          | about 5 min, the reboot | slots, Rex, qmd, ollama: the whole window |
-| R5 full restore, if needed | 4 to 5 h             | throughout              | everything                                |
+| Phase                                       | Wall clock           | Unreachable             | Services down                             |
+| ------------------------------------------- | -------------------- | ----------------------- | ----------------------------------------- |
+| Phase 1, reboot rehearsal and live USB test | 30 min               | about 20 min            | slots and Rex, 30 min                     |
+| Phase 1, level-0 backup                     | about 3 h, overnight | none                    | none                                      |
+| Phase 2 and 3, the window                   | about 2.5 h          | about 5 min, the reboot | slots, Rex, qmd, ollama: the whole window |
+| Phase 4, the 620 move                       | about 45 min         | about 5 min, the reboot | ollama, qmd, and the other GPU consumers  |
+| R5 full restore, if needed                  | 4 to 5 h             | throughout              | everything                                |
 
 ---
 
@@ -812,9 +1032,9 @@ chroot /mnt/t sh -c 'grub-install /dev/nvme0n1 && update-grub && update-initramf
 | ---------------------- | ---------------------------------------------------------------------------------- | ------------------ |
 | PR 1 suites            | `scripts/run-tests tests/playwright-browsers-*.bats tests/tmp-on-disk-deploy.bats` | slot, `pre-commit` |
 | Full mirror            | `pre-push` (ShellCheck, actionlint, bats, core-env guard)                          | slot               |
-| CI                     | the `shellcheck` and `bats` jobs, on `ubuntu-26.04` runners                        | PR 1, PR 2         |
+| CI                     | the `shellcheck` and `bats` jobs, on `ubuntu-latest`, which is the 26.04 image     | PR 1, PR 2         |
 | Host before the window | Phase 1 gates                                                                      | server, Brett      |
-| Host after the window  | Phase 3, V1 to V7                                                                  | server, Brett      |
+| Host after the window  | Phase 3, V1 to V7, and Phase 4 with the smoke list at `S=620`                      | server, Brett      |
 
 ## Definition of Done
 
@@ -823,22 +1043,267 @@ chroot /mnt/t sh -c 'grub-install /dev/nvme0n1 && update-grub && update-initramf
 - The server runs 26.04.1 and Phase 3 passes, with every remaining failure present in the Phase 1 baseline.
 - `ssh -v -T git@github.com` from the server negotiates `mlkem768x25519-sha256`.
 - The third-party sources are re-enabled, and nothing they hold was removed.
-- PR 2 is open with U7.
+- The server runs 620, `smoke-620/summary.txt` matches `smoke-580/summary.txt`, and the `nvidia-lts-watch` timer is
+  disabled.
+- PR 2 is open with U7 and U9.
 - `~/upgrade-26-04/aptsim` is deleted; the baseline and the backups are kept until the follow-ups are done.
 
-## Open Questions
+## Decisions by Brett
 
-- Q1. Can Brett reach the server's console during Phase 1's reboot and the window? If not, build the remote GRUB
-  fallback listed under "Considered and not built" before the window.
-- Q2. Is there a 24.04 live USB, and is the NAS reachable from it over WiFi? Without one, the full restore (R5) waits on
-  making one.
-- Q3. Which day for the window, with the level-0 backup the evening before?
-- Q4. When does the server move to the 620-server driver? `resolute-updates` and `resolute-security` already carry
-  `620.70.06-0ubuntu0.26.04.1`, so `nvidia-lts-watch` fails from the first boot on 26.04. Recommendation: after a week
-  settled on 26.04 with 580 (KTD2), as its own window under Procedure E of the GPU runbook, so a GPU fault is never
-  confounded with the release upgrade.
+Answered 2026-12-07 through the coordinating session.
+
+- Q1. Console: Brett can reach the server's screen and keyboard, so a failed boot falls back at the console (R1, R3),
+  and the remote GRUB fallback stays under "Considered and not built".
+- Q2. Live USB: one is made before the window, tested reaching the NAS over WiFi, and its image kept on the NAS (Phase
+  0.2, step 1.3).
+- Q3. Window: Saturday 2026-12-12, with Phase 1 and the level-0 backup on Friday 2026-12-11; PR 1 is merged and pulled
+  before then.
+- Q4. NVIDIA: the move to 620 runs in the same window, after the release upgrade has passed its checks on 580, with the
+  GPU smoke list before and after (KTD2, KTD13, Phase 4). The prebuilt 580 module stays the rollback for a failed build.
+
+## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
+
+DX POLISH, one round. The slot runs unattended, so each review question was answered from evidence on the server and in
+the repo, and recorded here; Brett's own answers (Q1 to Q4) came through the coordinating session.
+
+### Developer persona
+
+```text
+TARGET DEVELOPER PERSONA
+========================
+Who:       Brett, the operator, at a terminal on the Linux server over SSH, in tmux; second reader, the agent that
+           builds PR 1 (U1, U2) without root
+Context:   one Friday of preparation and one Saturday window, with the GPU services and the agent slots down
+Tolerance: stops at the first step whose result differs from the plan; will not improvise root commands mid-window
+Expects:   copy-paste commands for zsh, the expected output beside each, and the way back for every failure
+```
+
+### Developer perspective
+
+I open the plan on Friday morning and jump to the Runbook. Phase 0 tells me to merge PR 1, make the live USB, and fetch
+an ffmpeg I did not know I needed; each has a command and an `Expected:` line, so I can tell whether it worked. The
+baseline in 1.1 runs in a minute, and the smoke list at `S=noble` shows me every GPU path passing before anything
+changes. On the rehearsal reboot I boot the stick, mount the NAS, and see the image listed, so I trust R5 if it comes to
+that. Saturday, the upgrader's prompts match the answer table. Before the reboot, G3 tells me which rollback entry each
+failed line leads to. After it, the smoke list on 580 diffs clean against Friday's, and only then do I start the 620
+move, whose own smoke run diffs against 580. What would still slow me down: the window is long (about four hours of
+downtime for the GPU services), and nothing makes that shorter.
+
+### Competitive DX benchmark
+
+| Tool                                          | Start to result                                  | Time and evidence     | DX choice                                    | Source                                                                                               |
+| --------------------------------------------- | ------------------------------------------------ | --------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Ubuntu's release-upgrade guide                | backup to upgraded server                        | not stated [reported] | one command, prompts answered live           | [Ubuntu upgrade docs](https://documentation.ubuntu.com/server/how-to/software/upgrade-your-release/) |
+| This plan's earlier GPU runbook (Procedure E) | branch change to verified driver                 | ~30 min [estimated]   | simulate, install, reboot, one check command | `docs/runbooks/headless-gpu-server-nvidia-driver.md`                                                 |
+| This runbook                                  | opening the runbook to a verified 24.04 baseline | ~20 min [estimated]   | every step paired with its expected result   | this plan                                                                                            |
+
+The comparison is of DX choices, not times: Ubuntu's guide states no duration, and neither number here is measured.
+
+### Magical moment
+
+`ssh -v -T git@github.com 2>&1 | grep 'kex: algorithm'` printing `mlkem768x25519-sha256` (V2): the objective, visible in
+one line. The vehicle is the existing V2 check; nothing new is built for it.
+
+### Developer journey
+
+| Stage       | Developer does                                   | Friction points                                               | Status |
+| ----------- | ------------------------------------------------ | ------------------------------------------------------------- | ------ |
+| Discover    | opens the plan, jumps to the Runbook             | none                                                          | ok     |
+| Install     | Phase 0: PR 1 pulled, live USB, ffmpeg           | no live USB step, no NVENC-capable ffmpeg on the host         | fixed  |
+| Hello world | 1.1 baseline and the smoke list at `S=noble`     | no GPU smoke list to prove the paths before the window        | fixed  |
+| Real usage  | Phases 2 to 4                                    | 1.3 pointed at 26.04-only checks; the sudo swap mid-window    | fixed  |
+| Debug       | G3, Phase 3, rollback R1 to R6                   | G3 lines did not name their rollback; R5 had no mount command | fixed  |
+| Upgrade     | Phase 5 restores sources; PR 2 retires the watch | none                                                          | ok     |
+
+### First-time developer confusion report
+
+```text
+FIRST-TIME DEVELOPER REPORT
+============================
+Persona: Brett, operator at the Linux server
+Attempting: the Phase 1 rehearsal and the window
+
+CONFUSION LOG:
+T+0:00  1.3 says "V4 to V6 match the baseline". V4 wants /tmp on ext4 with the mask, V6 wants glibc 2.43 and
+        sudo-rs: none can hold on 24.04. [fixed: 1.3 names the checks that apply]
+T+0:20  R5 says "mount the NAS share" from a live USB that has no mount unit and maybe no cifs-utils.
+        [fixed: 1.3 and R5 give the install and mount commands, tested on the rehearsal reboot]
+T+3:10  G3's `dkms status` lacks 7.0. "Stop at that step", but stop and do what? [fixed: each G3 line names R1 to R4]
+T+3:15  `sudo` is now sudo-rs, swapped in mid-upgrade. If it refuses, G3 and the fix-ups have no root.
+        [fixed: a root shell held open in a second tmux window from 2.3 to the reboot]
+T+4:00  "NVENC through ffmpeg": Homebrew's ffmpeg has 0 nvenc encoders. [fixed: a checksummed BtbN 8.1 build in 0.4]
+```
+
+### Decision ledger
+
+| #  | Source and evidence                                                               | Was                                | Now                                                                        | Approval                      |
+| -- | --------------------------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------- | ----------------------------- |
+| D1 | plan content: a runbook plus two scripts                                          | none                               | product type: CLI and docs                                                 | evidence, unattended          |
+| D2 | brief: "Every sudo step is Brett's, written as a runbook"                         | none                               | persona: the operator; the PR 1 agent second                               | evidence, unattended          |
+| D3 | brief fixes scope; a reviewer suggestion goes under Not in scope                  | none                               | mode: DX POLISH                                                            | evidence, unattended          |
+| D4 | a release upgrade has no two-minute path                                          | none                               | clock: runbook opened to verified baseline; target: current trajectory     | evidence, unattended          |
+| D5 | V2 already prints the objective                                                   | V2                                 | magical moment: V2, unchanged                                              | evidence, unattended          |
+| F1 | V4's `/tmp` line and V6's glibc, sudo-rs, and WebKit lines only hold on 26.04     | 1.3: "V4 to V6 match the baseline" | 1.3 names the baseline checks that apply on 24.04                          | factual correction            |
+| F2 | stop conditions without a next step                                               | G3 lines: expected result only     | each G3 line names its rollback entry                                      | routine, rollback in brief    |
+| F3 | `sudo` becomes sudo-rs during 2.3 (KTD11); `/etc/sudoers.d` holds only its README | none                               | a `sudo -i` shell in a second tmux window (`C-Space c`) until the reboot   | routine, rollback in brief    |
+| F4 | `/mnt/nas` is CIFS, `sec=none` (measured); the live session has no mount unit     | R5: "mount the NAS share"          | install and mount commands, tested in 1.3                                  | routine, Q2 asks for the test |
+| F5 | `sysctl-deploy.sh` exits 0, 1, 2 with `FATAL:`/`NOTE:` lines                      | U2: drift exit 1 only              | U2 states the full exit and message contract, with two more test scenarios | routine, error contract       |
+| F6 | Playwright falls back to the 24.04 build                                          | U1: other hosts take 24.04         | a missing os-release is named and tested                                   | routine                       |
+| F7 | workflows run `ubuntu-latest`, the 26.04 image (solutions doc)                    | "`ubuntu-26.04` runners"           | "`ubuntu-latest`, which is the 26.04 image"                                | factual correction            |
+| F8 | the whisper smoke's one alternation grep passes on either line                    | one alternation grep               | two greps, Vulkan device and transcript both required                      | correctness fix               |
+| B1 | Brett, Q1 to Q4 (2026-12-07)                                                      | open questions                     | Decisions by Brett; Phase 4; smoke list (KTD13); live USB steps            | Brett                         |
+
+### Passes
+
+| Pass              | Before | After | Evidence and change                                                                                      |
+| ----------------- | ------ | ----- | -------------------------------------------------------------------------------------------------------- |
+| 1 Getting started | 6      | 8     | Phase 0 gains the live USB and ffmpeg steps; the smoke list at `S=noble` proves the GPU paths on day one |
+| 2 CLI design      | 7      | 8     | `tmp-on-disk-deploy.sh` mirrors `sysctl-deploy.sh` (`--check`, `--dest`); no new flags                   |
+| 3 Error messages  | 5      | 8     | G3 lines name their rollback; U2's exit and message contract; every smoke `FAIL` keeps a `<check>.log`   |
+| 4 Documentation   | 7      | 8     | each step keeps an `Expected:` line; 1.3 and R5 gain the commands they lacked                            |
+| 5 Upgrade path    | 7      | 8     | staged 580 then 620 with a diffable smoke at each stage; R6 for the branch                               |
+| 6 Dev environment | 7      | 8     | U1 and U2 test through seams (os-release path, `--dest`, `stub_uname`); CI wording corrected             |
+| 7 Community       | 3      | 3     | a private operator runbook; nothing in scope to add                                                      |
+| 8 DX measurement  | 5      | 7     | `summary.txt` per stage turns each comparison into one `diff`; the upgrader's logs time the phases       |
+
+### Error path matrix (agent-ready-v1)
+
+```text
+Path                                   | Class      | what | fix  | recovery | code | context | trace | redaction | channel | Cap
+tmp-on-disk-deploy --check, no mask    | drift      | pass | pass | pass     | pass | pass    | N/A   | pass      | pass    | -
+tmp-on-disk-deploy, run without root   | pre-flight | pass | pass | pass     | pass | N/A     | N/A   | pass      | pass    | -
+playwright pin missing the 26.04 hash  | validation | pass | pass | N/A      | pass | pass    | N/A   | pass      | pass    | -
+do-release-upgrade stops partway       | unexpected | pass | pass | pass     | N/A  | pass    | pass  | pass      | pass    | -
+```
+
+`code` for the two script paths is the exit status with a `FATAL:` line, as in `sysctl-deploy.sh`; the pin path keeps
+its existing `pin-incomplete` reason. The upgrader's trace is `/var/log/dist-upgrade/`, which R4 names. Fixed in this
+review: before, G3 named no recovery for a failed line (CAP6:G3:recovery) and U2 named no exit contract
+(CAP6:tmp-on-disk-deploy:code).
+
+### Outside voice
+
+Disabled by configuration (`codex_reviews` is `disabled`), so this review is native only; the disabled state is logged.
+
+### NOT in scope
+
+- A JSON mode for `tmp-on-disk-deploy.sh`: no caller branches on its failures; `sysctl-deploy.sh` has none either.
+- A timing log for each phase: `/var/log/dist-upgrade/` and the backup files' times give the durations the fleet runbook
+  will want.
+- Shortening the window: the 620 move runs in it by Brett's choice (Q4).
+
+### What already exists
+
+- `scripts/sysctl-deploy.sh` and its suite: the shape for U2.
+- `pw_mac_webkit` in `scripts/playwright-browsers/lib/plan.sh`: the per-release WebKit choice U1 extends to Linux.
+- Procedure E of the GPU runbook: Phase 4 runs it unchanged, with `B=620`, and R6 with `B=580`.
+- `nvidia-gpu-verify`, `qmd-gpu-verify`, and `qmd-llama-rebuild.sh`: the smoke list calls them rather than repeating
+  their checks.
+
+### TODOS.md updates
+
+None. The repo keeps no tracked TODO file, and the follow-ups live under "Deferred to Follow-Up Work".
+
+### DX implementation checklist
+
+```text
+DX IMPLEMENTATION CHECKLIST
+============================
+[x] Time to a verified baseline about 20 min (current trajectory, D4)
+[x] Every step has one copy-paste block for zsh
+[x] Every step states its expected result
+[x] Magical moment delivered via V2
+[x] Every new error path meets the agent-ready error contract (Pass 3)
+[x] Script flags match sysctl-deploy.sh
+[x] Works in CI without special configuration (seams, not the runner's /etc/os-release)
+[x] Upgrade path: staged, diffable, with rollback per failure class
+[ ] Not applicable: free tier, community channel, search, changelog, TypeScript types
+```
+
+### Implementation tasks (DX review)
+
+- [ ] **U26-T1 (P1, human: ~1h / CC: ~10min)** — `tmp-on-disk-deploy.sh` — exit and message contract from
+  `sysctl-deploy.sh`
+  - Surfaced by: Pass 3, F5.
+  - Files: `scripts/tmp-on-disk-deploy.sh`, `tests/tmp-on-disk-deploy.bats`
+  - Verify: `scripts/run-tests tests/tmp-on-disk-deploy.bats`
+- [ ] **U26-T2 (P2, human: ~30min / CC: ~5min)** — Playwright browser set — a missing os-release takes the 24.04 archive
+  - Surfaced by: Pass 6, F6.
+  - Files: `scripts/playwright-browsers/lib/plan.sh`, `tests/playwright-browsers-deploy.bats`
+  - Verify: `scripts/run-tests tests/playwright-browsers-deploy.bats`
+
+The tasks listed earlier on `dev` belong to other plans and are carried forward unchanged.
+
+### Unresolved decisions
+
+None.
+
+## DX Review Scorecard
+
+```text
++====================================================================+
+|              DX PLAN REVIEW — SCORECARD                            |
++====================================================================+
+| Dimension            | Score  | Prior  | Trend  |
+|----------------------|--------|--------|--------|
+| Getting Started      |  8/10  |  6/10  |   ↑    |
+| API/CLI/SDK          |  8/10  |  7/10  |   ↑    |
+| Error Messages       |  8/10  |  5/10  |   ↑    |
+| Documentation        |  8/10  |  7/10  |   ↑    |
+| Upgrade Path         |  8/10  |  7/10  |   ↑    |
+| Dev Environment      |  8/10  |  7/10  |   ↑    |
+| Community            |  3/10  |  3/10  |   =    |
+| DX Measurement       |  7/10  |  5/10  |   ↑    |
++--------------------------------------------------------------------+
+| TTHW                 | ~20 min to a verified baseline [estimated]  |
+| Competitive Rank     | current trajectory (D4)                     |
+| Magical Moment       | designed via V2                             |
+| Product Type         | CLI and docs                                |
+| Mode                 | POLISH                                      |
+| Overall DX           |  8/10  |  6/10  |   ↑    |
++====================================================================+
+| DX PRINCIPLE COVERAGE                                              |
+| Zero Friction                | covered                             |
+| Learn by Doing               | covered (smoke list on 24.04 first) |
+| Fight Uncertainty            | covered (G3 and R1 to R6)           |
+| Opinionated + Escape Hatches | covered (root shell, R6)            |
+| Code in Context              | covered                             |
+| Magical Moments              | covered (V2)                        |
+| Agents Are Users             | covered (U2 contract, seams)        |
++====================================================================+
+```
+
+Community stays at 3: a private operator runbook has no community surface, and none is in scope. Every other dimension
+is at 7 or above.
+
+Unresolved decisions: none.
 
 ## Review log
 
 - 2026-12-06 23:50 CST: plan written.
 - 2026-12-07 00:00 CST: `/plan-devex-review` started.
+- 2026-12-07 00:15 CST: `/plan-devex-review` ended (DX POLISH, native only; the outside voice is disabled by
+  configuration): score 6/10 to 8/10, 0 unresolved. Brett's answers to Q1 to Q4 arrived during it and are in the plan:
+  the window is Saturday 2026-12-12; a live USB is made, tested against the NAS on the rehearsal reboot, and its image
+  kept on the NAS; and the 620 move runs in the same window after the release is verified on 580, with a GPU smoke list
+  (KTD13) on 24.04, on 580, and on 620 (Phase 4, R6, U8, U9). Review fixes: step 1.3 names the checks that hold on
+  24.04; each G3 line names its rollback; a root shell covers the sudo-rs swap; R5 gains the NAS mount commands; U2
+  states its exit and message contract; U1 names the missing-os-release case; the CI wording names `ubuntu-latest`.
+  Ledger in the DX appendix.
+
+## GSTACK REVIEW REPORT
+
+| Review         | Trigger               | Why                             | Runs | Status   | Findings                                               |
+| -------------- | --------------------- | ------------------------------- | ---- | -------- | ------------------------------------------------------ |
+| CEO Review     | `/plan-ceo-review`    | Scope & strategy                | 0    | not run  | not in the brief                                       |
+| Outside Review | codex, plan review    | Independent 2nd opinion         | 0    | disabled | `codex_reviews` is set to disabled                     |
+| Eng Review     | `/plan-eng-review`    | Architecture & tests (required) | 0    | pending  | runs next, per the brief                               |
+| Design Review  | `/plan-design-review` | UI/UX gaps                      | 0    | not run  | no UI                                                  |
+| DX Review      | `/plan-devex-review`  | Developer experience gaps       | 1    | clean    | score: 6/10 → 8/10, TTHW: ~20 min → current trajectory |
+
+Rows count this plan's runs only; the review log's earlier `dev` rows belong to other plans.
+
+- **OUTSIDE COVERAGE:** codex, plan-review phase: disabled by configuration; no outside review ran.
+- **VERDICT:** DX CLEARED. Eng review required.
+
+NO UNRESOLVED DECISIONS
