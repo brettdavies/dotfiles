@@ -92,6 +92,8 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 @test "an rm in a command substitution, quoted or not, is denied" {
   assert_rebuilt 'echo "$(rm -v x)" `rm y`' 'echo "$(trash x)" `trash y`'
   assert_rebuilt 'x=$(rm -v a)' 'x=$(trash a)'
+  decide 'echo `\`rm x\``'
+  [ "$DECISION" = DENY ]
 }
 
 @test "an rm behind a wrapper is denied, and the wrapper stays" {
@@ -300,6 +302,8 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   [ "$DECISION" = DENY ]
   decide "printf 'rm -f %s\n' x | bash"
   [ "$DECISION" = DENY ]
+  decide "echo - 'rm x' | bash"
+  [ "$DECISION" = DENY ]
 }
 
 @test "a cat, echo or printf whose name is a glob is denied, to be edited by hand" {
@@ -316,7 +320,7 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 @test "an rm printf builds, piped into a shell however it is named, is denied" {
   local c
   for c in "printf '%s%s x' r m | /bin/sh" "printf '%s%s x' r m | /bin/bas[h]" "printf '%s%s x' r m | nohup bash" \
-    "printf '%s%s x' r m | /usr/bin/sud[o] bash"; do
+    "printf '%s%s x' r m | /usr/bin/sud[o] bash" "printf '%s%s x' r m 2>&1 | bash" "printf '%s%s x;' r m | bash"; do
     decide "$c"
     echo "$c: decision=$DECISION text=$TEXT"
     [ "$DECISION" = DENY ]
@@ -479,7 +483,9 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 
 @test "a command word a substitution splits can make rm or a walked name, so it is denied" {
   local c
-  for c in 'r$(:)m x' 'sud$(:)o rm x' 'r`:`m x'; do
+  for c in 'r$(:)m x' 'sud$(:)o rm x' 'r`:`m x' 'r$(echo $(:))m x' 's$(echo $(:))udo rm x' '$(echo "$(:)rm") x' \
+    'echo "$(:)rm x" | bash' 'bash <(echo "$(:)rm x")' 'bash <<<"$(:)rm x"' 'r`echo \`:\``m x' 'sud`echo \`:\``o rm x' \
+    'r$(echo - m) x' 'r$(echo -n - m) x'; do
     decide "$c"
     echo "$c: decision=$DECISION text=$TEXT"
     [ "$DECISION" = DENY ]

@@ -134,10 +134,11 @@ readonly -a WALKED=(builtin noglob busybox nohup setsid coproc flock command exe
 readonly QJ="('|\\\\\"|\\\\\\\\)" QC="[\"'\\\\]"
 # An escape, in hex or octal, that spells one of the characters of rm and
 # -delete; a printf whose output a substitution or any piped command reads,
-# since the text cannot show whether that command is a shell; and a find with
-# a substitution in it.
+# since the text cannot show whether that command is a shell, with the span to
+# the pipe crossing ; and &, which a quoted format or a 2>&1 can hold; and a
+# find with a substitution in it.
 readonly ESCAPE='\\+([xuU]0*(7[24]|6[45cCdD]|2[dD])|0{0,2}(1(4[45]|5[45]|6[24])|55))'
-readonly PRINTF_RUN='(\$\(|`|<\()[[:space:]]*printf|printf[^|;&]*\|'
+readonly PRINTF_RUN='(\$\(|`|<\()[[:space:]]*printf|printf[^|]*\|'
 readonly FIND_SUBST='find[^|;&]*(\$\(|`)'
 
 # Whether text $1, whose quotes and backslashes match $2, can run a deletion
@@ -308,7 +309,14 @@ function cmd_start(p, st,   k, c) {
 # end in a ) that closes no (, so the body does not end there.
 function body(open,   st, j, d, ch, cs, win, pat, pd, ps) {
   val = val "\001"
-  if (open == "`") { st = i + 1; j = index(substr(s, st), "`"); i = j ? st + j - 1 : n + 1 }
+  if (open == "`") {
+    st = i + 1
+    for (i = st; i <= n; i++) {
+      ch = substr(s, i, 1)
+      if (ch == "\\") { i++; continue }
+      if (ch == "`") break
+    }
+  }
   else {
     st = i + 2; d = 1
     for (i = st; i <= n; i++) {
@@ -332,7 +340,17 @@ function body(open,   st, j, d, ch, cs, win, pat, pd, ps) {
     }
   }
   if (i > n) lost(st)
-  emit("X", st, i, substr(s, st, i - st))
+  emit("X", st, i, open == "`" ? unescape_bq(substr(s, st, i - st)) : substr(s, st, i - st))
+}
+# Reads backtick body b as the shell runs it: a backslash before $, ` or \ is
+# removed, so an escaped backtick opens a substitution nested in it.
+function unescape_bq(b,   k, c, v) {
+  while ((k = index(b, "\\"))) {
+    c = substr(b, k + 1, 1)
+    v = v substr(b, 1, k - 1) (c == "`" || c == "$" || c == "\\" ? c : "\\" c)
+    b = substr(b, k + 2)
+  }
+  return v b
 }
 # Splits s from p at every character that can end or open a command, and emits
 # a Z token for each piece that starts with rm or git rm.
@@ -469,10 +487,13 @@ OPTL=() OPTV=()
 RAW_AT=" "
 
 # Queues text $1, found at offset $2 of the text being scanned, with context $3.
+# A \001, where a substitution's output went in a word's value, becomes
+# UNKNOWN, and the text is then no slice of CMD.
 queue() {
   local text=${1//$'\002'/$'\n'} base=-1
   text=${text//$'\003'/$'\t'}
   if ((BASE >= 0 && $2 >= 0)); then base=$((BASE + $2)); fi
+  if [[ $text == *$'\001'* ]]; then text=${text//$'\001'/$UNKNOWN} base=-1; fi
   QT+=("$text") QB+=("$base") QX+=("$3")
 }
 
@@ -589,15 +610,17 @@ pop_command() {
 # heredoc body starts and ends. A case pattern, a `)` that closes no group,
 # and a function's name are no command.
 tokenize() {
-  local k t from=${T_FROM[$1]} len=$((T_TO[$1] - T_FROM[$1])) open=0 at_start=1 depth=0 pipe=-1 incase=0 pat=0 ps=0 want=0
+  local k t from=${T_FROM[$1]} len=$((T_TO[$1] - T_FROM[$1])) open=0 at_start=1 depth=0 pipe=-1 incase=0 pat=0 ps=0 want=0 xat
   K=("${TK[@]:from:len}") S=("${TS[@]:from:len}") E=("${TE[@]:from:len}") V=("${TV[@]:from:len}")
   CF=() CL=() PF=() HS=() HE=() XQ=()
   for ((t = 0; t < ${#K[@]}; t++)); do
     k=${K[t]}
     case $k in
       X)
-        XQ[t]=${#QT[@]}
-        queue "${V[t]}" "${S[t]}" "$CTX"
+        XQ[t]=${#QT[@]} xat=${S[t]}
+        # A backtick body the tokenizer unescaped is no longer a slice of TX.
+        if ((${#V[t]} != E[t] - S[t])); then xat=-1; fi
+        queue "${V[t]}" "$xat" "$CTX"
         continue
         ;;
       Z)
@@ -1129,6 +1152,10 @@ static_out() {
       for ((k = 1; k < ${#w[@]}; k++)); do
         if [[ ! ${w[k]} =~ ^-[neE]+$ ]]; then break; fi
       done
+      # zsh's echo ends its options at a lone - and does not print it. bash
+      # prints it, which adds only a leading - that resolve() walks past, so
+      # zsh's output is the one read.
+      if [[ ${w[k]:-} == - ]]; then k=$((k + 1)); fi
       local IFS=' '
       printf -v OUT '%b\n' "${w[*]:k}"
       ;;
