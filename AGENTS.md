@@ -130,6 +130,23 @@ changes nothing. `tests/sysctl-deploy.bats` drives the copy through `--dest DIR`
 
 To add a setting, drop a file in `config/sysctl.d/`, run `sudo scripts/sysctl-deploy.sh`, and do not add it to `stow/`.
 
+### /tmp on disk (`scripts/tmp-on-disk-deploy.sh`)
+
+Ubuntu 26.04 mounts a tmpfs on `/tmp` through `tmp.mount`, sized at half of RAM; 24.04 ships the unit inactive. A tmpfs
+would turn the agent scratch kept under `/tmp` into memory pressure, and writes past its size fail with `ENOSPC`.
+`scripts/tmp-on-disk-deploy.sh` keeps `/tmp` on the root file system by masking the unit: as root it writes the link
+`/etc/systemd/system/tmp.mount` to `/dev/null`, which is what `systemctl mask` writes, and runs
+`systemctl daemon-reload`. A mask can exist before its unit does, so on 24.04 it changes nothing, and it applies from
+the next boot. A `tmp.mount` there that is not the mask is refused and left in place.
+
+`scripts/tmp-on-disk-deploy.sh --check` runs without root and changes nothing. It exits 0 when the mask is in place and
+`findmnt -T /tmp` names a file system other than tmpfs, and 1 when the mask is missing or `/tmp` is still a tmpfs until
+the next boot. Every failure is a `FATAL:` line on stderr followed by the command that resolves it, such as
+`sudo …/tmp-on-disk-deploy.sh` or `sudo systemctl reboot`; a host that is not Linux exits 0 with a `NOTE:`, and a usage
+error exits 2. `--dest DIR` writes the mask under `DIR` with no root check and no reload, `--check --dest DIR` reads it
+there, and the platform check covers both. `tests/tmp-on-disk-deploy.bats` drives the script through `--dest DIR`, with
+stub `findmnt`, `systemctl`, and `uname`.
+
 ### NVIDIA apt guard (`config/apt/preferences.d/`)
 
 Linux GPU hosts on Ubuntu's `-server` NVIDIA driver only. `config/apt/preferences.d/00-nvidia-server-branch.pref` pins
