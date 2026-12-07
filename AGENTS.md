@@ -419,6 +419,19 @@ explicitly references this path with `IdentitiesOnly yes`, so no other key name 
 **Ordering constraint:** After stowing the `git` package, all GitHub operations require SSH authentication. The SSH key
 must be deployed and authorized on GitHub before stowing.
 
+**Keys in 1Password:** `scripts/key-save-1p.sh` is the one place in this repo that writes to 1Password. It saves the key
+on its stdin to the `secrets-dev` vault as a Secure Note, reads the stored copy back, and checks its fingerprint. The
+key reaches `op` only through a pipe, never an argv, an environment variable, or a file. It runs on Linux only, because
+macOS reports a pipe as mode 0660 and `ssh-keygen` refuses a key it reads that way. A key on another machine reaches it
+over SSH from either end: pulled with
+`ssh <host> 'sudo cat <path>' | scripts/key-save-1p.sh --role host --machine <host> --path <path>` on the Linux server,
+or pushed with `sudo cat <path> | ssh <linux-server> '~/dotfiles/scripts/key-save-1p.sh …'` from the machine that holds
+it. `--public` saves an `authorized_keys` line and `--gpg` an armored GPG secret-key export. A retired key is saved with
+`--retired`: the title starts `RETIRED -`, the item is tagged `retired`, and its notes carry a purge-after date six
+months on. The script deletes nothing; the runbook takes a key off disk only after the script prints its `saved:` line.
+Errors read `ERROR: <reason>: <message>`, then `changed:` and `next:`; `--help` lists the reasons.
+`tests/key-save-1p.bats` stubs `op`.
+
 ## Git Signing
 
 All commits must be signed. The signing infrastructure is cross-platform:

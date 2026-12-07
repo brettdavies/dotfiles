@@ -292,8 +292,8 @@ To verify at execution, each with the step that checks it:
 
 - `op read "op://<vault>/<item>/private key?ssh-format=openssh"` returns an OpenSSH-format private key from an SSH Key
   item (R2, for the Mac's `.pub` export only; the Mac's private keys never leave 1Password).
-- `op item create` reads an item template from stdin, piped or as `--template /dev/stdin`; U1's build confirms which
-  with `--dry-run` (the read-only probe was not run here).
+- `op item create … -` reads the item JSON from stdin, the form the 1password skill records as verified on op 2.34.0;
+  R2's first `--dry-run` confirms it on the installed `op` before any real save.
 - Unraid's `rc.tailscale restart` brings tailscaled back with Tailscale SSH on (R5.3.4 checks port 22 from each client).
 - 1Password's `op-ssh-sign` signs with an RSA key (R7.3; undocumented, so it is a stop condition).
 - OpenSSH on the Mac uses an agent key for an `IdentityFile` whose private file is absent and whose `.pub` exists
@@ -411,8 +411,10 @@ scripts/key-save-1p.sh --help
 
 - `--pubkey <line>` (default mode only) is the public line the caller read beside the key. When the local `ssh -Q key`
   lists its type, the derived line must match it (`pubkey-mismatch`). When it does not, as for the NAS's
-  `ssh-mldsa44-ed25519` key under OpenSSH 9.6p1, the line is stored as given, and the notes say the pair was checked on
-  `<machine>` by that machine's own `ssh-keygen`; U2's `stage` makes that check before it sends a host key (E3).
+  `ssh-mldsa44-ed25519` key under OpenSSH 9.6p1, stdin must be a whole unencrypted `openssh-key-v1` block whose body
+  holds the line's key blob (else `not-a-private-key` or `pubkey-mismatch`), the line is stored as given, and the notes
+  say the pair was checked on `<machine>` by that machine's own `ssh-keygen`; U2's `stage` makes that check before it
+  sends a host key (E3).
 - Fingerprint: `SHA256:` and the unpadded base64 of the SHA-256 of the line's decoded key blob (`base64 -d`,
   `openssl dgst -sha256 -binary`), which equals what `ssh-keygen -l` prints and works for a type the local OpenSSH does
   not know. `--gpg` uses the 40-hex `fpr` record. `key type` is the line's type token (`ssh-rsa`, `ssh-ed25519`, …), or
@@ -425,12 +427,16 @@ scripts/key-save-1p.sh --help
 - Notes: what the key does (from `--role`), where it was installed (`--machine`, `--path`), the date saved, and with
   `--retired` the retired date and `Purge after: <YYYY-MM-DD six months on>`. No em dash anywhere.
 - Category Secure Note; vault `secrets-dev`, set in one constant at the top of the script.
-- Write: `jaq -n --rawfile k /dev/stdin` builds the item JSON, which is piped to
-  `op item create --vault <vault> --format json`; only the vault, the category, and the format reach `op`'s argv.
-  Whether this `op` reads a piped template or needs `--template /dev/stdin` is checked with `--dry-run` when U1 is built
-  (Assumptions).
-- Read-back: `op read "op://<vault>/<id>/public key"`, or for `--gpg` the `private key` field piped into
-  `gpg --show-keys`, and the fingerprint compared with the derived one.
+- Write: `jaq -n --rawfile k /dev/stdin` builds the item JSON, category and title included, which is piped to
+  `op item create --vault <vault> --tags <tags> --format json -`; only the vault, the tags, and the format reach `op`'s
+  argv. R2's first `--dry-run` confirms this `op` reads the piped JSON (Assumptions).
+- Read-back: `op read "op://<vault>/<id>/private key"` piped into `ssh-keygen -y -P '' -f /dev/stdin`, and the
+  fingerprint of the line it derives compared with the one derived from stdin. For a type the local `ssh -Q key` does
+  not list, this `ssh-keygen` cannot read the key, so the stored copy's SHA-256 is compared with stdin's instead, each
+  with its trailing newlines ignored; stdin must then be a whole unencrypted `openssh-key-v1` block that holds the
+  `--pubkey` blob, as the `--pubkey` bullet says, so a key cut short fails as `not-a-private-key` before `op` runs. `--public` reads back the
+  `public key` field, and `--gpg` pipes the `private key` field into `gpg --show-keys`. The key read back passes only
+  through pipes, never an argv, an environment variable, a file, or any output.
 - Success prints `saved: <fingerprint> <item id> <title>` on stdout and exits 0. `--dry-run` passes `--dry-run` to
   `op item create`, prints the JSON with the private key replaced by `<redacted>` and `dry-run: <fingerprint> <title>`,
   and reads nothing back. `--help` prints the usage, the modes, and the reasons on stdout and exits 0.
@@ -438,16 +444,16 @@ scripts/key-save-1p.sh --help
 **Errors (KTD10):** `ERROR: <reason>: <message>` on stderr, then a `changed:` and a `next:` line. No message includes
 stdin or key material.
 
-| Reason                 | Exit | When                                                                                                                                                                               | `changed:`                      | `next:`                                                         |
-| ---------------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------- |
-| `bad-usage`            | 2    | a missing or unknown flag, two input modes, an unknown role, `--pubkey` with `--public` or `--gpg`                                                                                 | nothing                         | the usage, on stderr                                            |
-| `unsupported-platform` | 3    | not Linux                                                                                                                                                                          | nothing                         | run it on the Linux server, piping the key there                |
-| `not-a-private-key`    | 3    | `ssh-keygen -y` cannot read stdin and `--pubkey` names no type unknown here, or `gpg` finds no secret key; names `--public` for a public line and `--gpg` for armored PGP on stdin | nothing                         | the mode that fits stdin                                        |
-| `pubkey-mismatch`      | 3    | `--pubkey` differs from the derived line                                                                                                                                           | nothing                         | re-read the `.pub` beside the key                               |
-| `op-missing`           | 3    | no `op` on `PATH`                                                                                                                                                                  | nothing                         | the install line                                                |
-| `op-save-failed`       | 1    | `op item create` fails, its message carried; or the read-back `op read` fails after it                                                                                             | nothing, or `created item <id>` | rerun, or the `op read` to retry                                |
-| `fingerprint-mismatch` | 1    | the read-back fingerprint differs                                                                                                                                                  | `created item <id>`             | `op item delete <id> --vault secrets-dev --archive`, then rerun |
-| `internal`             | 1    | the `ERR` trap (`set -Eeuo pipefail`), with the command and line                                                                                                                   | as far as it got                | rerun                                                           |
+| Reason                 | Exit | When                                                                                                                                                                                                                                                                                                                                        | `changed:`                                                                           | `next:`                                                                |
+| ---------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| `bad-usage`            | 2    | a missing or unknown flag, a flag given as another's value, two input modes, an unknown role, `--pubkey` with `--public` or `--gpg`, a `--pubkey` that is not a public key line, a `--machine` outside `[A-Za-z0-9._-]` (it becomes a tag), an em dash in `--path` or `--pubkey`, a terminal on stdin                                       | nothing                                                                              | the usage, on stderr                                                   |
+| `unsupported-platform` | 3    | not Linux                                                                                                                                                                                                                                                                                                                                   | nothing                                                                              | run it on the Linux server, piping the key there                       |
+| `not-a-private-key`    | 3    | `ssh-keygen -y` cannot read stdin, or for a type unknown here stdin is not a whole unencrypted `openssh-key-v1` block; `gpg` cannot read all of stdin as a secret key, or it does not end with its END line; or `--public` stdin is not one `authorized_keys` line. Names `--public` for a public line and `--gpg` for armored PGP on stdin | nothing                                                                              | the mode that fits stdin                                               |
+| `pubkey-mismatch`      | 3    | `--pubkey` differs from the derived line, or for a type unknown here its key blob is not in stdin's key                                                                                                                                                                                                                                     | nothing                                                                              | re-read the `.pub` beside the key                                      |
+| `op-missing`           | 3    | no `op` on `PATH`                                                                                                                                                                                                                                                                                                                           | nothing                                                                              | the install line                                                       |
+| `op-save-failed`       | 1    | `op item create` fails, its message carried, or returns no item id; or the read-back `op read` fails after it                                                                                                                                                                                                                               | nothing, `an item titled '<title>' may exist in secrets-dev`, or `created item <id>` | rerun, the `op item list` that finds a copy, or the `op read` to retry |
+| `fingerprint-mismatch` | 1    | the read-back fingerprint differs                                                                                                                                                                                                                                                                                                           | `created item <id>`                                                                  | `op item delete <id> --vault secrets-dev --archive`, then rerun        |
+| `internal`             | 1    | the `ERR` trap (`set -Eeuo pipefail`), with the command and line                                                                                                                                                                                                                                                                            | as far as it got                                                                     | rerun                                                                  |
 
 **Tests (`tests/key-save-1p.bats`, `# run-tests: parallel`):** `setup_file` calls `require_linux` from
 `tests/lib/platform.bash`. It makes throwaway keys with real `ssh-keygen` (RSA-2048 and Ed25519 without a passphrase,
@@ -1071,6 +1077,18 @@ changed, and a retire pass for the RSA keys.
   (KTD13); U1 runs on Linux only (KTD14), takes `--pubkey` and `--gpg`; U2 is a controller and `host.sh`, reads
   tailscaled's var root, and restarts it per platform; root gets trash-cli from apt; tests stub trash-cli and use seams
   the core-env guard allows. D5 and E1 to E9 are provisional, pending Brett, at the coordinating session's request.
+- 2026-12-07 01:02 CST: U1 (PR #556) round 1 started at `8de2454`: `ce-code-review`, `/devex-review`, and `/cso`,
+  each on Opus from its own clone of the pushed head.
+- 2026-12-07 01:29 CST: U1 (PR #556) round 1 ended. `/cso`: no P0 or P1, one P2 and one P3. `/devex-review`: no P0 or
+  P1, three P2 and seven P3, 7/10. `ce-code-review`: one P1, three P2, two P3, "Ready with fixes". The P1 and `/cso`'s
+  P2 were the same gap: a key of a type unknown here was checked only for a BEGIN line and read back as its own
+  `--pubkey`. The fix reads the stored private key back and requires a whole `openssh-key-v1` block that holds the
+  `--pubkey` blob. Every finding is fixed in `dee66a6` and `91384f2`, and the plan text in `a4ea1b7` and this commit.
+- 2026-12-07 01:35 CST: U1 (PR #556) round 2 started at `984df2b`: `ce-code-review` on Opus, `base:0f87305`, on the
+  P1 fix alone (a key of a type unknown here saved and verified against its own `--pubkey`).
+- 2026-12-07 01:53 CST: U1 (PR #556) round 2 ended: "Ready to merge", P1 fixed, three P3. A stored GPG copy gpg
+  cannot read now gives `fingerprint-mismatch` rather than `op-save-failed`, the passphrase guard for a type unknown
+  here has a test, and the Read-back bullet states the `openssh-key-v1` rule; fixed in `70109dc` and this commit.
 
 ## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
 
