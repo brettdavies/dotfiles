@@ -1077,7 +1077,7 @@ changed, and a retire pass for the RSA keys.
   P2 were the same gap: a key of a type unknown here was checked only for a BEGIN line and read back as its own
   `--pubkey`. The fix reads the stored private key back and requires a whole `openssh-key-v1` block that holds the
   `--pubkey` blob. Every finding is fixed in `dee66a6` and `91384f2`, and the plan text in `a4ea1b7` and this commit.
-- 2026-12-07 01:29 CST: U1 (PR #556) round 2 started at `91384f2`: `ce-code-review` on Opus, `base:0f87305`, on the
+- 2026-12-07 01:35 CST: U1 (PR #556) round 2 started at `984df2b`: `ce-code-review` on Opus, `base:0f87305`, on the
   P1 fix alone (a key of a type unknown here saved and verified against its own `--pubkey`).
 
 ## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
