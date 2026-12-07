@@ -511,10 +511,13 @@ stack_trunks() {
 # Fills ALIAS_KEYS and ALIAS_VALUES from the aliases in gh's config.yml, where gh
 # keeps them: the first of GH_CONFIG_DIR, XDG_CONFIG_HOME/gh, and ~/.config/gh. A
 # key may hold several words, which gh files under the command its first words
-# name (`pr mm` is `mm` under `pr`). A missing file holds no aliases. Returns 2 when
+# name (`pr mm` is `mm` under `pr`). A more-indented line with no key continues the
+# value above it, as YAML folds a plain scalar; a line holding a colon and then
+# whitespace is a key YAML never folds, read here as no alias. A value that opens with # is a
+# YAML comment, leaving the value to those lines. A missing file holds no aliases. Returns 2 when
 # the file cannot be read or its aliases are not a block.
 read_aliases() {
-  local dir=${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/gh}} line key value in_aliases=false
+  local dir=${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/gh}} line key value n in_aliases=false
   local cfg=${dir:-$HOME/.config/gh}/config.yml
   ALIAS_KEYS=() ALIAS_VALUES=()
   [[ -e "$cfg" ]] || return 0
@@ -543,8 +546,12 @@ read_aliases() {
       key=${line%:}
       value=''
     else
+      [[ "$line" == *:[[:space:]]* ]] && continue
+      n=${#ALIAS_VALUES[@]}
+      ((n)) && ALIAS_VALUES[n - 1]+=" $line"
       continue
     fi
+    [[ "$value" == '#'* ]] && value=''
     if [[ "$value" =~ ^\'(.*)\'$ || "$value" =~ ^\"(.*)\"$ ]]; then value=${BASH_REMATCH[1]}; fi
     ALIAS_KEYS+=("$key")
     ALIAS_VALUES+=("$value")
@@ -552,13 +559,28 @@ read_aliases() {
   return 0
 }
 
-# gh expands an alias after the wrapper has read the arguments, so the checks below
-# never see the command it stands for. gh finds an alias the way it finds any
+# Sets UNCOMMENTED to the words given, up to the first that opens with #: gh's shlex
+# split drops that word and the rest as a comment, in an alias's key and expansion.
+words_before_comment() {
+  local word
+  UNCOMMENTED=()
+  for word in "$@"; do
+    [[ "$word" == '#'* ]] && return 0
+    UNCOMMENTED+=("$word")
+  done
+}
+
+# gh expands an alias after the wrapper has read the arguments, so the merge checks
+# below never see the command it stands for. gh finds an alias the way it finds any
 # command, one level at a time with that level's flags before the word, so each
-# key is matched against the call with strip_word. A matching alias passes only when
-# its expansion, read with the call's other arguments, names neither merge nor api,
-# and is no shell command (!), placeholder ($), or quoted text. A config that cannot
-# be read refuses every call that has a word, since any word may be an alias.
+# key's words before a comment are matched against the call with strip_word. Every
+# matching key is checked, since one gh ignores (a key named after a built-in
+# command) can match ahead of the one gh runs. A matching alias passes only when its
+# expansion, read with the call's other arguments, names neither merge nor api, and
+# is no shell command (!), placeholder ($), or quoted text, and, while a freeze
+# holds, when the freeze check passes the command gh runs for it: the expansion's
+# words before a comment, then the call's other arguments. A config that cannot be
+# read refuses every call that has a word, since any word may be an alias.
 check_alias() {
   local i word words rest bare bad refuse_unread=false expansion
   read_aliases || refuse_unread=true
@@ -571,6 +593,8 @@ check_alias() {
   fi
   for i in "${!ALIAS_KEYS[@]}"; do
     read -ra words <<<"${ALIAS_KEYS[i]}"
+    words_before_comment "${words[@]}"
+    words=("${UNCOMMENTED[@]}")
     ((${#words[@]})) || continue
     rest=("$@") bare=--version
     for word in "${words[@]}"; do
@@ -592,7 +616,8 @@ check_alias() {
     [[ "$expansion" == '!'* || "$expansion" == *['$"'\'\\]* ]] && bad=true
     $bad && refuse_merge "gh alias ${ALIAS_KEYS[i]} runs '$expansion', which the guard cannot read as the command it stands for, so it may merge." \
       "Run the plain command the alias stands for, so the checks read it: gh pr merge <number> -R <owner>/<repo>. $brett_merges"
-    return 0
+    words_before_comment "${words[@]}"
+    ((${#frozen[@]})) && check_pr_freeze "${UNCOMMENTED[@]}" "${rest[@]}"
   done
   return 0
 }
