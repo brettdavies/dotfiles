@@ -96,12 +96,14 @@ command -v op >/dev/null || die 3 op-missing "no op on PATH" "brew install --cas
 
 KEY=$(cat)
 
-# parse_line LINE: sets L_TYPE and L_BLOB from a public key line, options allowed.
+# parse_line LINE: sets L_TYPE and L_BLOB from a public key line, options allowed. The blob's base64
+# shape is checked here: uutils base64 -d, the default from Ubuntu 26.04, decodes malformed input and exits 0.
 parse_line() {
   local word prev=""
   [[ $1 != *$'\n'* ]] || return 1
   for word in $1; do
-    [[ $prev =~ ^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+$ && $word =~ ^[A-Za-z0-9+/]+=*$ ]] && L_TYPE=$prev L_BLOB=$word && return 0
+    [[ $prev =~ ^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+$ && $word =~ ^([A-Za-z0-9+/]{4})+([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$ ]] \
+      && L_TYPE=$prev L_BLOB=$word && return 0
     prev=$word
   done
   return 1
@@ -144,12 +146,12 @@ case $MODE in
   private)
     [ -n "$KEY" ] || not_private
     if [ -n "$PUBKEY" ]; then
-      { parse_line "$PUBKEY" && fingerprint "$L_BLOB" >/dev/null; } || usage_error "--pubkey is not a public key line"
+      parse_line "$PUBKEY" || usage_error "--pubkey is not a public key line"
       PK_TYPE=$L_TYPE PK_BLOB=$L_BLOB
       if [[ $'\n'$(ssh -Q key)$'\n' != *$'\n'$PK_TYPE$'\n'* ]]; then
         [[ $KEY == "-----BEGIN OPENSSH PRIVATE KEY-----"$'\n'b3BlbnNzaC1rZXktdjEA*$'\n'"-----END OPENSSH PRIVATE KEY-----" ]] || not_private
         ! encrypted || not_private
-        BODY=$(printf '%s\n' "$KEY" | sed '1d;$d' | hex) || not_private
+        BODY=$(printf '%s\n' "$KEY" | sed '1d;$d' | tr -d '\n' | hex) || not_private
         [[ $BODY == *"$(printf '%s' "$PK_BLOB" | hex)"* ]] || mismatch
         CHECKED_ELSEWHERE=true
       fi
