@@ -271,7 +271,7 @@ function brace(   st, d, dq, ch, j) {
     if (ch == "\\") { i++; continue }
     if (ch == "\"") { dq = !dq; continue }
     if (!dq && ch == "\047" && (j = close_quote(i, ch))) { i = j; continue }
-    if (ch == "`") { body(ch); continue }
+    if (ch == "`") { body(ch, dq); continue }
     if (ch == "$" && substr(s, i + 1, 1) == "(") { if (substr(s, i + 2, 1) != "(" || !arith(i + 1)) body("$"); continue }
     if (ch == "$" && substr(s, i + 1, 1) == "{") { d++; i++; continue }
     if (!dq && ch == "}" && d-- == 0) break
@@ -307,7 +307,7 @@ function cmd_start(p, st,   k, c) {
 # A quote with no partner is taken as a literal: an apostrophe in a heredoc or
 # comment inside the body is text to bash. The patterns of a case statement
 # end in a ) that closes no (, so the body does not end there.
-function body(open,   st, j, d, ch, cs, win, pat, pd, ps) {
+function body(open, dq,   st, j, d, ch, cs, win, pat, pd, ps) {
   val = val "\001"
   if (open == "`") {
     st = i + 1
@@ -340,14 +340,15 @@ function body(open,   st, j, d, ch, cs, win, pat, pd, ps) {
     }
   }
   if (i > n) lost(st)
-  emit("X", st, i, open == "`" ? unescape_bq(substr(s, st, i - st)) : substr(s, st, i - st))
+  emit("X", st, i, open == "`" ? unescape_bq(substr(s, st, i - st), dq) : substr(s, st, i - st))
 }
-# Reads backtick body b as the shell runs it: a backslash before $, ` or \ is
-# removed, so an escaped backtick opens a substitution nested in it.
-function unescape_bq(b,   k, c, v) {
+# Reads backtick body b as the shell runs it: a backslash before $, ` or \, or
+# before " when dq says the substitution sits in double quotes, is removed, so
+# an escaped backtick opens a substitution nested in it.
+function unescape_bq(b, dq,   k, c, v) {
   while ((k = index(b, "\\"))) {
     c = substr(b, k + 1, 1)
-    v = v substr(b, 1, k - 1) (c == "`" || c == "$" || c == "\\" ? c : "\\" c)
+    v = v substr(b, 1, k - 1) (c == "`" || c == "$" || c == "\\" || (dq && c == "\"") ? c : "\\" c)
     b = substr(b, k + 2)
   }
   return v b
@@ -398,7 +399,7 @@ BEGIN { RS = "\004" }
         c = substr(s, i, 1)
         if (c == "\\" && i < n) { i++; val = val substr(s, i, 1); continue }
         if (c == "\"") break
-        if (c == "`" || (c == "$" && substr(s, i + 1, 1) == "(" && substr(s, i + 2, 1) != "(")) { body(c); continue }
+        if (c == "`" || (c == "$" && substr(s, i + 1, 1) == "(" && substr(s, i + 2, 1) != "(")) { body(c, 1); continue }
         val = val c
       }
       if (i > n) lost(qs)

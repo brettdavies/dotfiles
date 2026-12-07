@@ -94,6 +94,7 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   assert_rebuilt 'x=$(rm -v a)' 'x=$(trash a)'
   decide 'echo `\`rm x\``'
   [ "$DECISION" = DENY ]
+  [[ "$TEXT" == *"edit it by hand."* ]]
 }
 
 @test "an rm behind a wrapper is denied, and the wrapper stays" {
@@ -485,7 +486,7 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   local c
   for c in 'r$(:)m x' 'sud$(:)o rm x' 'r`:`m x' 'r$(echo $(:))m x' 's$(echo $(:))udo rm x' '$(echo "$(:)rm") x' \
     'echo "$(:)rm x" | bash' 'bash <(echo "$(:)rm x")' 'bash <<<"$(:)rm x"' 'r`echo \`:\``m x' 'sud`echo \`:\``o rm x' \
-    'r$(echo - m) x' 'r$(echo -n - m) x'; do
+    'r$(echo - m) x' 'r$(echo -n - m) x' 'echo "`\"rm\" x`"' 'bash -c "`echo \"rm x\"`"' 'bash -c "`echo \"\`:\`rm x\"`"'; do
     decide "$c"
     echo "$c: decision=$DECISION text=$TEXT"
     [ "$DECISION" = DENY ]
