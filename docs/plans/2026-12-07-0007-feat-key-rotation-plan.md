@@ -1111,6 +1111,9 @@ changed, and a retire pass for the RSA keys.
   and macOS `empty` missing trash-cli's `/private/etc` records. Every finding is fixed in `39622f8`, `1c7c2c3`,
   `512a014`, and `ff8810a` but devex P3 12, the alias check, which belongs to the runbook (U6). `host-output-invalid`
   (exit 1) is provisional, as the coordinating session decided.
+- 2026-12-07 02:46 CST: U2 (PR #557) round 2 started at this commit: `ce-code-review` on Opus, `base:d4607e7`, on the
+  round 1 P0 and P1 fixes alone (the staged `.pub`'s mode, `pin`'s checks of the host's output, the `&&` lists and the
+  Unraid flash copy, macOS `empty`'s real paths, and `stage`'s `saved:` lines).
 
 ## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
 
