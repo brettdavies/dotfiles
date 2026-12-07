@@ -123,14 +123,15 @@ host_out() {
 
 # on_host [--user] VERB ARGS...: the root side's VERB on the target, as root (as the ssh login with --user).
 on_host() {
-  local pre=$ROOT verb
+  local pre=$ROOT verb q
   [ "$1" != --user ] || { pre="" && shift; }
   verb=$1 && shift
   if [ "$HOST" = local ]; then
     # shellcheck disable=SC2086 # $pre is a command and its option, or nothing
     $pre bash -s -- "$verb" "$VERB" "$HOST" "$NAME" "$@" < <(stream) 2>"$TMPD/err"
   else
-    rsh "$HOST" "$pre bash -s -- $(printf '%q ' "$verb" "$VERB" "$HOST" "$NAME" "$@")" < <(stream)
+    printf -v q '%q ' "$verb" "$VERB" "$HOST" "$NAME" "$@"
+    rsh "$HOST" "$pre bash -s -- $q" < <(stream)
   fi
 }
 

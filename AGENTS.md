@@ -208,17 +208,18 @@ root. macOS's sudo runs `/bin/bash` 3.2, so those three files use no bash 4 cons
 - `prune` drops the old keys' lines from the client's `known_hosts`.
 
 The line `HostKey /etc/ssh/ssh_host_rsa_key` goes in the drop-in `/etc/ssh/sshd_config.d/10-hostkey-rsa.conf` on Debian
-and macOS. On Unraid it goes before the first `Match` in both `/boot/config/ssh/sshd_config` and
-`/etc/ssh/sshd_config`. With that line in place, sshd serves none of the key files the OS regenerates (Debian's
-postinst, macOS's `sshd-keygen-wrapper`, Unraid's `rc.sshd`), so they are harmless: `check` lists them as `unserved`.
-`swap`'s rerun and `empty` list a recorded path as `regenerated` when its key's fingerprint differs from the record's.
-A path that still holds its recorded key is trashed again by `swap`'s rerun and fails `empty`. Errors read `ERROR: <reason>: <message>`, then `changed:` and
-`next:`, from `bad-usage`, `sudo-refused`, `host-key-unverified`, `unreachable`, `unsupported-platform`,
-`unsupported-sshd`, `tailscale-own-keys`, `wrong-state`, `not-staged`, `old-keys-not-saved`, `not-swapped`,
-`host-output-invalid`, `no-pin-cache`, `trash-missing`, `sshd-config-invalid`, `extra-hostkey`, `readback-mismatch`, `trash-not-empty`,
-`save-failed`, and `internal`. `tests/hostkey-rotate.bats` drives every verb against sandbox roots through
-`HOSTKEY_ROOT`, `HOSTKEY_KNOWN_HOSTS`, and `HOSTKEY_STATE_DIR`. It stubs `sudo`, `ssh`, `sshd`, `ssh-keyscan`,
-trash-cli, and the service managers.
+and macOS. On Unraid it goes before the first `Match` in both `/boot/config/ssh/sshd_config` and `/etc/ssh/sshd_config`,
+and the served test also requires the flash's `ssh_host_rsa_key` to be `/etc/ssh`'s and its `sshd_config` to hold the
+line, since the next boot copies the flash over `/etc/ssh`. With that line in place, sshd serves none of the key files
+the OS regenerates (Debian's postinst, macOS's `sshd-keygen-wrapper`, Unraid's `rc.sshd`), so they are harmless: `check`
+lists them as `unserved`. `swap`'s rerun and `empty` list a recorded path as `regenerated` when its key's fingerprint
+differs from the record's. A path that still holds its recorded key is trashed again by `swap`'s rerun and fails
+`empty`. Errors read `ERROR: <reason>: <message>`, then `changed:` and `next:`, from `bad-usage`, `sudo-refused`,
+`host-key-unverified`, `unreachable`, `unsupported-platform`, `unsupported-sshd`, `tailscale-own-keys`, `wrong-state`,
+`not-staged`, `old-keys-not-saved`, `not-swapped`, `host-output-invalid`, `no-pin-cache`, `trash-missing`,
+`sshd-config-invalid`, `extra-hostkey`, `readback-mismatch`, `trash-not-empty`, `save-failed`, and `internal`.
+`tests/hostkey-rotate.bats` drives every verb against sandbox roots through `HOSTKEY_ROOT`, `HOSTKEY_KNOWN_HOSTS`, and
+`HOSTKEY_STATE_DIR`. It stubs `sudo`, `ssh`, `sshd`, `ssh-keyscan`, trash-cli, and the service managers.
 
 ### launchd User PATH (`config/launchd/user-path`)
 

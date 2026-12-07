@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The root side of scripts/hostkey-rotate.sh, which streams this file and platform.sh to `bash -s` on the
-# target and calls main. macOS's sudo runs /bin/bash 3.2, so neither file uses a bash 4 construct. Every
+# The root side of scripts/hostkey-rotate.sh, which streams this file, swap.sh, and platform.sh to `bash -s` on the
+# target and calls main. macOS's sudo runs /bin/bash 3.2, so none of the three uses a bash 4 construct. Every
 # absolute path is prefixed with $R, which is HOSTKEY_ROOT in the tests and empty on a real host.
 # Errors read "ERROR: <reason>: <message>", then "changed:" and "next:" lines, as the controller's do.
 
@@ -14,7 +14,7 @@ NEW=$E/ssh_host_rsa_key.new
 OLD=$E/ssh_host_rsa_key.retired
 MARK=/etc/ssh/hostkey-rotate.saved
 REC=/etc/ssh/hostkey-rotate.trashed
-CHANGED=nothing VERB="" OP="" HOST="" NAME="" PLATFORM="" PROBLEM="" HOSTKEYS="" SERVED=""
+CHANGED=nothing VERB="" OP="" OS="" HOST="""" NAME="" PLATFORM="" PROBLEM="" HOSTKEYS="" SERVED=""
 # Turns `ssh-keygen -l` lines into "<TYPE> <bits> <fingerprint>", joined by ", ".
 # shellcheck disable=SC2016 # an awk program
 DESC='{ t = $NF; gsub(/[()]/, "", t); printf "%s%s %s %s", sep, t, $1, $2; sep = ", " }'
@@ -53,6 +53,12 @@ sshd_served() {
     SERVED="${SERVED}served on $port (sshd): ${scan:-nothing}"$'\n'
     [ "$scan" = "$want" ] || problem "port $port serves ${scan:-nothing}, not ${want:-an RSA key}"
   done
+  if [ "$PLATFORM" = unraid ]; then
+    [ "$(fp "$R/boot/config/ssh/ssh_host_rsa_key")" = "$(fp "$R$RSA")" ] \
+      || problem "the flash's /boot/config/ssh/ssh_host_rsa_key is not $RSA's key, so the next boot serves another"
+    grep -qxF "HostKey $RSA" "$R/boot/config/ssh/sshd_config" 2>/dev/null \
+      || problem "the flash's sshd_config has no HostKey $RSA line"
+  fi
   [ -z "$PROBLEM" ]
 }
 
@@ -86,6 +92,9 @@ next_step() {
     swapping) printf '%s, which resumes' "$(cmd swap)" ;;
     swapped) if [ -z "$PROBLEM" ]; then printf '%s (ready: the served test passes)' "$(cmd empty)"; else
       printf '%s once the served test passes; %s shows it' "$(cmd empty)" "$(cmd check)"
+      case $PROBLEM in *"tailscaled has not restarted"*)
+        printf '; if tailscaled has not restarted a minute after the swap, %s again schedules it' "$(cmd swap)" ;;
+      esac
     fi ;;
     rotated) printf none ;;
     drift) printf 'as root on %s: %s, then %s' "$NAME" "$(tc_cmd trash-put "$(lp "$NEW")")" "$(cmd stage)" ;;
@@ -93,10 +102,10 @@ next_step() {
 }
 
 do_check() {
-  local f ver
+  local f d ver
   platform && state
   ver=$(ssh -V 2>&1) || ver=unknown
-  printf 'host: %s (%s, %s, %s)\n' "$NAME" "$(uname -s)" "$PLATFORM" "${ver%%[, ]*}"
+  printf 'host: %s (%s, %s, %s)\n' "$NAME" "$OS" "$PLATFORM" "${ver%%[, ]*}"
   if [ "$HOSTKEYS" = "$RSA " ]; then
     printf 'hostkey: %s %s  (only HostKey in sshd -T)\n' "$RSA" "$(desc "$R$RSA")"
   else
@@ -104,8 +113,10 @@ do_check() {
   fi
   printf '%stailscale: %s\n' "$SERVED" "$TS"
   for f in "$E"/ssh_host_*_key; do
-    [ ! -e "$f" ] || [[ " $HOSTKEYS" == *" $(lp "$f") "* ]] \
-      || printf 'unserved: %s %s (not served; harmless)\n' "$(lp "$f")" "$(desc "$f" | cut -d' ' -f1)"
+    [ ! -e "$f" ] || [[ " $HOSTKEYS" == *" $(lp "$f") "* ]] || {
+      d=$(desc "$f") || d=""
+      printf 'unserved: %s %s (not served; harmless)\n' "$(lp "$f")" "${d%% *}"
+    }
   done
   if have_trash; then printf 'trash-cli: %s\n' "$(tc trash-put --version 2>/dev/null </dev/null | head -n 1)"; else
     printf 'trash-cli: missing (%s)\n' "$(trash_install)"
@@ -122,7 +133,7 @@ stage_ok() {
 
 # do_keys: each host key file with its fingerprint, whether the marker holds it, and its public line.
 do_keys() {
-  local f l st k
+  local f l st k t b
   stage_ok
   for f in "$E"/ssh_host_*_key "$R"/boot/config/ssh/ssh_host_*_key; do
     [ -e "$f" ] || continue
@@ -130,7 +141,7 @@ do_keys() {
       "check $(lp "$f") on $NAME, then rerun $(cmd stage)"
     # shellcheck disable=SC2086 # the line's words: type, blob, comment
     set -f && set -- $l && set +f
-    [ ! -e "$f.pub" ] || [ "$(cut -d' ' -f1,2 "$f.pub")" = "$1 $2" ] || die 1 save-failed \
+    [ ! -e "$f.pub" ] || { read -r t b _ <"$f.pub" && [ "$t $b" = "$1 $2" ]; } || die 1 save-failed \
       "pubkey-mismatch: $(lp "$f").pub is not the public half of $(lp "$f")" \
       "as root on $NAME: ssh-keygen -y -f $(lp "$f") > $(lp "$f").pub, then rerun $(cmd stage)"
     k=$(fp "$f") st=unsaved
@@ -153,19 +164,30 @@ do_mark() {
 do_stage() {
   stage_ok
   if [ ! -e "$NEW" ]; then
-    ssh-keygen -q -t rsa -b 4096 -N '' -C '' -f "$NEW" && changed "generated $(lp "$NEW")"
+    ssh-keygen -q -t rsa -b 4096 -N '' -C '' -f "$NEW"
+    changed "generated $(lp "$NEW")"
   fi
   [ -e "$NEW.pub" ] || ssh-keygen -y -f "$NEW" >"$NEW.pub"
+  # Under umask 077 the .pub is root's alone, and pin and prune read it as the ssh login.
+  chmod 644 "$NEW.pub"
   marked "new $(fp "$NEW")" || printf 'new %s\n' "$(fp "$NEW")" >>"$R$MARK"
   printf 'new %s %s\n' "$(fp "$NEW")" "$(lp "$NEW")"
   [ "$CHANGED" = nothing ] || printf 'changed: %s\n' "$CHANGED"
 }
 
+# pub_line TAG FILE: "TAG <type> <blob>" from FILE, which a .pub the ssh login cannot read would leave out of pin.
+pub_line() {
+  local t b
+  [ -r "$2" ] || die 1 host-output-invalid "$NAME: $(lp "$2") is not readable by $(id -un); nothing was written" \
+    "as root on $NAME: chmod 644 $(lp "$2"), then $(cmd "$OP")"
+  read -r t b _ <"$2" || true
+  printf '%s %s %s\n' "$1" "$t" "$b"
+}
 do_pubs() {
   local f
-  for f in "$E"/ssh_host_*_key.pub; do [ ! -e "$f" ] || printf 'pub %s\n' "$(cut -d' ' -f1,2 "$f")"; done
-  [ ! -e "$R$RSA.pub" ] || printf 'cur %s\n' "$(cut -d' ' -f1,2 "$R$RSA.pub")"
-  [ ! -e "$NEW.pub" ] || printf 'new %s\n' "$(cut -d' ' -f1,2 "$NEW.pub")"
+  for f in "$E"/ssh_host_*_key.pub; do [ ! -e "$f" ] || pub_line pub "$f"; done
+  [ ! -e "$R$RSA.pub" ] || pub_line cur "$R$RSA.pub"
+  [ ! -e "$NEW.pub" ] || pub_line new "$NEW.pub"
 }
 
 main() {

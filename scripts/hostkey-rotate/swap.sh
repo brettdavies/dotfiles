@@ -3,22 +3,32 @@
 # streams host.sh, this file, and platform.sh to `bash -s` as root on the target, so it uses no bash 4 construct.
 # shellcheck disable=SC2154 # R, RSA, and the rest are set by host.sh, which comes first in the stream
 # rollback REASON MESSAGE NEXT: puts the old pair back and the staged key in .new, then dies.
+# Every action here is a statement of its own: inside an && list, errexit and the ERR trap skip all but the last.
 rollback() {
-  cp -p "$R$RSA" "$NEW" && cp -p "$R$RSA.pub" "$NEW.pub"
-  mv "$OLD.pub" "$R$RSA.pub" && mv "$OLD" "$R$RSA"
+  cp -p "$R$RSA" "$NEW"
+  cp -p "$R$RSA.pub" "$NEW.pub"
+  mv "$OLD.pub" "$R$RSA.pub"
+  mv "$OLD" "$R$RSA"
   [ "$PLATFORM" != unraid ] || cp -p "$R$RSA" "$R$RSA.pub" "$R/boot/config/ssh/"
-  hostkey_line remove && reload_sshd
-  CHANGED=nothing && die 1 "$@"
+  hostkey_line remove
+  reload_sshd
+  if marked "saved $(fp "$R$RSA") $RSA"; then CHANGED=nothing; fi
+  die 1 "$@"
 }
 move_new() {
   [ ! -e "$NEW.pub" ] || mv "$NEW.pub" "$R$RSA.pub"
   mv "$NEW" "$R$RSA"
-  [ "$PLATFORM" != unraid ] || cp -p "$R$RSA" "$R$RSA.pub" "$R/boot/config/ssh/"
   changed "moved the staged key to $RSA"
 }
+# activate: also run on a resume after the rename, so the flash copy happens on either path.
 activate() {
   local hk
-  hostkey_line add && changed "wrote the HostKey line"
+  if [ "$PLATFORM" = unraid ]; then
+    cp -p "$R$RSA" "$R$RSA.pub" "$R/boot/config/ssh/"
+    changed "copied $RSA to the flash"
+  fi
+  hostkey_line add
+  changed "wrote the HostKey line"
   sshd -t >/dev/null 2>&1 || rollback sshd-config-invalid "sshd -t on $NAME rejects the config with the HostKey line" \
     "run sshd -t as root on $NAME to see why, fix it, then $(cmd swap)"
   hk=$(sshd -T 2>/dev/null | awk '$1 == "hostkey" { printf "%s ", $2 }')
@@ -47,17 +57,22 @@ retire() {
       [ ! -e "$f" ] || printf '%s %s\n' "$(keyfp "$f")" "$(lp "$f")"
       [ ! -e "$f.pub" ] || printf '%s %s\n' "$(keyfp "$f.pub")" "$(lp "$f.pub")"
     done >"$R$REC.tmp"
-    printf -- '- %s\n' "$MARK" >>"$R$REC.tmp" && mv "$R$REC.tmp" "$R$REC"
+    printf -- '- %s\n' "$MARK" >>"$R$REC.tmp"
+    mv "$R$REC.tmp" "$R$REC"
   fi
   while read -r k p; do
     if still "$k" "$p"; then
-      tc trash-put "$R$p" </dev/null && changed "trashed $p"
+      tc trash-put "$R$p" </dev/null
+      changed "trashed $p"
     elif [ -e "$R$p" ]; then
       REGEN="$REGEN $p"
     fi
   done <"$R$REC"
   tailscale
-  [ "$TS_AFTER" != no ] || { restart_tailscaled && changed "scheduled a tailscaled restart"; }
+  if [ "$TS_AFTER" = no ]; then
+    restart_tailscaled
+    changed "scheduled a tailscaled restart"
+  fi
 }
 do_swap() {
   local f
@@ -68,10 +83,16 @@ do_swap() {
         [ ! -e "$f" ] || marked "saved $(fp "$f") $(lp "$f")" || die 3 old-keys-not-saved \
           "$(lp "$f") ($(fp "$f")) on $NAME has no saved line in $MARK" "$(cmd stage), which saves it"
       done
-      cp -p "$R$RSA.pub" "$OLD.pub" && cp -p "$R$RSA" "$OLD" && changed "copied the old RSA pair to $(lp "$OLD")"
-      move_new && activate
+      cp -p "$R$RSA.pub" "$OLD.pub"
+      cp -p "$R$RSA" "$OLD"
+      changed "copied the old RSA pair to $(lp "$OLD")"
+      move_new
+      activate
       ;;
-    swapping) if marked "new $(fp "$R$RSA")"; then activate; else move_new && activate; fi ;;
+    swapping)
+      if ! marked "new $(fp "$R$RSA")"; then move_new; fi
+      activate
+      ;;
     swapped) ;;
     *) die 3 not-staged "$NAME is in state $STATE, with no staged RSA-4096 key" "$(next_step)" ;;
   esac
@@ -89,7 +110,7 @@ pp() {
 
 # do_empty: empties each recorded path from root's trash, checks it is gone, then does the same for the record.
 do_empty() {
-  local k p left="" listed
+  local k p left="" listed ondisk="" nx
   REGEN=""
   platform && need_trash && state
   { [ "$STATE" = swapped ] && [ -z "$PROBLEM" ]; } \
@@ -97,17 +118,20 @@ do_empty() {
   while read -r k p; do tc trash-rm "$(pp "$R$p")" </dev/null; done <"$R$REC"
   listed=$(tc trash-list 2>/dev/null </dev/null | cut -d' ' -f3-) || listed=""
   while read -r k p; do
-    if still "$k" "$p"; then left="$left $p"; elif [ -e "$R$p" ]; then REGEN="$REGEN $p"; fi
+    if still "$k" "$p"; then left="$left $p" ondisk=1; elif [ -e "$R$p" ]; then REGEN="$REGEN $p"; fi
     if printf '%s\n' "$listed" | grep -qxF "$(pp "$R$p")"; then left="$left $p (in the trash)"; fi
   done <"$R$REC"
-  [ -z "$left" ] || die 1 trash-not-empty "on $NAME, still there:$left" \
-    "$(cmd empty) again; if it fails the same way, as root on $NAME: $(tc_cmd trash-list)"
+  nx="$(cmd empty) again; if it fails the same way, as root on $NAME: $(tc_cmd trash-list)"
+  [ -z "$ondisk" ] || nx="$(cmd swap), which trashes each one still on disk, then $(cmd empty)"
+  [ -z "$left" ] || die 1 trash-not-empty "on $NAME, still there:$left" "$nx"
   changed "emptied every recorded path from root's trash"
   p=$(pp "$R$REC")
-  tc trash-put "$R$REC" </dev/null && tc trash-rm "$p" </dev/null
+  tc trash-put "$R$REC" </dev/null
+  tc trash-rm "$p" </dev/null
   if [ -e "$R$REC" ] || tc trash-list 2>/dev/null </dev/null | cut -d' ' -f3- | grep -qxF "$p"; then
     die 1 trash-not-empty "on $NAME, still there: $REC" "$(cmd empty) again; if it fails the same way, as root on $NAME: $(tc_cmd trash-list)"
   fi
   [ -z "$REGEN" ] || printf 'regenerated:%s (new keys the OS made; not served, harmless)\n' "$REGEN"
-  changed "emptied $REC" && printf 'emptied: %s\nchanged: %s\nnext: %s on each client\n' "$NAME" "$CHANGED" "$(cmd prune "$NAME")"
+  changed "emptied $REC"
+  printf 'emptied: %s\nchanged: %s\nnext: %s on each client\n' "$NAME" "$CHANGED" "$(cmd prune "$NAME")"
 }

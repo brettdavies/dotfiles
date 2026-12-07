@@ -6,14 +6,15 @@
 
 # platform: sets PLATFORM to debian, unraid, or macos.
 platform() {
-  if [ "$(uname -s)" = Darwin ]; then
+  OS=$(uname -s)
+  if [ "$OS" = Darwin ]; then
     PLATFORM=macos
   elif [ -e "$R/etc/unraid-version" ]; then
     PLATFORM=unraid
   elif grep -qw debian "$R/etc/os-release" 2>/dev/null; then
     PLATFORM=debian
   else
-    die 3 unsupported-platform "$NAME runs $(uname -s) without a Debian /etc/os-release or Unraid" \
+    die 3 unsupported-platform "$NAME runs $OS without a Debian /etc/os-release or Unraid" \
       "rotate this host's key by hand; the script knows Debian, Unraid, and macOS"
   fi
 }
@@ -41,7 +42,8 @@ hostkey_line() {
     else
       grep -vxF "$line" "$f" >"$f.hostkey-rotate" || true
     fi
-    cat "$f.hostkey-rotate" >"$f" && rm -f "$f.hostkey-rotate"
+    cat "$f.hostkey-rotate" >"$f"
+    rm -f "$f.hostkey-rotate"
   done
 }
 

@@ -46,11 +46,15 @@ do_pin() {
   if [ "$PRINT" = true ]; then printf '%s\n' "${lines#$'\n'}" && return 0; fi
   # Once the host serves its RSA-4096 key alone, its old keys are no longer there to cache.
   if [ ! -e "$cache" ] && { [ -n "$new" ] || [ "$(rsa_bits "$cur" || echo 0)" -lt 4096 ]; }; then
-    mkdir -p "$SD" && { sed -n 's/^pub //p' <<<"$pubs" | grep -xF -f <(printf '%s\n' "$keys") || true; } >"$cache"
+    mkdir -p "$SD"
+    { sed -n 's/^pub //p' <<<"$pubs" | grep -xF -f <(printf '%s\n' "$keys") || true; } >"$cache"
     changed "cached $HOST's old keys in $cache"
   fi
   while read -r line; do
-    [ -z "$line" ] || grep -qxF "$line" "$KH" 2>/dev/null || { printf '%s\n' "$line" >>"$KH" && changed "pinned '$line'"; }
+    [ -z "$line" ] || grep -qxF "$line" "$KH" 2>/dev/null || {
+      printf '%s\n' "$line" >>"$KH"
+      changed "pinned '$line'"
+    }
   done <<<"$lines"
   printf 'pinned: %s in %s\nchanged: %s\n' "$HOST" "$KH" "$CHANGED"
 }
@@ -65,11 +69,14 @@ do_prune() {
       "$(again swap), then $(again)"
   done <"$cache"
   if [ -e "$KH" ]; then
-    tmp=$(mktemp "$KH.XXXXXX") && cp -p "$KH" "$tmp"
+    tmp=$(mktemp "$KH.XXXXXX")
+    cp -p "$KH" "$tmp"
     # FILENAME, not NR == FNR: an empty cache would make every known_hosts line a key to drop.
     awk 'FILENAME == ARGV[1] { drop[$2] = 1; next } !((($1 ~ /^@/) ? $4 : $3) in drop)' "$cache" "$KH" >"$tmp"
-    mv "$tmp" "$KH" && changed "removed $HOST's old keys from $KH"
+    mv "$tmp" "$KH"
+    changed "removed $HOST's old keys from $KH"
   fi
-  rm -f "$cache" && changed "deleted $cache"
+  rm -f "$cache"
+  changed "deleted $cache"
   printf 'pruned: %s\nchanged: %s\n' "$HOST" "$CHANGED"
 }

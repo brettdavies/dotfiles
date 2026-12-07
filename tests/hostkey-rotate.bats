@@ -17,7 +17,8 @@
 # - ssh-keyscan prints the .pub of each key sshd -T lists, or the root's keyscan file;
 # - pgrep and ps report a tailscaled with TS_STUB_ARGS and TS_STUB_ETIMES when TS_STUB_ARGS is set;
 # - trash-put, trash-list, and trash-rm keep one index in the test's TRASH, recording each path with its directory's
-#   symlinks resolved as trash-cli does, and trash-rm keeps every entry when TRASH_STUB_KEEP is set; uvx, inside the
+#   symlinks resolved as trash-cli does; trash-put fails when TRASH_STUB_FAIL is set, and trash-rm keeps every
+#   entry when TRASH_STUB_KEEP is set; uvx, inside the
 #   Unraid and macOS roots, runs what follows the pinned trash-cli;
 # - systemctl (failing reload when SYSTEMCTL_STUB_FAIL is set), systemd-run, setsid, hostname, and the Unraid
 #   root's rc.sshd and rc.tailscale only record.
@@ -118,6 +119,7 @@ sshd -T | while read -r k p; do [ "$k" != hostkey ] || printf "127.0.0.1 %s\n" "
 esac"
   stub trash-put 'printf "trash-put %s (home %s)\n" "$*" "$HOME" >>"$LOG/calls"
 [ "$1" != --version ] || { echo "trash-put 0.17.1.14"; exit 0; }
+[ -z "${TRASH_STUB_FAIL:-}" ] || { echo "trash-put: cannot trash $1" >&2; exit 1; }
 for p; do
   d=$(cd -P "${p%/*}" && pwd -P) && n=$(wc -l <"$TRASH/index") && mv "$p" "$TRASH/$n" \
     && printf "2026-12-07 00:00:00 %s/%s\n" "$d" "${p##*/}" >>"$TRASH/index"
@@ -331,6 +333,7 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   [ "$status" -eq 0 ]
   [ "$(wc -l <"$LOG/ks-argv")" -eq 3 ]
   [ "$(fpr "$R/etc/ssh/ssh_host_rsa_key.new")" = "$new" ]
+  [[ $(ls -ld "$R/etc/ssh/ssh_host_rsa_key.new.pub") == -rw-r--r--* ]]
 }
 
 @test "stage: a key-save-1p.sh failure is save-failed with what was saved and marked, and the rerun finishes" {
@@ -438,12 +441,12 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   [ ! -e "$HOSTKEY_STATE_DIR" ]
   hr pin --host pi
   [ "$status" -eq 0 ]
-  [ "$(cat "$HOSTKEY_KNOWN_HOSTS")" = "$want" ]
-  [ "$(cat "$HOSTKEY_STATE_DIR/pi.old")" = "$(cat "$FIX"/keys/*.pub | cut -d' ' -f1,2)" ]
+  [ "$(<"$HOSTKEY_KNOWN_HOSTS")" = "$want" ]
+  [ "$(<"$HOSTKEY_STATE_DIR/pi.old")" = "$(cat "$FIX"/keys/*.pub | cut -d' ' -f1,2)" ]
   echo 'ssh-ed25519 kept' >>"$HOSTKEY_STATE_DIR/pi.old"
   hr pin --host pi
   [ "$status" -eq 0 ]
-  [ "$(cat "$HOSTKEY_KNOWN_HOSTS")" = "$want" ]
+  [ "$(<"$HOSTKEY_KNOWN_HOSTS")" = "$want" ]
   grep -qx 'ssh-ed25519 kept' "$HOSTKEY_STATE_DIR/pi.old"
   run ! grep -q '^sudo ' "$LOG/calls"
 }
@@ -452,7 +455,7 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   use debian-staged
   hr pin --host pi --new-only
   [ "$status" -eq 0 ]
-  [ "$(cat "$HOSTKEY_KNOWN_HOSTS")" = "pi $(pub "$FIX/new.pub")" ]
+  [ "$(<"$HOSTKEY_KNOWN_HOSTS")" = "pi $(pub "$FIX/new.pub")" ]
   use debian
   hr pin --host pi --new-only
   [ "$status" -eq 3 ]
@@ -472,6 +475,13 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   SSH_STUB_PUBS="$BATS_TEST_TMPDIR/unserved" hr pin --host pi
   [ "$status" -eq 1 ]
   [[ $stderr == "ERROR: host-output-invalid: pi: the current key it names is not one ssh-keyscan reads from it; nothing was written"$'\n'* ]]
+  if [ "$(id -u)" -ne 0 ]; then
+    chmod 000 "$R/etc/ssh/ssh_host_rsa_key.new.pub"
+    hr pin --host pi
+    [ "$status" -eq 1 ]
+    [[ $stderr == "ERROR: host-output-invalid: pi: /etc/ssh/ssh_host_rsa_key.new.pub is not readable by "*"; nothing was written"$'\n'* ]]
+    [[ $stderr == *$'\nnext: as root on pi: chmod 644 /etc/ssh/ssh_host_rsa_key.new.pub, then scripts/hostkey-rotate.sh pin --host pi' ]]
+  fi
   [ ! -e "$HOSTKEY_KNOWN_HOSTS" ]
   [ ! -e "$HOSTKEY_STATE_DIR" ]
 }
@@ -480,7 +490,7 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   use debian-rotated
   hr pin --host pi
   [ "$status" -eq 0 ]
-  [ "$(cat "$HOSTKEY_KNOWN_HOSTS")" = "pi $(pub "$FIX/new.pub")" ]
+  [ "$(<"$HOSTKEY_KNOWN_HOSTS")" = "pi $(pub "$FIX/new.pub")" ]
   [ ! -e "$HOSTKEY_STATE_DIR/pi.old" ]
   hr prune --host pi
   [ "$status" -eq 3 ]
@@ -493,7 +503,7 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   export TS_STUB_ARGS='/usr/sbin/tailscaled --state=/var/lib/tailscale/tailscaled.state' TS_STUB_ETIMES=100
   hr swap --host local
   [ "$status" -eq 0 ]
-  [ "$(cat "$R/etc/ssh/sshd_config.d/10-hostkey-rsa.conf")" = 'HostKey /etc/ssh/ssh_host_rsa_key' ]
+  [ "$(<"$R/etc/ssh/sshd_config.d/10-hostkey-rsa.conf")" = 'HostKey /etc/ssh/ssh_host_rsa_key' ]
   [ "$(fpr "$R/etc/ssh/ssh_host_rsa_key")" = "$NEW_FPR" ]
   [ ! -e "$R/etc/ssh/ssh_host_rsa_key.new" ]
   grep -qx 'systemctl reload ssh.service' "$LOG/calls"
@@ -519,6 +529,7 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   local how reason
   for how in sshd-t-fail sshd-extra keyscan; do
     use debian-staged "$how"
+    : >"$LOG/calls"
     case $how in
       sshd-t-fail) touch "$R/sshd-t-fail" && reason=sshd-config-invalid ;;
       sshd-extra) echo 'hostkey /etc/ssh/ssh_host_ed25519_key' >"$R/sshd-extra" && reason=extra-hostkey ;;
@@ -533,6 +544,7 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
     [ ! -e "$R/etc/ssh/ssh_host_rsa_key.retired" ]
     [ ! -e "$R/etc/ssh/sshd_config.d/10-hostkey-rsa.conf" ]
     [ -e "$R/etc/ssh/ssh_host_ed25519_key" ]
+    [ "$(grep -cx 'systemctl reload ssh.service' "$LOG/calls")" -eq "$([ "$how" = keyscan ] && echo 2 || echo 1)" ]
   done
 }
 
@@ -569,8 +581,8 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   TS_STUB_ARGS='/usr/local/sbin/tailscaled -statedir /boot/config/plugins/tailscale/state' TS_STUB_ETIMES=100 \
     hr swap --host local
   [ "$status" -eq 0 ]
-  [ "$(cat "$R/boot/config/ssh/sshd_config")" = $'Port 22\nHostKey /etc/ssh/ssh_host_rsa_key\nMatch User nobody\n  X11Forwarding no' ]
-  [ "$(cat "$R/etc/ssh/sshd_config")" = "$(cat "$R/boot/config/ssh/sshd_config")" ]
+  [ "$(<"$R/boot/config/ssh/sshd_config")" = $'Port 22\nHostKey /etc/ssh/ssh_host_rsa_key\nMatch User nobody\n  X11Forwarding no' ]
+  [ "$(<"$R/etc/ssh/sshd_config")" = "$(<"$R/boot/config/ssh/sshd_config")" ]
   [ "$(fpr "$R/boot/config/ssh/ssh_host_rsa_key")" = "$NEW_FPR" ]
   [ "$(fpr "$R/boot/config/ssh/ssh_host_rsa_key.pub")" = "$NEW_FPR" ]
   [ ! -e "$R/boot/config/ssh/ssh_host_ed25519_key" ]
@@ -585,7 +597,7 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   use macos-staged
   hr swap --host local
   [ "$status" -eq 0 ]
-  [ "$(cat "$R/etc/ssh/sshd_config.d/10-hostkey-rsa.conf")" = 'HostKey /etc/ssh/ssh_host_rsa_key' ]
+  [ "$(<"$R/etc/ssh/sshd_config.d/10-hostkey-rsa.conf")" = 'HostKey /etc/ssh/ssh_host_rsa_key' ]
   run ! grep -qE '^(systemctl|systemd-run|setsid|rc\.)' "$LOG/calls"
   grep -qx "uvx --no-config --from trash-cli==0.17.1.14 trash-put $R/etc/ssh/ssh_host_ed25519_key" "$LOG/calls"
   grep -qx "trash-put $R/etc/ssh/ssh_host_ed25519_key (home $R/var/root)" "$LOG/calls"
@@ -593,6 +605,45 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   hr empty --host local
   [ "$status" -eq 0 ]
   [ ! -s "$TRASH/index" ]
+}
+
+@test "swap on Unraid stops on a failed flash copy, its rerun copies the pair, and check reads the flash" {
+  [ "$(id -u)" -ne 0 ] || skip "root writes a file its mode makes read-only"
+  use unraid-staged
+  export TS_STUB_ARGS='/usr/local/sbin/tailscaled -statedir /boot/config/plugins/tailscale/state' TS_STUB_ETIMES=100
+  chmod 400 "$R/boot/config/ssh/ssh_host_rsa_key"
+  hr swap --host local
+  [ "$status" -eq 1 ]
+  [[ $stderr == *$'\nERROR: internal: testbox: cp -p '* ]]
+  [[ $stderr == *$'\nchanged: copied the old RSA pair to /etc/ssh/ssh_host_rsa_key.retired; moved the staged key to /etc/ssh/ssh_host_rsa_key\n'* ]]
+  [ ! -e "$R/etc/ssh/hostkey-rotate.trashed" ]
+  chmod 600 "$R/boot/config/ssh/ssh_host_rsa_key"
+  hr swap --host local
+  [ "$status" -eq 0 ]
+  [ "$(fpr "$R/boot/config/ssh/ssh_host_rsa_key")" = "$NEW_FPR" ]
+  cp -p "$FIX/keys/ssh_host_rsa_key" "$R/boot/config/ssh/ssh_host_rsa_key"
+  hr check --host local
+  [ "$status" -eq 1 ]
+  [[ $output == *$'\nproblem: the flash\'s /boot/config/ssh/ssh_host_rsa_key is not /etc/ssh/ssh_host_rsa_key\'s key, so the next boot serves another\nstate: swapped\n'* ]]
+}
+
+@test "swap stops on a failed copy to .retired or a failed trash-put, and its rerun finishes" {
+  if [ "$(id -u)" -ne 0 ]; then
+    use debian-staged retired
+    touch "$R/etc/ssh/ssh_host_rsa_key.retired.pub" && chmod 444 "$R/etc/ssh/ssh_host_rsa_key.retired.pub"
+    hr swap --host local
+    [ "$status" -eq 1 ]
+    [[ $stderr == *$'\nERROR: internal: testbox: cp -p '*$'\nchanged: nothing\n'* ]]
+    [ "$(fpr "$R/etc/ssh/ssh_host_rsa_key")" = "$OLD_RSA_FPR" ]
+  fi
+  use debian-staged trashfail
+  TRASH_STUB_FAIL=1 hr swap --host local
+  [ "$status" -eq 1 ]
+  [[ $stderr == *$'\nERROR: internal: testbox: '* ]]
+  [[ $output != *swapped:* ]]
+  hr swap --host local
+  [ "$status" -eq 0 ]
+  [ ! -e "$R/etc/ssh/ssh_host_ed25519_key" ]
 }
 
 @test "swap refuses with no trash-cli, an unsaved key file, or nothing staged, and changes nothing" {
@@ -629,6 +680,7 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   hr empty --host local
   [ "$status" -eq 3 ]
   [[ $stderr == "ERROR: not-swapped: testbox is not ready to empty: state swapped, and tailscaled has not restarted since the swap"$'\n'* ]]
+  [[ $stderr == *"; if tailscaled has not restarted a minute after the swap, scripts/hostkey-rotate.sh swap --host local again schedules it" ]]
   export TS_STUB_ETIMES=0
   TRASH_STUB_KEEP=1 hr empty --host local
   [ "$status" -eq 1 ]
@@ -655,6 +707,7 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   hr empty --host local
   [ "$status" -eq 1 ]
   [[ $stderr == "ERROR: trash-not-empty: on testbox, still there: /etc/ssh/ssh_host_ed25519_key"$'\n'* ]]
+  [[ $stderr == *$'\nnext: scripts/hostkey-rotate.sh swap --host local, which trashes each one still on disk, then scripts/hostkey-rotate.sh empty --host local' ]]
   mv "$R/etc/ssh/ssh_host_ed25519_key" "$BATS_TEST_TMPDIR/"
   hr empty --host local
   [ "$status" -eq 0 ]
@@ -675,7 +728,7 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   [ "$status" -eq 0 ]
   hr prune --host pi
   [ "$status" -eq 0 ]
-  [ "$(cat "$HOSTKEY_KNOWN_HOSTS")" = "pi $(pub "$FIX/new.pub")"$'\n'"other $(pub "$FIX/regen.pub")" ]
+  [ "$(<"$HOSTKEY_KNOWN_HOSTS")" = "pi $(pub "$FIX/new.pub")"$'\n'"other $(pub "$FIX/regen.pub")" ]
   [ ! -e "$HOSTKEY_STATE_DIR/pi.old" ]
   hr prune --host pi
   [ "$status" -eq 3 ]
