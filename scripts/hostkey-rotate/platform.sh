@@ -58,7 +58,8 @@ reload_sshd() {
 # restart_tailscaled: in five seconds, so the ssh session that runs swap is not cut by it.
 restart_tailscaled() {
   case $PLATFORM in
-    debian) systemd-run --on-active=5 --unit=hostkey-rotate-tailscaled systemctl restart tailscaled >/dev/null ;;
+    # A transient timer stays loaded after it fires, so each run needs a unit name of its own.
+    debian) systemd-run --on-active=5 --unit="hostkey-rotate-tailscaled-$$" systemctl restart tailscaled >/dev/null ;;
     unraid) setsid sh -c "sleep 5; $R/etc/rc.d/rc.tailscale restart" </dev/null >/dev/null 2>&1 & ;;
     macos) ;;
   esac

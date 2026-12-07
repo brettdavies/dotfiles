@@ -198,14 +198,15 @@ root. macOS's sudo runs `/bin/bash` 3.2, so those three files use no bash 4 cons
 - `stage` saves every old host key to 1Password through `scripts/key-save-1p.sh`, on macOS through `--save-via` and a
   Linux host. It marks each key in `/etc/ssh/hostkey-rotate.saved` and makes `ssh_host_rsa_key.new`.
 - `pin` adds `<alias> ssh-rsa` lines for the current and staged keys to the client's `known_hosts`, and caches the old
-  keys. The target is the untrusted party here: each key it names must be one `ssh-rsa` line, its current key and every
-  cached key must be one `ssh-keyscan` reads from the address and port `ssh -G` gives the alias, and otherwise `pin`
-  writes nothing.
+  keys. The target is the untrusted party here: each key it names must be one `ssh-rsa` line and its current key one
+  `ssh-keyscan` reads from the address and port `ssh -G` gives the alias, or `pin` writes nothing, and the cache keeps
+  only the keys `ssh-keyscan` returns.
 - `swap` moves the staged key into place and writes the `HostKey` line. When sshd does not then serve that key alone,
   it rolls back. Otherwise it records each old key file with its fingerprint in `/etc/ssh/hostkey-rotate.trashed`,
   trashes those files as root, and schedules a tailscaled restart.
 - `empty` empties those files from root's trash once `check`'s served test passes.
-- `prune` drops the old keys' lines from the client's `known_hosts`.
+- `prune` drops the old keys' lines for that alias from the client's `known_hosts`, and never a marker line
+  (`@revoked`, `@cert-authority`), since `ssh-keyscan` does not prove the host holds a key it offers.
 
 The line `HostKey /etc/ssh/ssh_host_rsa_key` goes in the drop-in `/etc/ssh/sshd_config.d/10-hostkey-rsa.conf` on Debian
 and macOS. On Unraid it goes before the first `Match` in both `/boot/config/ssh/sshd_config` and `/etc/ssh/sshd_config`,

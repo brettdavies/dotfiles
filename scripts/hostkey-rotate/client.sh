@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The client verbs of scripts/hostkey-rotate.sh, which sources this file: pin and prune change only this machine's
 # known_hosts and the pin cache. The target host is the untrusted party here: a key it names reaches either file only
-# in a line this side writes, and only when ssh-keyscan of the alias's own address returns it too.
+# in a line this side writes, and only when ssh-keyscan of the alias's own address returns it too. ssh-keyscan does not
+# prove the host holds that key, so prune drops only the alias's own lines and never a marker line.
 # shellcheck disable=SC2154 # HOST, KH, SD, NEW_ONLY, PRINT, and the helpers are the controller's
 
 # rsa_bits LINE: the bit count of LINE, which must be one "ssh-rsa <base64>" key.
@@ -33,7 +34,7 @@ do_pin() {
   for line in "$cur" "$new"; do
     [ -z "$line" ] || rsa_bits "$line" >/dev/null || bad_output "its reply holds a cur or new line that is not one ssh-rsa key"
   done
-  keys=$(served)
+  keys=$(served) || exit $?
   [ -z "$cur" ] || grep -qxF "$cur" <<<"$keys" || bad_output "the current key it names is not one ssh-keyscan reads from it"
   lines="${cur:+$HOST $cur}${new:+$'\n'$HOST $new}"
   if [ "$NEW_ONLY" = true ]; then
@@ -60,7 +61,7 @@ do_pin() {
 }
 
 do_prune() {
-  local pubs t b tmp cache=$SD/$HOST.old
+  local pubs t b tmp mine cache=$SD/$HOST.old
   [ -e "$cache" ] || die 3 no-pin-cache "no pin cache for $HOST at $cache, so its old keys are unknown here" \
     "ssh-keygen -R $HOST -f $KH, which drops every $HOST line, then $(again pin)"
   pubs=$(on_host --user pubs) || host_out $?
@@ -69,10 +70,15 @@ do_prune() {
       "$(again swap), then $(again)"
   done <"$cache"
   if [ -e "$KH" ]; then
+    # The numbers of $HOST's own lines, plain or hashed; a line another host shares a key with stays.
+    mine=" $(ssh-keygen -F "$HOST" -f "$KH" 2>/dev/null | sed -n 's/^# Host .* found: line \([0-9]*\).*/\1/p' | tr '\n' ' ')" \
+      || mine=" "
     tmp=$(mktemp "$KH.XXXXXX")
     cp -p "$KH" "$tmp"
-    # FILENAME, not NR == FNR: an empty cache would make every known_hosts line a key to drop.
-    awk 'FILENAME == ARGV[1] { drop[$2] = 1; next } !((($1 ~ /^@/) ? $4 : $3) in drop)' "$cache" "$KH" >"$tmp"
+    # FILENAME, not NR == FNR: an empty cache would make every known_hosts line a key to drop. A marker line stays,
+    # since dropping @revoked would trust a revoked key again.
+    awk -v mine="$mine" 'FILENAME == ARGV[1] { drop[$2] = 1; next }
+      !(index(mine, " " FNR " ") && $1 !~ /^@/ && $3 in drop)' "$cache" "$KH" >"$tmp"
     mv "$tmp" "$KH"
     changed "removed $HOST's old keys from $KH"
   fi

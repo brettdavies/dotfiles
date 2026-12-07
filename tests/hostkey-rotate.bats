@@ -20,7 +20,8 @@
 #   symlinks resolved as trash-cli does; trash-put fails when TRASH_STUB_FAIL is set, and trash-rm keeps every
 #   entry when TRASH_STUB_KEEP is set; uvx, inside the
 #   Unraid and macOS roots, runs what follows the pinned trash-cli;
-# - systemctl (failing reload when SYSTEMCTL_STUB_FAIL is set), systemd-run, setsid, hostname, and the Unraid
+# - systemctl (failing reload when SYSTEMCTL_STUB_FAIL is set), systemd-run (failing on a --unit it already made, as
+#   systemd does while the timer stays loaded), setsid, hostname, and the Unraid
 #   root's rc.sshd and rc.tailscale only record.
 # run-tests: parallel
 
@@ -108,7 +109,9 @@ echo "port 22"'
 sshd -T | while read -r k p; do [ "$k" != hostkey ] || printf "127.0.0.1 %s\n" "$(cut -d" " -f1,2 "$HOSTKEY_ROOT$p.pub")"; done'
   stub systemctl "$rec"'
 [ "$1" != reload ] || [ -z "${SYSTEMCTL_STUB_FAIL:-}" ] || exit 1'
-  stub systemd-run "$rec"
+  stub systemd-run "$rec"'
+u=$2 && touch "$LOG/units" && ! grep -qxF -- "$u" "$LOG/units" || { echo "Unit ${u#--unit=}.timer was already loaded" >&2; exit 1; }
+echo "$u" >>"$LOG/units"'
   stub setsid "$rec"
   stub hostname 'echo TestBox'
   stub pgrep '[ -n "${TS_STUB_ARGS:-}" ] && echo 4242'
@@ -481,9 +484,15 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
     [ "$status" -eq 1 ]
     [[ $stderr == "ERROR: host-output-invalid: pi: /etc/ssh/ssh_host_rsa_key.new.pub is not readable by "*"; nothing was written"$'\n'* ]]
     [[ $stderr == *$'\nnext: as root on pi: chmod 644 /etc/ssh/ssh_host_rsa_key.new.pub, then scripts/hostkey-rotate.sh pin --host pi' ]]
+    chmod 644 "$R/etc/ssh/ssh_host_rsa_key.new.pub"
   fi
   [ ! -e "$HOSTKEY_KNOWN_HOSTS" ]
   [ ! -e "$HOSTKEY_STATE_DIR" ]
+  : >"$R/keyscan"
+  hr pin --host pi
+  [ "$status" -eq 1 ]
+  [[ $stderr == "ERROR: unreachable: ssh-keyscan -p 22 pi returned no key for pi"$'\n'* ]]
+  [ "$(grep -c '^ERROR: ' <<<"$stderr")" -eq 1 ]
 }
 
 @test "pin after the swap caches nothing, and prune without a cache names ssh-keygen -R" {
@@ -507,7 +516,7 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   [ "$(fpr "$R/etc/ssh/ssh_host_rsa_key")" = "$NEW_FPR" ]
   [ ! -e "$R/etc/ssh/ssh_host_rsa_key.new" ]
   grep -qx 'systemctl reload ssh.service' "$LOG/calls"
-  grep -qx 'systemd-run --on-active=5 --unit=hostkey-rotate-tailscaled systemctl restart tailscaled' "$LOG/calls"
+  grep -qE '^systemd-run --on-active=5 --unit=hostkey-rotate-tailscaled-[0-9]+ systemctl restart tailscaled$' "$LOG/calls"
   for t in ecdsa_key ecdsa_key.pub ed25519_key ed25519_key.pub; do
     [ ! -e "$R/etc/ssh/ssh_host_$t" ]
     grep -qx "$(fpr "$FIX/keys/ssh_host_$t") /etc/ssh/ssh_host_$t" "$R/etc/ssh/hostkey-rotate.trashed"
@@ -523,6 +532,9 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   hr check --host local
   [ "$status" -eq 1 ]
   [[ $output == *$'\nproblem: tailscaled has not restarted since the swap\nstate: swapped\n'* ]]
+  hr swap --host local
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^systemd-run ' "$LOG/calls")" -eq 2 ]
 }
 
 @test "swap rolls back on sshd -t, on a second HostKey, and on a read-back mismatch" {
@@ -715,12 +727,15 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   [ "$(fpr "$R/etc/ssh/ssh_host_ecdsa_key")" = "$(fpr "$FIX/regen.pub")" ]
 }
 
-@test "prune: drops hashed and plain lines by key blob, keeps other hosts and the new key, and deletes the cache" {
+@test "prune: drops the alias's hashed and plain lines by key blob, and keeps other hosts', marker lines, and the new key" {
+  local ed ec
   use debian-staged
   hr pin --host pi
   [ "$status" -eq 0 ]
-  printf '%s\n' "pi $(pub "$FIX/keys/ssh_host_ed25519_key.pub")" "|1|c2FsdA==|aGFzaA== $(pub "$FIX/keys/ssh_host_ecdsa_key.pub")" \
-    "other $(pub "$FIX/regen.pub")" "@cert-authority pi $(pub "$FIX/keys/ssh_host_ed25519_key.pub")" >>"$HOSTKEY_KNOWN_HOSTS"
+  ed=$(pub "$FIX/keys/ssh_host_ed25519_key.pub") ec=$(pub "$FIX/keys/ssh_host_ecdsa_key.pub")
+  echo "pi $ec" >"$BATS_TEST_TMPDIR/hashed" && ssh-keygen -q -H -f "$BATS_TEST_TMPDIR/hashed" >/dev/null 2>&1
+  printf '%s\n' "pi $ed" "$(<"$BATS_TEST_TMPDIR/hashed")" "other $(pub "$FIX/regen.pub")" "other $ed" \
+    "@cert-authority pi $ed" "@revoked pi $ec" >>"$HOSTKEY_KNOWN_HOSTS"
   hr prune --host pi
   [ "$status" -eq 3 ]
   [[ $stderr == "ERROR: not-swapped: pi still has its "* ]]
@@ -728,7 +743,7 @@ hr() { run --separate-stderr "$SCRIPTS/hostkey-rotate.sh" "$@"; }
   [ "$status" -eq 0 ]
   hr prune --host pi
   [ "$status" -eq 0 ]
-  [ "$(<"$HOSTKEY_KNOWN_HOSTS")" = "pi $(pub "$FIX/new.pub")"$'\n'"other $(pub "$FIX/regen.pub")" ]
+  [ "$(<"$HOSTKEY_KNOWN_HOSTS")" = "pi $(pub "$FIX/new.pub")"$'\n'"other $(pub "$FIX/regen.pub")"$'\n'"other $ed"$'\n'"@cert-authority pi $ed"$'\n'"@revoked pi $ec" ]
   [ ! -e "$HOSTKEY_STATE_DIR/pi.old" ]
   hr prune --host pi
   [ "$status" -eq 3 ]
