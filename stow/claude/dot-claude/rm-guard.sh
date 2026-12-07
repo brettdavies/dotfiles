@@ -12,9 +12,9 @@
 #   - a command word that a parameter expansion, a brace group, a glob (zsh's
 #     included) or zsh's =name can expand to rm or to a path ending in /rm:
 #     r$x, $x"m", r${x}m, r{m,}, /bin/r[m], /bin/r?, /bin/r(m), =rm; or to a
-#     name the guard reads a command through, listed in WALKED: sud[o] rm x,
-#     gi[t] rm x, bas[h] -c '...', =sudo rm x. The guard does not work out the
-#     expansion, so the command is not rebuilt.
+#     name in WALKED, a wrapper or command whose words the guard reads as a
+#     command: sud[o] rm x, gi[t] rm x, bas[h] -c '...', =sudo rm x. The guard
+#     does not work out the expansion, so the command is not rebuilt.
 #   - git rm
 #   - find or gfind with -delete, or with -exec, -execdir, -ok or -okdir
 #     running rm

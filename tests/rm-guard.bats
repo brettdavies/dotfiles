@@ -97,6 +97,7 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 @test "an rm behind a wrapper is denied, and the wrapper stays" {
   assert_rebuilt 'sudo -u bob rm x' 'sudo -u bob trash x'
   assert_rebuilt '$HOME/bin/sudo rm x' '$HOME/bin/sudo trash x'
+  assert_rebuilt 'x/sud[o]~y/sudo rm x' 'x/sud[o]~y/sudo trash x'
   assert_rebuilt 'env FOO=1 nice -n 5 gtime -f %e rm x' 'env FOO=1 nice -n 5 gtime -f %e trash x'
   assert_rebuilt 'timeout -k 5 30 rm x && nohup rm y' 'timeout -k 5 30 trash x && nohup trash y'
 }
@@ -442,11 +443,12 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 
 @test "WALKED holds every name resolve() and check() branch on, but rm and the grammar words" {
   local arms walked
-  arms=$(awk '/^(resolve|check)\(\) \{/ { f = 1; next } /^}/ { f = 0 }
-    f && /^ *[a-z.!'\''{][^()]*\)/ { sub(/\).*/, ""); gsub(/[ '\'']/, ""); gsub(/\|/, "\n"); print }' "$HOOK" |
-    grep -vxE 'if|then|elif|else|do|while|until|!|\{|function|rm' | sort -u)
-  walked=$(awk '/^readonly -a WALKED=\(/ { f = 1 } f { print } f && /\)$/ { exit }' "$HOOK" |
-    sed 's/^readonly -a WALKED=(//; s/)$//' | tr -s ' ' '\n' | grep -v '^$' | sort -u)
+  # bash prints each case arm on a line of its own, however the hook lays it out.
+  arms=$(bash -c 'eval "$(sed -n "/^resolve() {/,/^}/p; /^check() {/,/^}/p" "$1")"; declare -f resolve check' _ "$HOOK" |
+    sed -nE 's/^ *([^ ()|]+( \| [^ ()|]+)*)\)$/\1/p' | sed 's/ | /|/g' | tr '|' '\n' | tr -d "'\"" | sed 's|^\*/||' |
+    grep -vxE '\*|-.*|if|then|elif|else|do|while|until|!|\{|function|rm' | sort -u)
+  walked=$(bash -c 'eval "$(awk "/^readonly -a WALKED=\\(/ { f = 1 } f { print } f && /\\)\$/ { exit }" "$1")"
+    printf "%s\n" "${WALKED[@]}"' _ "$HOOK" | sort -u)
   echo "arms: $arms"
   echo "walked: $walked"
   [ -n "$walked" ]
