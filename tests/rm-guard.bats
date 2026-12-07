@@ -98,6 +98,7 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   assert_rebuilt 'sudo -u bob rm x' 'sudo -u bob trash x'
   assert_rebuilt '$HOME/bin/sudo rm x' '$HOME/bin/sudo trash x'
   assert_rebuilt 'x/sud[o]~y/sudo rm x' 'x/sud[o]~y/sudo trash x'
+  assert_rebuilt '${x%/*}/sudo rm x' '${x%/*}/sudo trash x'
   assert_rebuilt 'env FOO=1 nice -n 5 gtime -f %e rm x' 'env FOO=1 nice -n 5 gtime -f %e trash x'
   assert_rebuilt 'timeout -k 5 30 rm x && nohup rm y' 'timeout -k 5 30 trash x && nohup trash y'
 }
@@ -433,7 +434,7 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   local c
   for c in 'sud[o] rm x' 'gi[t] rm x' 'bas[h] -c "rm x"' '=sudo rm x' 'su{do,} rm x' '/usr/bin/sud? rm x' \
     'x=o; sud$x rm x' '/usr/bin/sudo~x rm x' 'nohup sud[o] rm x' 'ti[m]e rm x' 'xarg[s] rm <f' \
-    'fin[d] . -exec rm {} +' 'ev[a]l "rm x"'; do
+    'fin[d] . -exec rm {} +' 'ev[a]l "rm x"' '${x#*/}o rm x' '{a,b/}sudo rm x' '${x:-a/sud}o rm x'; do
     decide "$c"
     echo "$c: decision=$DECISION text=$TEXT"
     [ "$DECISION" = DENY ]
