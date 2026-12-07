@@ -30,13 +30,11 @@
 #
 # A separator inside a quoted string counts as a separator, since a shell or a
 # runner (bash -c, eval, ssh, xargs) may run that text. The one exception is a
-# quoted argument of grep, egrep, fgrep or rg where that tool is the bare first
-# word of a simple command outside any subshell, substitution or backticks:
-# such a tool only searches its arguments, so its quoted strings end no command.
-# The command is read as written, with no exception, when it holds a newline, a
-# <, a $'...' string, a double-quoted $( or backtick, a quote with no partner,
-# or rg's --pre or --hostname-bin, which run a program. The merge text is read
-# as written either way.
+# command that is one plain call of grep, egrep, fgrep or rg (see
+# mask_reader_quotes): such a tool only searches its arguments, so its quoted
+# strings end no command. A pipe, a redirect, a second command, a substitution
+# or an expansion makes the command not plain, and it is read as written. The
+# merge text is read as written either way.
 #
 # Protocol: exit 0 + JSON deny on stdout to block. Exit 0 + no output to allow.
 # Exit 2 + JSON deny when the call cannot be checked: no JSON parser on PATH,
@@ -100,45 +98,33 @@ split_words() {
   N=${#T[@]}
 }
 
-# Sets MASKED to CMD with the separators inside each quoted string turned to _,
-# where the string is an argument of a reader that opens a simple command
-# outside any subshell, substitution or backticks. MASKED is CMD as written when
-# the scan could misread the quoting or the reader could run a program.
+# Sets MASKED to CMD with the separators inside its quoted strings turned to _
+# when CMD is one plain call of grep, egrep, fgrep or rg, and to CMD as written
+# otherwise. Only a plain call is read this way: its tool is its bare first word,
+# and it holds no newline, no ; & | < > $ ` or \ outside quotes, no $ ` or \
+# inside double quotes, no quote without a partner, and no rg --pre or
+# --hostname-bin, which run a program. In that shape bash reads the quotes as
+# this scan does, nothing runs before or after the tool, and every other word is
+# an argument the tool only searches.
 mask_reader_quotes() {
-  local s=$CMD out='' c d inner i j n=${#CMD} cs=0 depth=0 bt=0
+  local s=$CMD out='' u q
   MASKED=$CMD
-  [[ $s != *[$'\n<']* && $s != *"\$'"* && $s != *--pre* && $s != *--hostname-bin* ]] || return 0
-  for ((i = 0; i < n; i++)); do
-    c=${s:i:1}
-    if [[ $c == \\ ]]; then
-      out+=${s:i:2}
-      i=$((i + 1))
-      continue
-    fi
-    if [[ $c == [\'\"] ]]; then
-      for ((j = i + 1; j < n; j++)); do
-        d=${s:j:1}
-        [[ $d != "$c" ]] || break
-        if [[ $c == \" && $d == \\ ]]; then j=$((j + 1)); fi
-      done
-      ((j < n)) || return 0
-      inner=${s:i+1:j-i-1}
-      # shellcheck disable=SC2016  # a literal $( or backtick in the quoted text, never expanded
-      [[ $c == \' || ($inner != *'$('* && $inner != *'`'*) ]] || return 0
-      if ((! depth && ! bt)) && [[ ${out:cs} =~ $READER_RE ]]; then
-        inner=${inner//[';&|(){}`']/_}
-      fi
-      out+=$c$inner$c
-      i=$j
-      continue
-    fi
-    out+=$c
-    case $c in
-      '(') depth=$((depth + 1)) ;;
-      ')') if ((depth)); then depth=$((depth - 1)); fi ;;
-      '`') bt=$((! bt)) ;;
-      [';&|']) if ((! depth && ! bt)); then cs=${#out}; fi ;;
-    esac
+  [[ $s =~ $READER_RE && $s != *$'\n'* ]] || return 0
+  u=${s//[\'\"]/}
+  [[ $u != *--pre* && $u != *--hostname-bin* ]] || return 0
+  while [[ -n $s ]]; do
+    u=${s%%[\'\"]*}
+    [[ $u != *[';&|<>$`'\\]* ]] || return 0
+    out+=$u
+    s=${s:${#u}}
+    [[ -n $s ]] || break
+    q=${s:0:1}
+    s=${s:1}
+    [[ $s == *"$q"* ]] || return 0
+    u=${s%%"$q"*}
+    [[ $q == \' || $u != *[\$\`\\]* ]] || return 0
+    out+=$q${u//[';&|(){}`']/_}$q
+    s=${s:${#u}+1}
   done
   MASKED=$out
 }
