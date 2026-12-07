@@ -393,6 +393,17 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 # Denied without a rebuilt command
 # ---------------------------------------------------------------------------
 
+@test "a command word whose brace or glob expansion can make rm is denied, to be edited by hand" {
+  local c
+  for c in 'r{m,} x' '/bin/r[m] x' '/bin/r? x' '/bin{/rm,} x' '/bin/r(m) x' '=rm x' '/bin/rm~x x' \
+    'sudo r{m,} x' 'bash -c "r{m,} x"' 'echo $(/bin/r[m] x)' 'f() { r{m,} x; }'; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = DENY ]
+    [[ "$TEXT" == *"edit it by hand."* ]]
+  done
+}
+
 @test "git rm --cached and --dry-run are denied, sending the call to the user" {
   decide 'git rm --cached .env'
   [ "$DECISION" = DENY ]
@@ -484,6 +495,17 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   [ "$DECISION" = ALLOW ]
   decide 'docker run --rm img && rsync -a --delete a/ b/'
   [ "$DECISION" = ALLOW ]
+}
+
+@test "a brace or glob that cannot make rm a command passes" {
+  local c
+  for c in "[ -f x ] && [[ -d y ]] && echo 'rm'" "case \$x in r*) echo 'rm' ;; *) ;; esac" "f() { echo 'rm'; }" \
+    'for f in r*; do echo "$f"; done' '/usr/{bin,lib}/tool r{m,} /bin/r?' "./build/*/tool 'rm' && ~/bin/tool 'rm'" \
+    '"$RM" x && ${x}/tool r[m]'; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = ALLOW ]
+  done
 }
 
 @test "a word that only holds rm after a \$( ) passes" {
