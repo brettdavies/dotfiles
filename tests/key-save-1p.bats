@@ -6,7 +6,8 @@
 #
 # The keys are throwaway: ssh-keygen and gpg --homedir make them under
 # BATS_FILE_TMPDIR. `op`, `date`, `ssh`, and `gpg` are stubs ahead of PATH:
-# `op` records its argv and stdin under OP_LOG and answers `read` from
+# `op` records its argv, stdin, and environment under OP_LOG, answers `item
+# create` with OP_STUB_CREATE_OUT or a fixed id, and answers `read` from
 # OP_STUB_READ_FILE; `date +%F` answers a fixed day; `ssh -Q key` answers a
 # fixed list; `gpg` runs the real gpg with a per-test --homedir, so nothing
 # reads ~/.gnupg.
@@ -25,10 +26,16 @@ setup_file() {
   ssh-keygen -q -t rsa -b 2048 -N '' -C rsa-test -f "$FIX/rsa"
   ssh-keygen -q -t ed25519 -N '' -C ed-test -f "$FIX/ed"
   ssh-keygen -q -t rsa -b 2048 -N secret -C pw-test -f "$FIX/rsapw"
-  printf '\0\0\0\023ssh-mldsa44-ed25519\0\0\0\040%s' 0123456789abcdef0123456789abcdef |
-    base64 -w0 | sed 's/^/ssh-mldsa44-ed25519 /' >"$FIX/mldsa.pub"
-  printf '%s\n' '-----BEGIN OPENSSH PRIVATE KEY-----' 'bWxkc2Etbm90LXJlYWQtaGVyZQ==' \
+  printf '\0\0\0\023ssh-mldsa44-ed25519\0\0\0\040%s' 0123456789abcdef0123456789abcdef \
+    | base64 -w0 | sed 's/^/ssh-mldsa44-ed25519 /' >"$FIX/mldsa.pub"
+  printf '%s\n' '-----BEGIN OPENSSH PRIVATE KEY-----' 'bWxkc2Etbm90LXJlYWQtaGVyZQ==' 'c2Vjb25kLWxpbmU=' \
     '-----END OPENSSH PRIVATE KEY-----' >"$FIX/mldsa"
+  head -n 2 "$FIX/mldsa" >"$FIX/mldsa-short"
+  head -n 1 "$FIX/mldsa" >"$FIX/mldsa-header"
+  head -n 5 "$FIX/rsa" >"$FIX/rsa-short"
+  printf '\n\n' | cat "$FIX/mldsa" - >"$FIX/mldsa-nl"
+  printf '%s' "$(cat "$FIX/mldsa")" >"$FIX/mldsa-nonl"
+  for k in rsa ed mldsa; do cp "$FIX/$k" "$FIX/$k-back"; done
   mkdir -m 700 "$FIX/gnupg"
   gpg --homedir "$FIX/gnupg" --batch --passphrase '' \
     --quick-gen-key 'Throwaway <throwaway@example.invalid>' ed25519 sign never 2>/dev/null
@@ -40,18 +47,23 @@ setup_file() {
   gpg --homedir "$FIX/gnupg" --armor --export "$GPG_FPR" >"$FIX/gpg-pub.asc"
 
   stub_uname "$STUBS"
-  stub op "printf '%s\n' \"\$*\" >>\"\$OP_LOG/argv\"
-if [ \"\$1 \$2\" = 'item create' ]; then
-  cat >\"\$OP_LOG/stdin\"
-  [ -z \"\${OP_STUB_CREATE_FAIL:-}\" ] || { echo \"\$OP_STUB_CREATE_FAIL\" >&2; exit 1; }
-  case \" \$* \" in *' --dry-run '*) cat \"\$OP_LOG/stdin\"; exit 0 ;; esac
-  echo '{\"id\":\"stubid\",\"title\":\"stub\"}'
-elif [ \"\$1\" = read ]; then
-  [ -z \"\${OP_STUB_READ_FAIL:-}\" ] || { echo \"\$OP_STUB_READ_FAIL\" >&2; exit 1; }
-  cat \"\$OP_STUB_READ_FILE\"
+  stub op "$(cat <<'EOF'
+printf '%s\n' "$*" >>"$OP_LOG/argv"
+env >>"$OP_LOG/env"
+if [ "$1 $2" = 'item create' ]; then
+  cat >"$OP_LOG/stdin"
+  [ -z "${OP_STUB_CREATE_FAIL:-}" ] || { echo "$OP_STUB_CREATE_FAIL" >&2; exit 1; }
+  case " $* " in *' --dry-run '*) cat "$OP_LOG/stdin"; exit 0 ;; esac
+  ok='{"id":"stubid"}'
+  printf '%s\n' "${OP_STUB_CREATE_OUT:-$ok}"
+elif [ "$1" = read ]; then
+  [ -z "${OP_STUB_READ_FAIL:-}" ] || { echo "$OP_STUB_READ_FAIL" >&2; exit 1; }
+  cat "$OP_STUB_READ_FILE"
 else
-  echo \"op stub: unexpected \$*\" >&2; exit 64
-fi"
+  echo "op stub: unexpected $*" >&2; exit 64
+fi
+EOF
+  )"
   stub date "[ \"\$*\" = +%F ] && { echo 2026-12-07; exit 0; }
 exec $(command -v date) \"\$@\""
   stub ssh "[ \"\$*\" = '-Q key' ] || { echo \"ssh stub: unexpected \$*\" >&2; exit 64; }
@@ -68,7 +80,7 @@ setup() {
   export OP_LOG="$BATS_TEST_TMPDIR/op" GPG_SHOW_HOME="$BATS_TEST_TMPDIR/gnupg"
   mkdir -p "$OP_LOG"
   mkdir -m 700 "$GPG_SHOW_HOME"
-  export OP_STUB_READ_FILE="$FIX/rsa.pub"
+  export OP_STUB_READ_FILE="$FIX/rsa-back"
   PATH="$STUBS:$PATH"
 }
 
@@ -109,6 +121,7 @@ without_op() {
   refute_grep -qF -- "$(body "$FIX/rsa")" "$OP_LOG/argv"
   grep -qF -- "$(body "$FIX/rsa")" "$OP_LOG/stdin"
   grep -qx 'item create --vault secrets-dev --tags ssh,bigdaddy --format json -' "$OP_LOG/argv"
+  grep -qx 'read op://secrets-dev/stubid/private key' "$OP_LOG/argv"
   [ "$(jaq -r .title "$OP_LOG/stdin")" = "SSH Key - login brett_auth_rsa (bigdaddy)" ]
   [ "$(jaq -r .category "$OP_LOG/stdin")" = SECURE_NOTE ]
   [ "$(field 'private key' .type)" = CONCEALED ]
@@ -134,27 +147,34 @@ without_op() {
   local b
   b=$(body "$FIX/rsa")
   save "${login_args[@]}" --pubkey "$(cat "$FIX/ed.pub")" <"$FIX/rsa"
-  [ "$status" -eq 3 ]; [[ $stderr != *"$b"* ]]
+  [ "$status" -eq 3 ]
+  [[ $stderr != *"$b"* ]]
   OP_STUB_CREATE_FAIL='create refused' save "${login_args[@]}" <"$FIX/rsa"
-  [ "$status" -eq 1 ]; [[ $stderr != *"$b"* ]]
+  [ "$status" -eq 1 ]
+  [[ $stderr != *"$b"* ]]
   OP_STUB_READ_FAIL='read refused' save "${login_args[@]}" <"$FIX/rsa"
-  [ "$status" -eq 1 ]; [[ $stderr != *"$b"* ]]
-  OP_STUB_READ_FILE="$FIX/ed.pub" save "${login_args[@]}" <"$FIX/rsa"
-  [ "$status" -eq 1 ]; [[ $stderr != *"$b"* ]]
+  [ "$status" -eq 1 ]
+  [[ $stderr != *"$b"* ]]
+  OP_STUB_READ_FILE="$FIX/ed-back" save "${login_args[@]}" <"$FIX/rsa"
+  [ "$status" -eq 1 ]
+  [[ $stderr != *"$b"* ]]
   save "${login_args[@]}" <"$FIX/rsapw"
-  [ "$status" -eq 3 ]; [[ $stderr != *"$(body "$FIX/rsapw")"* ]]
+  [ "$status" -eq 3 ]
+  [[ $stderr != *"$(body "$FIX/rsapw")"* ]]
   save "${login_args[@]}" --dry-run <"$FIX/rsa"
-  [ "$status" -eq 0 ]; [[ $output != *"$b"* ]]; [[ $stderr != *"$b"* ]]
+  [ "$status" -eq 0 ]
+  [[ $output != *"$b"* ]]
+  [[ $stderr != *"$b"* ]]
 }
 
-@test "the script holds no here-string or heredoc" {
-  run grep -n '<<' "$SCRIPT"
+@test "the script writes no temporary file: no here-string, heredoc, or mktemp" {
+  run grep -n -e '<<' -e mktemp "$SCRIPT"
   [ "$status" -eq 1 ]
 }
 
 @test "the fingerprint equals ssh-keygen -l for an RSA and an Ed25519 key" {
   for k in rsa ed; do
-    OP_STUB_READ_FILE="$FIX/$k.pub" save "${login_args[@]}" <"$FIX/$k"
+    OP_STUB_READ_FILE="$FIX/$k-back" save "${login_args[@]}" <"$FIX/$k"
     [ "$status" -eq 0 ]
     [ "$(cut -d' ' -f2 <<<"$output")" = "$(ssh-keygen -lf "$FIX/$k.pub" | cut -d' ' -f2)" ]
   done
@@ -186,7 +206,7 @@ without_op() {
 }
 
 @test "--pubkey of a type unknown here is stored with the checking machine named" {
-  OP_STUB_READ_FILE="$FIX/mldsa.pub" save --retired --role host --machine pool \
+  OP_STUB_READ_FILE="$FIX/mldsa-back" save --retired --role host --machine pool \
     --path /etc/ssh/ssh_host_mldsa44_ed25519_key --pubkey "$(cat "$FIX/mldsa.pub")" <"$FIX/mldsa"
   [ "$status" -eq 0 ]
   [ "$(field 'public key' .value)" = "$(cat "$FIX/mldsa.pub")" ]
@@ -241,7 +261,7 @@ without_op() {
 }
 
 @test "fingerprint-mismatch when the read-back returns another key" {
-  OP_STUB_READ_FILE="$FIX/ed.pub" save "${login_args[@]}" <"$FIX/rsa"
+  OP_STUB_READ_FILE="$FIX/ed-back" save "${login_args[@]}" <"$FIX/rsa"
   [ "$status" -eq 1 ]
   [[ $stderr == *"ERROR: fingerprint-mismatch: "*stubid* ]]
   [[ $stderr == *"changed: created item stubid"* ]]
@@ -282,16 +302,19 @@ without_op() {
   grep -q -- '--dry-run' "$OP_LOG/argv"
   refute_grep -q '^read ' "$OP_LOG/argv"
   [[ $output == *'<redacted>'* ]]
-  [[ $output == *"dry-run: $(ssh-keygen -lf "$FIX/rsa.pub" | cut -d' ' -f2) SSH Key - login brett_auth_rsa (bigdaddy)"* ]]
+  [[ $output == *"dry-run: $(ssh-keygen -lf "$FIX/rsa.pub" | cut -d' ' -f2) SSH Key - login brett_auth_rsa (bigdaddy) (vault secrets-dev, tags ssh,bigdaddy)"* ]]
 }
 
 @test "bad-usage: a missing --role, two input modes, an unknown role" {
   save --machine bigdaddy --path /x <"$FIX/rsa"
-  [ "$status" -eq 2 ]; [[ $stderr == *"ERROR: bad-usage: "* ]]
+  [ "$status" -eq 2 ]
+  [[ $stderr == *"ERROR: bad-usage: "* ]]
   save --public --gpg --role login --machine bigdaddy --path /x <"$FIX/rsa"
-  [ "$status" -eq 2 ]; [[ $stderr == *"ERROR: bad-usage: "* ]]
+  [ "$status" -eq 2 ]
+  [[ $stderr == *"ERROR: bad-usage: "* ]]
   save --role admin --machine bigdaddy --path /x <"$FIX/rsa"
-  [ "$status" -eq 2 ]; [[ $stderr == *"ERROR: bad-usage: "* ]]
+  [ "$status" -eq 2 ]
+  [[ $stderr == *"ERROR: bad-usage: "* ]]
   local edpub
   edpub=$(cat "$FIX/ed.pub")
   save --public --pubkey "$edpub" --role login --machine bigdaddy --path /x <"$FIX/ed.pub"
@@ -310,4 +333,90 @@ without_op() {
   save --retired "${login_args[@]}" <"$FIX/rsa"
   [ "$status" -eq 0 ]
   refute_grep -q $'\xe2\x80\x94' "$OP_LOG/stdin"
+}
+
+@test "a truncated private key fails before any op call" {
+  local pk
+  pk=$(cat "$FIX/mldsa.pub")
+  save "${login_args[@]}" <"$FIX/rsa-short"
+  [ "$status" -eq 3 ]
+  [[ $stderr == *"ERROR: not-a-private-key: "* ]]
+  save "${login_args[@]}" --pubkey "$pk" <"$FIX/mldsa-short"
+  [ "$status" -eq 3 ]
+  [[ $stderr == *"ERROR: not-a-private-key: "* ]]
+  save "${login_args[@]}" --pubkey "$pk" <"$FIX/mldsa-header"
+  [ "$status" -eq 3 ]
+  [[ $stderr == *"ERROR: not-a-private-key: "* ]]
+  [ ! -e "$OP_LOG/argv" ]
+}
+
+@test "an unknown type's read-back compares bytes, across op's trailing newlines" {
+  local args=(--retired --role host --machine pool --path /etc/ssh/ssh_host_mldsa44_ed25519_key)
+  local pk
+  pk=$(cat "$FIX/mldsa.pub")
+  OP_STUB_READ_FILE="$FIX/mldsa-nl" save "${args[@]}" --pubkey "$pk" <"$FIX/mldsa"
+  [ "$status" -eq 0 ]
+  OP_STUB_READ_FILE="$FIX/mldsa-nonl" save "${args[@]}" --pubkey "$pk" <"$FIX/mldsa"
+  [ "$status" -eq 0 ]
+  grep -qx 'read op://secrets-dev/stubid/private key' "$OP_LOG/argv"
+  OP_STUB_READ_FILE="$FIX/mldsa-short" save "${args[@]}" --pubkey "$pk" <"$FIX/mldsa"
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"ERROR: fingerprint-mismatch: "* ]]
+  [[ $stderr == *"changed: created item stubid"* ]]
+}
+
+@test "the private key never reaches op's argv or environment, or any output" {
+  local b
+  b=$(body "$FIX/rsa")
+  save "${login_args[@]}" <"$FIX/rsa"
+  [ "$status" -eq 0 ]
+  refute_grep -qF -- "$b" "$OP_LOG/argv"
+  refute_grep -qF -- "$b" "$OP_LOG/env"
+  [[ $output != *"$b"* ]]
+  [[ $stderr != *"$b"* ]]
+}
+
+@test "a create with no item id reports that an item may exist" {
+  OP_STUB_CREATE_OUT='{}' save "${login_args[@]}" <"$FIX/rsa"
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"ERROR: op-save-failed: "* ]]
+  [[ $stderr == *"changed: an item titled 'SSH Key - login brett_auth_rsa (bigdaddy)' may exist in secrets-dev"* ]]
+  OP_STUB_CREATE_OUT='not json' save "${login_args[@]}" <"$FIX/rsa"
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"ERROR: op-save-failed: "* ]]
+  [[ $stderr == *"may exist in secrets-dev"* ]]
+}
+
+@test "unsupported-platform's next: pipes the key from this machine to the Linux server" {
+  STUB_UNAME=Darwin save "${login_args[@]}" <"$FIX/rsa"
+  [ "$status" -eq 3 ]
+  [[ $stderr == *"next: "*"sudo cat /home/u/.ssh/brett_auth_rsa | ssh "*"key-save-1p.sh --role login --machine bigdaddy --path /home/u/.ssh/brett_auth_rsa"* ]]
+}
+
+@test "a passphrase-protected key is named as such" {
+  save "${login_args[@]}" <"$FIX/rsapw"
+  [ "$status" -eq 3 ]
+  [[ $stderr == *"ERROR: not-a-private-key: "*passphrase-protected* ]]
+}
+
+@test "bad-usage names an invalid --machine and a flag taken as a value" {
+  save --role login --machine 'my host' --path /x <"$FIX/rsa"
+  [ "$status" -eq 2 ]
+  [[ $stderr == *"--machine 'my host': "* ]]
+  save --role --machine pool --path /x <"$FIX/rsa"
+  [ "$status" -eq 2 ]
+  [[ $stderr == *"--role needs a value, got --machine"* ]]
+}
+
+@test "a failed read-back names the fingerprint it expected" {
+  OP_STUB_READ_FAIL='[ERROR] network' save "${login_args[@]}" <"$FIX/rsa"
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"expected $(ssh-keygen -lf "$FIX/rsa.pub" | cut -d' ' -f2)"* ]]
+}
+
+@test "--help says Linux only and shows an example" {
+  save --help
+  [ "$status" -eq 0 ]
+  [[ $output == *"Linux only"* ]]
+  [[ $output == *"example: "*"| scripts/key-save-1p.sh"* ]]
 }
