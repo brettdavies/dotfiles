@@ -492,19 +492,20 @@ that it runs on Linux, and the RETIRED convention.
 ### U2. `scripts/hostkey-rotate.sh`: rotate one host's sshd key
 
 **Touches:** `scripts/hostkey-rotate.sh` (new, executable: flags, transport, the client verbs, and `stage`'s saves),
-`scripts/hostkey-rotate/host.sh` (new: the host side, run as root on the target), `tests/hostkey-rotate.bats` (new),
-`AGENTS.md` (one section). Nothing under `config/`: the drop-in is one line that `host.sh` writes (E6).
+`scripts/hostkey-rotate/host.sh` (new: the host side's state, `check`, and `stage`), `scripts/hostkey-rotate/swap.sh`
+(new: `swap` and `empty`), `scripts/hostkey-rotate/platform.sh` (new: the per-platform code and tailscaled),
+`tests/hostkey-rotate.bats` (new), `AGENTS.md` (one section). Nothing under `config/`: the drop-in is one line that
+`platform.sh` writes (E6).
 
 **Goal:** the script S7 asks for, plus the client-side steps that keep `known_hosts` in step (KTD2, KTD11).
 
-**Shape (E6).** The controller runs as Brett wherever it is invoked. Every root action lives in `host.sh`, which the
-controller streams to `bash -s` as root on the target: `sudo bash -s -- <verb> …` for `--host local`,
+**Shape (E6).** The controller runs as Brett wherever it is invoked. Every root action lives in
+`scripts/hostkey-rotate/`, whose three files the controller streams together to `bash -s` as root on the target: `sudo bash -s -- <verb> …` for `--host local`,
 `ssh <alias> bash -s -- …` when the remote login is root, and `ssh <alias> sudo -n bash -s -- …` otherwise. `host.sh`
 owns every file under `/etc/ssh` and `/boot/config/ssh`, the marker, the record, and root's trash; the controller owns
 1Password (through U1), `known_hosts`, and the pin cache. On the Mac `sudo`'s `secure_path` resolves `bash` to
-`/bin/bash` 3.2, so `host.sh` uses no bash 4 construct; `tests/bash-version-guard.bats` already fails a script that uses
-one without the guard block. Each file is held to the 200-line review trigger; past it, the platform code moves to a
-third file that the controller streams together with `host.sh`.
+`/bin/bash` 3.2, so those files use no bash 4 construct; `tests/bash-version-guard.bats` already fails a script that
+uses one without the guard block. Each file is held to the 200-line review trigger.
 
 **Interface:**
 
@@ -545,8 +546,9 @@ the record was written (`ps -o etimes=` against the record's mtime). Key files t
 `unserved` and never fail the test.
 
 **Tailscale (E5).** The var root comes from the oldest `tailscaled` process's arguments (`pgrep -xo tailscaled`, then
-`ps -o args= -p`): the `--statedir` or `-statedir` value, else the directory of `--state` or `-state`, else
-`/var/lib/tailscale`. Measured 2026-12-07: the Linux server and the Pi run
+`ps -o args= -p`): the `--statedir` or `-statedir` value; else the directory of an absolute `--state` or `-state` path
+when that directory is named `tailscale` (any case); else `/var/lib/tailscale` when neither flag is given; else none,
+and `check` reports the own-key test as not applicable. Measured 2026-12-07: the Linux server and the Pi run
 `--state=/var/lib/tailscale/tailscaled.state`, the NAS `-statedir /boot/config/plugins/tailscale/state`, and the Mac
 runs no `tailscaled`. Clients ask for RSA alone, so only an RSA key of its own matters: `tailscale-own-keys` fires for
 `<var root>/ssh/ssh_host_rsa_key` and nothing else.
@@ -556,7 +558,8 @@ runs no `tailscaled`. Clients ask for RSA alone, so only an RSA key of its own m
 - **`check`** (host, read-only, `sudo -n`): the lines of the sample below, ending with `state:` and `next:`. Exit 0 only
   in state `rotated`, 1 otherwise; a state is its answer, so it prints no reason line.
 - **`stage`** (host and controller). Refuses on Dropbear (`unsupported-sshd`), on a tailscaled RSA key of its own
-  (`tailscale-own-keys`), and in any state but `original` or `staged`. `host.sh keys` lists each `ssh_host_*_key` (on
+  (`tailscale-own-keys`), and in any state but `original` or `staged` (`wrong-state`, with that state's `next:`;
+  provisional). `host.sh keys` lists each `ssh_host_*_key` (on
   Unraid also each `/boot/config/ssh/ssh_host_*_key`) with its type, fingerprint, and `.pub` line, after the host's own
   `ssh-keygen -y` confirms the pair. For each key not yet in the marker, the controller streams the private key
   (`sudo cat` locally, `ssh <alias> [sudo -n] cat` remotely) into
@@ -583,15 +586,18 @@ runs no `tailscaled`. Clients ask for RSA alone, so only an RSA key of its own m
   5. `sshd -t` (else `sshd-config-invalid`); `sshd -T` lists that one `hostkey` (else `extra-hostkey`, naming the
      others); reloads; the read-back half of the served test (else `readback-mismatch`). Each failure renames `.retired`
      back, removes the line, reloads, and exits 1 with `changed: nothing`.
-  6. For each old key file, the `.retired` pair, and the marker: appends its path to the record, then `trash-put`s it as
-     root. Schedules the tailscaled restart (table below), and prints the new fingerprint and the `changed:` list.
+  6. Writes the record whole before anything is trashed: a `<fingerprint> <path>` line for each old key file and its
+     `.pub`, the `.retired` pair, and the marker (`-` in place of its fingerprint). Then `trash-put`s each as root,
+     schedules the tailscaled restart (table below), and prints the new fingerprint and the `changed:` list.
 
   Rerun in state `swapping`, it compares `ssh_host_rsa_key`'s fingerprint with the marker's `new` line: equal means the
-  rename happened, so it continues from step 4, and otherwise from step 3. Rerun in state `swapped` with a recorded
-  path still on disk, it trashes that path.
+  rename happened, so it continues from step 4, and otherwise from step 3. Rerun in state `swapped`, it trashes each
+  recorded path that still holds its recorded fingerprint, and lists one that holds another key as `regenerated`.
 - **`empty`** (host, S14's separate step). Refuses unless the state is `swapped` and the served test passes
-  (`not-swapped`). Runs `trash-rm <path>` for each path in the record, checks each with `test ! -e` and for no line
-  naming it in `trash-list` (`trash-not-empty` names any left), then trashes and empties the record the same way.
+  (`not-swapped`). Runs `trash-rm <path>` for each path in the record, then checks each: a path on disk that still
+  holds its recorded fingerprint (or, for the marker, exists at all), or a line naming it in `trash-list`, is
+  `trash-not-empty`, which names every one left. A path that holds another key is one the OS regenerated: it passes and
+  is listed as `regenerated` (provisional). Then trashes and empties the record the same way.
 - **`prune`** (client). Refuses while the host still serves a key in the cache (`not-swapped`), and when there is no
   cache (`no-pin-cache`). Removes from `known_hosts` every line, hashed or plain, whose key blob is in the cache,
   through a temporary file in the same directory renamed over it, then deletes the cache.
@@ -617,10 +623,10 @@ host: raspberry (Linux, debian, OpenSSH_9.2p1)
 hostkey: /etc/ssh/ssh_host_rsa_key RSA 4096 SHA256:…  (only HostKey in sshd -T)
 served on 5922 (sshd): RSA 4096 SHA256:…
 tailscale: var root /var/lib/tailscale, own RSA key: none, started after swap: yes
-unserved: /etc/ssh/ssh_host_ed25519_key ED25519 (regenerated by the OS; harmless)
+unserved: /etc/ssh/ssh_host_ed25519_key ED25519 (not served; harmless)
 trash-cli: trash-put 0.17.1.14
 state: swapped
-next: empty --host raspberry (ready: the served test passes)
+next: scripts/hostkey-rotate.sh empty --host raspberry (ready: the served test passes)
 ```
 
 **Errors (closed set, KTD10):** each prints `changed:` and a `next:` line with the command that resolves it.
@@ -634,6 +640,7 @@ next: empty --host raspberry (ready: the served test passes)
 | `unsupported-platform` | 3    | `check`, `stage`, `swap`, `empty`                                                                             |
 | `unsupported-sshd`     | 3    | `stage`, `swap`                                                                                               |
 | `tailscale-own-keys`   | 3    | `stage`, `swap`                                                                                               |
+| `wrong-state`          | 3    | `stage`, in a state past `staged` (provisional)                                                               |
 | `not-staged`           | 3    | `swap`, `pin --new-only`                                                                                      |
 | `old-keys-not-saved`   | 3    | `swap`                                                                                                        |
 | `not-swapped`          | 3    | `empty`, `prune`                                                                                              |
@@ -653,7 +660,7 @@ next: empty --host raspberry (ready: the served test passes)
 
 **Tests (`tests/hostkey-rotate.bats`, `# run-tests: parallel`):**
 
-- `setup_file` copies `hostkey-rotate.sh` and `hostkey-rotate/host.sh` into `BATS_FILE_TMPDIR/scripts/`, with a stub
+- `setup_file` copies `hostkey-rotate.sh` and `hostkey-rotate/` into `BATS_FILE_TMPDIR/scripts/`, with a stub
   `key-save-1p.sh` beside them that records its argv and stdin and prints a `saved:` line, so the suite needs no seam
   for U1's path. It builds one sandbox root per platform (Debian, Unraid, macOS) holding real `ssh-keygen` keys: an
   Ed25519, an ECDSA, and an RSA-1024 old set, and one RSA-4096 key made once for the tests that start from `staged`.
