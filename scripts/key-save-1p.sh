@@ -116,12 +116,12 @@ fingerprint() {
   printf 'SHA256:%s\n' "${fp%%=*}"
 }
 
-# gpg_sec: the "<fpr> <algo>/<bits>" of the first secret key in the armored block on stdin;
-# fails when gpg cannot read all of it, which a truncated block can still yield a fingerprint from.
+# gpg_sec: the "<fpr> <algo>/<bits>" of the first secret key in the armored block on stdin; prints nothing and
+# fails when gpg cannot read all of it, since a truncated block can still yield the primary's fingerprint.
 gpg_sec() {
-  gpg --batch --no-autostart --with-colons --show-keys 2>/dev/null | awk -F: '
+  local sec && sec=$(gpg --batch --no-autostart --with-colons --show-keys 2>/dev/null | awk -F: '
     $1 == "sec" && !want { algo = $17 != "" ? $17 : ($4 <= 3 ? "rsa" : $4 == 17 ? "dsa" : $4); bits = $3; want = 1 }
-    $1 == "fpr" && want == 1 { print $10, algo "/" bits; want = 2 }'
+    $1 == "fpr" && want == 1 { print $10, algo "/" bits; want = 2 }') && printf '%s\n' "$sec"
 }
 
 # hex: the bytes of the base64 on stdin as " xx xx ...", so a substring match stays byte-aligned.
@@ -231,7 +231,7 @@ REF="op://$VAULT/$ITEM_ID/private key"
 readback_failed() { die 1 op-save-failed "op read of $REF failed; expected $FPR" "op read '$REF' | $1"; }
 BACK_FPR=""
 case $MODE/$CHECKED_ELSEWHERE in
-  gpg/*) BACK=$(op read "$REF" | gpg_sec) || readback_failed "gpg --show-keys" && BACK_FPR=${BACK%% *} ;;
+  gpg/*) BACK=$(op read "$REF" | { gpg_sec || true; }) || readback_failed "gpg --show-keys" && BACK_FPR=${BACK%% *} ;;
   public/*)
     REF="op://$VAULT/$ITEM_ID/public key"
     BACK=$(op read "$REF") || readback_failed "ssh-keygen -lf -"

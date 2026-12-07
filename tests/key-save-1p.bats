@@ -37,6 +37,14 @@ setup_file() {
     printf '\0\0\0\010%s' private!
   } | base64 -w 64 \
     | { echo '-----BEGIN OPENSSH PRIVATE KEY-----' && cat && echo '-----END OPENSSH PRIVATE KEY-----'; } >"$FIX/mldsa"
+  # The same blob under aes256-ctr and bcrypt: the public blob stays in the clear header, so only the cipher shows it.
+  {
+    printf 'openssh-key-v1\0\0\0\0\012aes256-ctr\0\0\0\006bcrypt\0\0\0\030\0\0\0\020%s\0\0\0\020' 0123456789abcdef
+    printf '\0\0\0\001\0\0\0\073'
+    cat "$FIX/mldsa.blob"
+    printf '\0\0\0\020%s' ciphertext-bytes
+  } | base64 -w 64 \
+    | { echo '-----BEGIN OPENSSH PRIVATE KEY-----' && cat && echo '-----END OPENSSH PRIVATE KEY-----'; } >"$FIX/mldsa-enc"
   printf '%s\n' '-----BEGIN OPENSSH PRIVATE KEY-----' 'bWxkc2Etbm90LXJlYWQtaGVyZQ==' \
     '-----END OPENSSH PRIVATE KEY-----' >"$FIX/mldsa-garbage"
   head -n 2 "$FIX/mldsa" >"$FIX/mldsa-short"
@@ -274,6 +282,10 @@ without_op() {
   [ "$(field fingerprint .value)" = "$GPG_FPR" ]
   [ "$(field 'key type' .value)" = 'openpgp ed25519/255' ]
   [ -z "$(field 'public key' .value)" ]
+  OP_STUB_READ_FILE="$FIX/gpg-cut-end.asc" save --gpg --role signing --machine bigdaddy --path /home/u/.gnupg <"$FIX/gpg.asc"
+  [ "$status" -eq 1 ]
+  [[ $stderr == *"ERROR: fingerprint-mismatch: "* ]]
+  [[ $stderr == *"changed: created item stubid"* ]]
 }
 
 @test "--gpg refuses a public-key export" {
@@ -448,6 +460,9 @@ without_op() {
   save "${args[@]}" --pubkey 'ssh-mldsa44-ed25519 abc' <"$FIX/mldsa"
   [ "$status" -eq 2 ]
   [[ $stderr == *"ERROR: bad-usage: --pubkey is not a public key line"* ]]
+  save "${args[@]}" --pubkey "$MLDSA_PUB" <"$FIX/mldsa-enc"
+  [ "$status" -eq 3 ]
+  [[ $stderr == *"ERROR: not-a-private-key: stdin is a passphrase-protected key"* ]]
   [ ! -e "$OP_LOG/argv" ]
 }
 
