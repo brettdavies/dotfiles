@@ -23,7 +23,7 @@ trap 'block "failed [guard-internal-error] at line $LINENO, so this call did not
 # Read hook input from fd 0.
 #
 # Do NOT use `$(</dev/stdin)`. Claude Code's hook runner spawns this script with
-# fd 0 connected via a pipe in a way where `open("/dev/stdin")` returns ENXIO
+# fd 0 connected to a socket, and `open("/dev/stdin")` on a socket returns ENXIO
 # ("No such device or address"). `cat` reads fd 0 directly via read(2) without
 # opening /dev/stdin, so it works in every context where bash's `</dev/stdin`
 # works and also in the hook-runner context where the latter fails.

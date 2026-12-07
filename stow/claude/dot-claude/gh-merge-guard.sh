@@ -104,11 +104,12 @@ split_words() {
 # and it holds no newline, none of ; & | < > ( ) { } [ ] $ ` * ? # ^ or \
 # outside quotes, no $ ` or \ inside double quotes, no quote without a partner,
 # and no rg --pre or --hostname-bin, which run a program. The Bash tool runs
-# commands in zsh, whose ( opens =(...) and glob qualifiers that run code, and
-# whose extendedglob makes # ^ glob operators. In that shape bash and zsh pair
-# the quotes as this scan does, expand no word but a leading ~, run nothing
-# before or after the tool, and every other word is an argument the tool only
-# searches.
+# commands in zsh, whose ( opens =(...), and opens a glob qualifier that runs
+# code where bareglobqual is on; # and ^ are glob operators where extendedglob
+# is on. The hook cannot see the shell's options, so it bans these characters
+# under every option set. In a plain call, bash and zsh pair the quotes as this
+# scan does, expand no word but a leading ~, run nothing before or after the
+# tool, and every other word is an argument the tool only searches.
 mask_reader_quotes() {
   local s=$CMD out='' u q
   MASKED=$CMD
