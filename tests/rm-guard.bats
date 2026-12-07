@@ -265,7 +265,9 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   assert_rebuilt "r''m x" 'trash x'
   assert_rebuilt '"r"m -f x' 'trash x'
   assert_rebuilt '\r\m x' 'trash x'
+  assert_rebuilt "r\$''m x" 'trash x'
   assert_rebuilt 'find . -de""lete' 'find . -exec trash {} + -prune'
+  assert_rebuilt "find . -\$''delete" 'find . -exec trash {} + -prune'
 }
 
 @test "a script a shell reads from a heredoc or a here-string is read" {
@@ -291,6 +293,10 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 
 @test "a redirection between rm and its options stays in the rebuilt command" {
   assert_rebuilt 'rm 2>/dev/null -f x' 'trash 2>/dev/null x'
+}
+
+@test "a {name} redirection before rm stays in the rebuilt command" {
+  assert_rebuilt '{fd}>/tmp/l rm x' '{fd}>/tmp/l trash x'
 }
 
 @test "an rm or -delete spelled in \$'...' escapes is denied" {
@@ -393,6 +399,34 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 # Denied without a rebuilt command
 # ---------------------------------------------------------------------------
 
+@test "a command word whose brace or glob expansion can make rm is denied, to be edited by hand" {
+  local c
+  for c in 'r{m,} x' '/bin/r[m] x' '/bin/r? x' '/bin{/rm,} x' '/bin/r(m) x' '=rm x' '/bin/rm~x x' \
+    'sudo r{m,} x' 'bash -c "r{m,} x"' 'echo $(/bin/r[m] x)' 'f() { r{m,} x; }' \
+    '/bin/r?~x/y x' '/bin/r?~x/git x' '/bin/r?~x/sudo x' '/bin/r[[:IDENT:]] x' "/bin/r\$''? x" \
+    '/bin/rx#m x' '/bin/rm^x x' '/bin/rm# x' '/bin/rm?(x) x' '/bin/rm?ir(:s/dir//) x' '/bin/{r..r}{m..m} x' \
+    '/bin/[r-r][m-m] x' '/bin/[!n]m x' '/bin/r[m~] x' '/bin/r[~m] x' '/bin/r[!~] x' "/bin/r[m'~'] x" \
+    '/tmp/a~/../../bin/r? x' '/bin/r[~m]~x/git x' '/usr/bin/sudo(:s/sudo/rm/) -rf x' \
+    'nohup /usr/bin/env(:s/env/rm/) x' 'busybox(:s/busybox/rm/) x' "/bin/?\$''m x" "/bin/?\$\"\"m x"; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = DENY ]
+    [[ "$TEXT" == *"edit it by hand."* ]]
+  done
+}
+
+@test "a command word that a parameter expansion can make rm is denied, to be edited by hand" {
+  local c
+  for c in 'r${x}m x' 'x=m; r$x x' '/bin/r$x x' '${x}m x' 'sudo "r$x" x' 'x=m; r$~x x' 'x=m; /bin/r$~x x' \
+    'x=m; r$=x x' 'x=r; $x"m" y' '"$x"m y' '$x\m y' "\$x''m y" '/bin/$x"m" y' "bash -c '\$x\"m\" y'" \
+    'echo $($x"m" y)' 'sudo "$x"m y'; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = DENY ]
+    [[ "$TEXT" == *"edit it by hand."* ]]
+  done
+}
+
 @test "git rm --cached and --dry-run are denied, sending the call to the user" {
   decide 'git rm --cached .env'
   [ "$DECISION" = DENY ]
@@ -484,6 +518,19 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   [ "$DECISION" = ALLOW ]
   decide 'docker run --rm img && rsync -a --delete a/ b/'
   [ "$DECISION" = ALLOW ]
+}
+
+@test "a brace or glob that cannot make rm a command passes" {
+  local c
+  for c in "[ -f x ] && [[ -d y ]] && echo 'rm'" "case \$x in r*) echo 'rm' ;; *) ;; esac" "f() { echo 'rm'; }" \
+    'for f in r*; do echo "$f"; done' '/usr/{bin,lib}/tool r{m,} /bin/r?' "./build/*/tool 'rm' && ~/bin/tool 'rm'" \
+    '"$RM" x && ${x}/tool r[m]' '"$EDITOR" f "rm" && $x x && ${dir}/$tool && python$ver x' \
+    'exec {fd}>/tmp/l; man rm' "cat<(echo) x; echo 'rm'" 'REF=HEAD^ git show $REF; echo rm' \
+    "URL='http://x/#frag' curl \"\$URL\"; echo rm" "if(true) then echo 'rm'; fi && time(ls)"; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = ALLOW ]
+  done
 }
 
 @test "a word that only holds rm after a \$( ) passes" {
