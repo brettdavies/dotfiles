@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# Save one key to 1Password as a Secure Note, then read the stored copy back and
+# check its fingerprint. The key arrives on stdin and reaches `op` only through
+# a pipe: never an argv, an environment variable, or a file.
+#
+# Linux only: ssh-keygen refuses a key read from a pipe on macOS, which reports
+# a pipe as mode 0660 owned by the caller. Pipe a key from another machine in
+# over ssh: ssh <host> 'sudo cat <path>' | scripts/key-save-1p.sh ...
+#
+# The key is held in an unexported variable and handed on with printf: bash
+# before 5.1 writes a here-string or heredoc to a temporary file.
+#
+# Errors read "ERROR: <reason>: <message>", then "changed:" and "next:" lines.
+# Exit codes: 0 saved, 1 a failed save or read-back, 2 bad usage, 3 refused.
+
+set -Eeuo pipefail
+set -f
+
+VAULT=secrets-dev
+CHANGED=nothing
+
+usage() {
+  printf '%s\n' \
+    "usage: scripts/key-save-1p.sh --role <login|signing|host|machine|authorized> --machine <name> --path <path>" \
+    "                              [--retired] [--public | --gpg] [--pubkey '<public key line>'] [--dry-run] < input" \
+    "       scripts/key-save-1p.sh --help" \
+    "Saves the key on stdin to the 1Password vault $VAULT as a Secure Note and checks the stored copy." \
+    "  (default)  stdin is a private key ssh-keygen reads; stores it, its public line, and its fingerprint" \
+    "  --public   stdin is one authorized_keys line, options allowed; stores the line, no private key" \
+    "  --gpg      stdin is gpg --export-secret-keys --armor <fpr>; stores the block and its fingerprint" \
+    "  --retired  title prefix 'RETIRED - ', tag retired, and a purge-after date six months on" \
+    "  --pubkey   the .pub line beside the key, which must match it; a key type this OpenSSH cannot" \
+    "             read is stored as given, its pair checked on --machine" \
+    "  --dry-run  passes --dry-run to op item create and prints the item with the key redacted" \
+    "reasons: bad-usage (2), unsupported-platform (3), not-a-private-key (3), pubkey-mismatch (3)," \
+    "         op-missing (3), op-save-failed (1), fingerprint-mismatch (1), internal (1)"
+}
+
+# die EXIT REASON MESSAGE NEXT
+die() {
+  printf 'ERROR: %s: %s\nchanged: %s\nnext: %s\n' "$2" "$3" "$CHANGED" "$4" >&2
+  exit "$1"
+}
+
+usage_error() {
+  printf 'ERROR: bad-usage: %s\nchanged: nothing\nnext: fix the arguments, as the usage below shows\n' "$1" >&2
+  usage >&2
+  exit 2
+}
+
+# A command substitution reports nothing itself: the main shell reports the
+# assignment that ran it.
+on_err() {
+  local rc=$? line=$1 cmd=$2
+  [ "$BASH_SUBSHELL" -eq 0 ] || exit "$rc"
+  trap - ERR
+  die 1 internal "$cmd failed at line $line (exit $rc)" "rerun the same command"
+}
+trap 'on_err "$LINENO" "$BASH_COMMAND"' ERR
+
+need() { [ $# -ge 2 ] || usage_error "$1 needs a value"; }
+one_mode() { [ "$MODE" = private ] || usage_error "--public and --gpg are two input modes; pass one"; }
+
+ROLE="" MACHINE="" KEY_PATH="" PUBKEY="" MODE=private RETIRED=false DRY_RUN=false
+while [ $# -gt 0 ]; do
+  case $1 in
+    --help | -h) usage && exit 0 ;;
+    --role) need "$@" && ROLE=$2 && shift 2 ;;
+    --machine) need "$@" && MACHINE=$2 && shift 2 ;;
+    --path) need "$@" && KEY_PATH=$2 && shift 2 ;;
+    --pubkey) need "$@" && PUBKEY=$2 && shift 2 ;;
+    --public | --gpg) one_mode && MODE=${1#--} && shift ;;
+    --retired) RETIRED=true && shift ;;
+    --dry-run) DRY_RUN=true && shift ;;
+    *) usage_error "unknown argument: $1" ;;
+  esac
+done
+
+case $ROLE in
+  login) ROLE_TEXT="Login key: authenticates SSH logins and GitHub access." ;;
+  signing) ROLE_TEXT="Signing key: signs git commits and tags." ;;
+  host) ROLE_TEXT="sshd host key: identifies the host to SSH clients." ;;
+  machine) ROLE_TEXT="Machine key: logs in from this machine to other hosts." ;;
+  authorized) ROLE_TEXT="Authorized key: a line from an authorized_keys file; no private half is held." ;;
+  "") usage_error "--role is required" ;;
+  *) usage_error "unknown role: $ROLE (login, signing, host, machine, authorized)" ;;
+esac
+[[ $MACHINE =~ ^[A-Za-z0-9._-]+$ ]] || usage_error "--machine is required: letters, digits, '.', '_', '-'"
+[ -n "$KEY_PATH" ] || usage_error "--path is required"
+[ -z "$PUBKEY" ] || [ "$MODE" = private ] || usage_error "--pubkey goes with the default mode only"
+[[ $KEY_PATH$PUBKEY != *$'\xe2\x80\x94'* ]] || usage_error "an em dash in --path or --pubkey"
+[ ! -t 0 ] || usage_error "stdin is a terminal; pipe the key in"
+
+[ "$(uname -s)" = Linux ] || die 3 unsupported-platform "this is $(uname -s); ssh-keygen reads a key from a pipe only on Linux" \
+  "run it on the Linux server, piping the key there: ssh <host> 'sudo cat <path>' | ~/dotfiles/scripts/key-save-1p.sh ..."
+command -v op >/dev/null || die 3 op-missing "no op on PATH" "brew install --cask 1password-cli, then rerun"
+
+KEY=$(cat)
+
+# parse_line LINE: sets L_TYPE and L_BLOB from a public key line, options allowed.
+parse_line() {
+  local word prev=""
+  [[ $1 != *$'\n'* ]] || return 1
+  for word in $1; do
+    if [[ $prev =~ ^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+$ && $word =~ ^[A-Za-z0-9+/]+=*$ ]]; then
+      L_TYPE=$prev L_BLOB=$word
+      return 0
+    fi
+    prev=$word
+  done
+  return 1
+}
+
+# fingerprint BLOB: what ssh-keygen -l prints, for any key type.
+fingerprint() {
+  local fp
+  fp=$(printf '%s' "$1" | base64 -d 2>/dev/null | openssl dgst -sha256 -binary | base64 -w0) || return 1
+  printf 'SHA256:%s\n' "${fp%%=*}"
+}
+
+# gpg_sec: the "<fpr> <algo>/<bits>" of the first secret key in the armored block on stdin.
+gpg_sec() {
+  { gpg --batch --no-autostart --with-colons --show-keys 2>/dev/null || true; } | awk -F: '
+    $1 == "sec" { algo = $17 != "" ? $17 : ($4 <= 3 ? "rsa" : $4 == 17 ? "dsa" : $4); bits = $3; want = 1; next }
+    $1 == "fpr" && want { print $10, algo "/" bits; exit }'
+}
+
+not_private() {
+  ! parse_line "$KEY" || die 3 not-a-private-key "stdin holds a public key line ($L_TYPE)" "rerun with --public"
+  [[ $KEY != *"-----BEGIN PGP"* ]] || die 3 not-a-private-key "stdin holds an armored OpenPGP block" "rerun with --gpg"
+  die 3 not-a-private-key "ssh-keygen -y cannot read stdin as a private key without a passphrase" \
+    "pipe the private key file itself, or use --public or --gpg for that input"
+}
+
+CHECKED_ELSEWHERE=false
+case $MODE in
+  private)
+    [ -n "$KEY" ] || not_private
+    if [ -n "$PUBKEY" ]; then
+      parse_line "$PUBKEY" || usage_error "--pubkey is not a public key line"
+      PK_TYPE=$L_TYPE PK_BLOB=$L_BLOB
+      KNOWN=$(ssh -Q key)
+      if [[ $'\n'$KNOWN$'\n' != *$'\n'$PK_TYPE$'\n'* ]]; then
+        [[ $KEY == *"-----BEGIN "*"PRIVATE KEY-----"* ]] || not_private
+        CHECKED_ELSEWHERE=true
+      fi
+    fi
+    if [ "$CHECKED_ELSEWHERE" = true ]; then
+      PUB_LINE=$PUBKEY
+    else
+      PUB_LINE=$(printf '%s\n' "$KEY" | ssh-keygen -y -P '' -f /dev/stdin 2>/dev/null) || not_private
+      parse_line "$PUB_LINE" || not_private
+      [ -z "$PUBKEY" ] || [ "$PK_TYPE $PK_BLOB" = "$L_TYPE $L_BLOB" ] || die 3 pubkey-mismatch \
+        "--pubkey ($PK_TYPE) is not the public half of the key on stdin ($L_TYPE)" \
+        "re-read the .pub beside $KEY_PATH on $MACHINE and pass that line"
+    fi
+    parse_line "$PUB_LINE"
+    KEY_TYPE=$L_TYPE
+    FPR=$(fingerprint "$L_BLOB")
+    ;;
+  public)
+    parse_line "$KEY" || die 3 not-a-private-key "stdin holds no single authorized_keys line" \
+      "pipe one authorized_keys line, or drop --public for a private key"
+    PUB_LINE=$KEY KEY_TYPE=$L_TYPE
+    FPR=$(fingerprint "$L_BLOB") || die 3 not-a-private-key "the key in stdin's line is not valid base64" \
+      "pipe the line exactly as authorized_keys holds it"
+    ;;
+  gpg)
+    SEC=$(printf '%s\n' "$KEY" | gpg_sec)
+    [ -n "$SEC" ] || die 3 not-a-private-key "gpg finds no secret key on stdin" \
+      "pipe gpg --export-secret-keys --armor <fpr>, or drop --gpg for an SSH key"
+    FPR=${SEC%% *} KEY_TYPE="openpgp ${SEC#* }" PUB_LINE=""
+    ;;
+esac
+
+TODAY=$(date +%F)
+BASE=${KEY_PATH%/}
+TITLE="SSH Key - $ROLE ${BASE##*/} ($MACHINE)" TAGS="ssh,$MACHINE"
+[ "$MODE" != gpg ] || TITLE="GPG Key - $ROLE ${FPR: -16} ($MACHINE)" TAGS="gpg,$MACHINE"
+NOTES="$ROLE_TEXT"$'\n'"Installed at $KEY_PATH on $MACHINE."$'\n'"Saved $TODAY by scripts/key-save-1p.sh."
+[ "$CHECKED_ELSEWHERE" = false ] \
+  || NOTES+=$'\n'"Pair checked on $MACHINE by its own ssh-keygen; the OpenSSH that saved it cannot read $KEY_TYPE."
+if [ "$RETIRED" = true ]; then
+  TITLE="RETIRED - $TITLE" TAGS+=",retired"
+  NOTES+=$'\n'"Retired $TODAY. Purge after: $(date -d "$TODAY +6 months" +%F)."
+fi
+
+# item_json: the item, with the key from stdin as its concealed private key field.
+# shellcheck disable=SC2016 # $title and the rest are jaq variables
+item_json() {
+  jaq -n --rawfile k /dev/stdin --arg title "$TITLE" --arg notes "$NOTES" --arg pub "$PUB_LINE" \
+    --arg fpr "$FPR" --arg type "$KEY_TYPE" --arg machine "$MACHINE" --arg path "$KEY_PATH" --arg mode "$MODE" '
+    def text($id; $label; $v): {id: $id, type: "STRING", label: $label, value: $v};
+    {title: $title, category: "SECURE_NOTE", fields: (
+      [{id: "notesPlain", type: "STRING", purpose: "NOTES", label: "notesPlain", value: $notes}]
+      + (if $mode == "public" then [] else [{id: "private_key", type: "CONCEALED", label: "private key", value: $k}] end)
+      + (if $pub == "" then [] else [text("public_key"; "public key"; $pub)] end)
+      + [text("fingerprint"; "fingerprint"; $fpr), text("key_type"; "key type"; $type),
+         text("machine"; "machine"; $machine), text("path"; "path"; $path)])}'
+}
+
+if [ "$DRY_RUN" = true ]; then
+  printf '%s\n' "$KEY" | item_json | op item create --vault "$VAULT" --tags "$TAGS" --format json --dry-run - >/dev/null \
+    || die 1 op-save-failed "op item create --dry-run failed; its message is above" "fix what op names, then rerun"
+  printf '%s\n' "$KEY" | item_json | jaq '(.fields[] | select(.id == "private_key") | .value) = "<redacted>"'
+  printf 'dry-run: %s %s\n' "$FPR" "$TITLE"
+  exit 0
+fi
+
+CREATED=$(printf '%s\n' "$KEY" | item_json | op item create --vault "$VAULT" --tags "$TAGS" --format json -) \
+  || die 1 op-save-failed "op item create failed for $TITLE; its message is above" "fix what op names, then rerun"
+ITEM_ID=$(printf '%s' "$CREATED" | jaq -r '.id // empty')
+[ -n "$ITEM_ID" ] || die 1 op-save-failed "op item create returned no item id for $TITLE" "look for $TITLE in $VAULT"
+CHANGED="created item $ITEM_ID"
+
+if [ "$MODE" = gpg ]; then
+  REF="op://$VAULT/$ITEM_ID/private key"
+  BACK=$(op read "$REF" | gpg_sec) || die 1 op-save-failed "op read of $REF failed" "op read '$REF' | gpg --show-keys"
+  BACK_FPR=${BACK%% *}
+else
+  REF="op://$VAULT/$ITEM_ID/public key"
+  BACK=$(op read "$REF") || die 1 op-save-failed "op read of $REF failed" "op read '$REF'"
+  BACK_FPR=""
+  ! parse_line "$BACK" || BACK_FPR=$(fingerprint "$L_BLOB") || BACK_FPR=""
+fi
+[ "$BACK_FPR" = "$FPR" ] || die 1 fingerprint-mismatch "item $ITEM_ID reads back as ${BACK_FPR:-no key}, not $FPR" \
+  "op item delete $ITEM_ID --vault $VAULT --archive, then rerun"
+
+printf 'saved: %s %s %s\n' "$FPR" "$ITEM_ID" "$TITLE"
