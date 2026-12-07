@@ -1568,7 +1568,13 @@ None blocks PR 1's build: E-D3 only names a test seam.
   PR 1's exact Touches and Adds and their red-first tests, for the slot that builds it. Three choices are provisional,
   pending Brett: E-D1, E-D2, E-D3. Appendix: Engineering Review.
 - 2026-12-07 00:44 CST: PR 1 built as #555 (U1 and U2). `ce-code-review` round 1 and `/devex-review` started on head
-  `f81f0be`.
+  `67e5bcd`, whose code is `f81f0be`'s.
+- 2026-12-07 00:50 CST: PR 1 reviews ended on head `67e5bcd`, both on Opus, one round each. `ce-code-review` round 1:
+  ready to merge, no P0 or P1, three P3s: the pin comment's registry-parity claim and the `NOTE:` line's stream are
+  fixed, and the refusal of a `tmp.mount` that is not the mask stays. `/devex-review`: no P0 or P1, live score 7/10,
+  three P3s fixed in #555 (the `provenance-mismatch` reason row, usage errors naming the argument, replacing a non-mask
+  `tmp.mount`). Its three runbook P2s went to the coordinating session for Brett: deploy the mask in Phase 1, the
+  `sudo -i` home path in step 2.3, and a WebKit launch in V6. No second round.
 
 ## GSTACK REVIEW REPORT
 
