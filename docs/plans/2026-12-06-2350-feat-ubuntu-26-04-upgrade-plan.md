@@ -1290,6 +1290,7 @@ Unresolved decisions: none.
   24.04; each G3 line names its rollback; a root shell covers the sudo-rs swap; R5 gains the NAS mount commands; U2
   states its exit and message contract; U1 names the missing-os-release case; the CI wording names `ubuntu-latest`.
   Ledger in the DX appendix.
+- 2026-12-07 00:16 CST: `/plan-eng-review` started.
 
 ## GSTACK REVIEW REPORT
 
