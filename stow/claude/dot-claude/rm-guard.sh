@@ -8,13 +8,16 @@
 #   - rm, also written \rm, /bin/rm, r''m or $'\x72m', or run through command,
 #     xargs, fd -x, or a wrapper (sudo, doas, env, timeout, gtimeout, nice,
 #     nohup, exec, time, gtime, coproc, flock, setsid, noglob, busybox, stdbuf,
-#     ionice, chrt, taskset, caffeinate, arch, chronic, unbuffer, runuser)
-#   - a command word that a parameter expansion, a brace group, a glob (zsh's
-#     included) or zsh's =name can expand to rm or to a path ending in /rm:
-#     r$x, $x"m", r${x}m, r{m,}, /bin/r[m], /bin/r?, /bin/r(m), =rm; or to a
-#     name in WALKED, a wrapper or command whose words the guard reads as a
-#     command: sud[o] rm x, gi[t] rm x, bas[h] -c '...', =sudo rm x. The guard
-#     does not work out the expansion, so the command is not rebuilt.
+#     ionice, chrt, taskset, caffeinate, arch, chronic, unbuffer, runuser,
+#     and zsh's nocorrect and -)
+#   - a command word that a parameter expansion, a substitution whose output
+#     the guard cannot work out, a brace group, a glob (zsh's included) or
+#     zsh's =name can expand to rm or to a path ending in /rm: r$x, $x"m",
+#     r${x}m, r$(:)m, r{m,}, /bin/r[m], /bin/r?, /bin/r(m), =rm; or to a name
+#     in WALKED, a wrapper or command whose words the guard reads as a command,
+#     or a cat, echo or printf whose output it reads: sud[o] rm x, gi[t] rm x,
+#     bas[h] -c '...', =sudo rm x, ech[o] 'rm x' | bash. The guard does not
+#     work out the expansion, so the command is not rebuilt.
 #   - git rm
 #   - find or gfind with -delete, or with -exec, -execdir, -ok or -okdir
 #     running rm
@@ -29,7 +32,9 @@
 # substitution, quoted or not, inside ${...} and $(( )) as well, and in a
 # heredoc body whose delimiter is unquoted. What a cat heredoc, echo or printf
 # writes into a substitution is read in its place where it runs: as a
-# command's name, among a find's words, or as a script handed on.
+# command's name, among a find's words, or in a script handed on, as an
+# argument, a here-string, or the output of a cat, echo or printf piped into a
+# shell.
 # Passed: trash, and text that only names rm: a quoted string, a search
 # pattern, a heredoc body, a comment, a commit or PR body.
 #
@@ -55,7 +60,8 @@
 # stands for both letters (`/bin/??`, `/bin/[q-r][l-m]`), zsh's
 # case-insensitive or approximate glob flags (`/bin/(#i)RM`), a glob
 # qualifier's modifier (`/bin/rmdir(:s/dir//)`), and a glob read without case
-# (zsh's NO_CASE_GLOB).
+# (zsh's NO_CASE_GLOB). So does a printf whose name is a glob, building rm
+# from parts for a shell (`prin[t]f '%s%s x' r m | bash`).
 #
 # The tokenizer is pr-draft-guard.sh's, carried here so this guard deploys as
 # one file. It differs in these ways:
@@ -114,32 +120,38 @@ readonly REASON=permanent-delete
 # shellcheck disable=SC2088  # shown to the agent as a path, never expanded
 readonly DOCS='~/.claude/CLAUDE.md § "CLI tools"'
 readonly BUILT="from a substitution's output"
+# Stands in a script for a substitution's output the guard cannot work out;
+# expands_to_walked reads it as any text.
+readonly UNKNOWN='…'
 # ssh's short options that take a value.
 readonly SSH_VALUE=BbcDEeFIiJLlmOoPpQRSWw
-# Every name the case arms in resolve() and check() branch on, but rm and the
-# grammar words no expansion can make (if, then, elif, else, do, while, until,
-# !, { and function). tests/rm-guard.bats holds the two lists equal.
+# Every name the case arms in resolve(), check() and static_out() branch on,
+# but rm and the grammar words no expansion can make (if, then, elif, else, do,
+# while, until, !, {, function and zsh's nocorrect). tests/rm-guard.bats holds
+# the two lists equal.
 readonly -a WALKED=(builtin noglob busybox nohup setsid coproc flock command exec sudo env timeout gtimeout nice
   time gtime xargs stdbuf ionice chrt taskset caffeinate doas chronic unbuffer arch watch su runuser
-  git bash sh zsh dash ssh eval trap sg source . alias find gfind fd fdfind)
+  git bash sh zsh dash ssh eval trap sg source . alias find gfind fd fdfind cat echo printf -)
 # A quote or backslash as the JSON payload writes it, and as the command does.
 readonly QJ="('|\\\\\"|\\\\\\\\)" QC="[\"'\\\\]"
 # An escape, in hex or octal, that spells one of the characters of rm and
-# -delete; a printf whose output a shell or a substitution reads; and a find
-# with a substitution in it.
+# -delete; a printf whose output a substitution or any piped command reads,
+# since the text cannot show whether that command is a shell, with the span to
+# the pipe crossing ; and &, which a quoted format or a 2>&1 can hold; and a
+# find with a substitution in it.
 readonly ESCAPE='\\+([xuU]0*(7[24]|6[45cCdD]|2[dD])|0{0,2}(1(4[45]|5[45]|6[24])|55))'
-readonly PRINTF_RUN='(\$\(|`|<\()[[:space:]]*printf|printf[^|;&]*\|[[:space:]]*(sudo[[:space:]]+)?(bash|sh|zsh|dash|ssh)([^[:alnum:]_.-]|$)'
+readonly PRINTF_RUN='(\$\(|`|<\()[[:space:]]*printf|printf[^|]*\|'
 readonly FIND_SUBST='find[^|;&]*(\$\(|`)'
 
 # Whether text $1, whose quotes and backslashes match $2, can run a deletion
 # that no word in it spells whole: rm or -delete split by quotes (a $'' or $""
 # too) or backslashes, or by the edges of a substitution, whose output joins
-# the text around it; an escape; a printf a shell reads; a find built by a
-# substitution; a lone r or m between the edge of a word and a brace, glob or
-# parameter expansion, which can make the rest of rm, or after a parameter's
-# name and a quote ($x"m"); or an r or m opening a brace sequence or bracket
-# range ({r..r}, [r-r]). In the JSON, a newline or tab before the word is \n
-# or \t.
+# the text around it; an escape; a printf piped into any command or read by a
+# substitution; a find built by a substitution; a lone r or m between the edge
+# of a word and a brace, glob or parameter expansion, which can make the rest
+# of rm, or after a parameter's name and a quote ($x"m"); or an r or m opening
+# a brace sequence or bracket range ({r..r}, [r-r]). In the JSON, a newline or
+# tab before the word is \n or \t.
 spelled() {
   local q="(\\\$?$2)"
   local split="(^|[^[:alnum:]_.-]|\\\\[nt])$q*(r$q*m|-$q*d$q*e$q*l$q*e$q*t$q*e)$q*([^[:alnum:]_.-]|$)"
@@ -261,7 +273,7 @@ function brace(   st, d, dq, ch, j) {
     if (ch == "\\") { i++; continue }
     if (ch == "\"") { dq = !dq; continue }
     if (!dq && ch == "\047" && (j = close_quote(i, ch))) { i = j; continue }
-    if (ch == "`") { body(ch); continue }
+    if (ch == "`") { body(ch, dq); continue }
     if (ch == "$" && substr(s, i + 1, 1) == "(") { if (substr(s, i + 2, 1) != "(" || !arith(i + 1)) body("$"); continue }
     if (ch == "$" && substr(s, i + 1, 1) == "{") { d++; i++; continue }
     if (!dq && ch == "}" && d-- == 0) break
@@ -297,9 +309,16 @@ function cmd_start(p, st,   k, c) {
 # A quote with no partner is taken as a literal: an apostrophe in a heredoc or
 # comment inside the body is text to bash. The patterns of a case statement
 # end in a ) that closes no (, so the body does not end there.
-function body(open,   st, j, d, ch, cs, win, pat, pd, ps) {
+function body(open, dq,   st, j, d, ch, cs, win, pat, pd, ps) {
   val = val "\001"
-  if (open == "`") { st = i + 1; j = index(substr(s, st), "`"); i = j ? st + j - 1 : n + 1 }
+  if (open == "`") {
+    st = i + 1
+    for (i = st; i <= n; i++) {
+      ch = substr(s, i, 1)
+      if (ch == "\\") { i++; continue }
+      if (ch == "`") break
+    }
+  }
   else {
     st = i + 2; d = 1
     for (i = st; i <= n; i++) {
@@ -323,7 +342,18 @@ function body(open,   st, j, d, ch, cs, win, pat, pd, ps) {
     }
   }
   if (i > n) lost(st)
-  emit("X", st, i, substr(s, st, i - st))
+  emit("X", st, i, open == "`" ? unescape_bq(substr(s, st, i - st), dq) : substr(s, st, i - st))
+}
+# Reads backtick body b as the shell runs it: a backslash before $, ` or \, or
+# before " when dq says the substitution sits in double quotes, is removed, so
+# an escaped backtick opens a substitution nested in it.
+function unescape_bq(b, dq,   k, c, v) {
+  while ((k = index(b, "\\"))) {
+    c = substr(b, k + 1, 1)
+    v = v substr(b, 1, k - 1) (c == "`" || c == "$" || c == "\\" || (dq && c == "\"") ? c : "\\" c)
+    b = substr(b, k + 2)
+  }
+  return v b
 }
 # Splits s from p at every character that can end or open a command, and emits
 # a Z token for each piece that starts with rm or git rm.
@@ -371,7 +401,7 @@ BEGIN { RS = "\004" }
         c = substr(s, i, 1)
         if (c == "\\" && i < n) { i++; val = val substr(s, i, 1); continue }
         if (c == "\"") break
-        if (c == "`" || (c == "$" && substr(s, i + 1, 1) == "(" && substr(s, i + 2, 1) != "(")) { body(c); continue }
+        if (c == "`" || (c == "$" && substr(s, i + 1, 1) == "(" && substr(s, i + 2, 1) != "(")) { body(c, 1); continue }
         val = val c
       }
       if (i > n) lost(qs)
@@ -460,10 +490,13 @@ OPTL=() OPTV=()
 RAW_AT=" "
 
 # Queues text $1, found at offset $2 of the text being scanned, with context $3.
+# A \001, where a substitution's output went in a word's value, becomes
+# UNKNOWN, and the text is then no slice of CMD.
 queue() {
   local text=${1//$'\002'/$'\n'} base=-1
   text=${text//$'\003'/$'\t'}
   if ((BASE >= 0 && $2 >= 0)); then base=$((BASE + $2)); fi
+  if [[ $text == *$'\001'* ]]; then text=${text//$'\001'/$UNKNOWN} base=-1; fi
   QT+=("$text") QB+=("$base") QX+=("$3")
 }
 
@@ -514,13 +547,13 @@ splice() {
 }
 
 # Queues template QO[$1] with what script $1 writes in place of its \006, or
-# with … when that is not known here. A template that is the output alone,
-# written by one command as a slice of TX, keeps its offset.
+# with UNKNOWN when that is not known here. A template that is the output
+# alone, written by one command as a slice of TX, keeps its offset.
 spliced() {
   local c out="" at=-1 tpl=${QO[$1]}
   for ((c = 0; c < ${#CF[@]}; c++)); do
     if ! static_out "$c"; then
-      OA=-1 out='…'
+      OA=-1 out=$UNKNOWN
       break
     fi
     out+=$OUT
@@ -580,15 +613,17 @@ pop_command() {
 # heredoc body starts and ends. A case pattern, a `)` that closes no group,
 # and a function's name are no command.
 tokenize() {
-  local k t from=${T_FROM[$1]} len=$((T_TO[$1] - T_FROM[$1])) open=0 at_start=1 depth=0 pipe=-1 incase=0 pat=0 ps=0 want=0
+  local k t from=${T_FROM[$1]} len=$((T_TO[$1] - T_FROM[$1])) open=0 at_start=1 depth=0 pipe=-1 incase=0 pat=0 ps=0 want=0 xat
   K=("${TK[@]:from:len}") S=("${TS[@]:from:len}") E=("${TE[@]:from:len}") V=("${TV[@]:from:len}")
   CF=() CL=() PF=() HS=() HE=() XQ=()
   for ((t = 0; t < ${#K[@]}; t++)); do
     k=${K[t]}
     case $k in
       X)
-        XQ[t]=${#QT[@]}
-        queue "${V[t]}" "${S[t]}" "$CTX"
+        XQ[t]=${#QT[@]} xat=${S[t]}
+        # A backtick body the tokenizer unescaped is no longer a slice of TX.
+        if ((${#V[t]} != E[t] - S[t])); then xat=-1; fi
+        queue "${V[t]}" "$xat" "$CTX"
         continue
         ;;
       Z)
@@ -732,7 +767,7 @@ resolve() {
       return 0
     fi
     case ${w##*/} in
-      if | then | elif | else | do | while | until | '!' | '{' | builtin | noglob | busybox) ;;
+      if | then | elif | else | do | while | until | '!' | '{' | builtin | noglob | busybox | nocorrect | -) ;;
       nohup | setsid) skip_opts '' '' ;;
       function) I=$((I + 1)) ;;
       coproc) if [[ ${WD[I + 1]:-} == '{' ]]; then I=$((I + 1)); fi ;;
@@ -1063,7 +1098,8 @@ trap_command() {
 }
 
 # Sets HT to the heredoc or here-string that redirection token $1 feeds to
-# stdin, and HA to its offset in TX or -1; returns 1 when it feeds none.
+# stdin, HA to its offset in TX or -1, and HW to where a here-string's word
+# starts in TX; returns 1 when it feeds none.
 here_text() {
   local raw=${TX:S[$1]:E[$1]-S[$1]} word id
   case $raw in
@@ -1080,17 +1116,25 @@ here_text() {
       HT=${V[$1]#s} HT=${HT//$'\002'/$'\n'} HT=${HT//$'\003'/$'\t'}
       word=${raw#*<<<}
       while [[ $word == [[:blank:]]* ]]; do word=${word:1}; done
-      text_at "$HT" "$word" $((S[$1] + ${#raw} - ${#word}))
+      HW=$((S[$1] + ${#raw} - ${#word}))
+      text_at "$HT" "$word" "$HW"
       ;;
     *) return 1 ;;
   esac
 }
 
 # Queues the heredoc or here-string that redirection token $1 feeds to stdin
-# as the script $2 reads; returns 1 when it feeds none.
+# as the script $2 reads, with a here-string's substitutions read in place as
+# queue_words() reads them; returns 1 when it feeds none.
 stdin_text() {
+  local from to
   here_text "$1" || return 1
   queue "$HT" "$HA" "${CTX:+$CTX, }inside $2"
+  if [[ ${V[$1]} == s* && $HT == *$'\001'* ]]; then
+    from=$HW to=${E[$1]}
+    if [[ ${TX:from:to-from} == \"*\" ]]; then from=$((from + 1)) to=$((to - 1)); fi
+    splice "$1" "$1" "$from" "$to" "${CTX:+$CTX, }inside $2"
+  fi
 }
 
 # Sets OUT to what command $1 writes, and OA to its offset in TX or -1, when
@@ -1120,6 +1164,10 @@ static_out() {
       for ((k = 1; k < ${#w[@]}; k++)); do
         if [[ ! ${w[k]} =~ ^-[neE]+$ ]]; then break; fi
       done
+      # zsh's echo ends its options at a lone - and does not print it. bash
+      # prints it, which adds only a leading - that resolve() walks past, so
+      # zsh's output is the one read.
+      if [[ ${w[k]:-} == - ]]; then k=$((k + 1)); fi
       local IFS=' '
       printf -v OUT '%b\n' "${w[*]:k}"
       ;;
@@ -1140,7 +1188,25 @@ static_out() {
 # Queues as the script $2 reads what command $1 writes to a pipe or a process
 # substitution.
 piped_script() {
-  if static_out "$1"; then queue "$OUT" "$OA" "${CTX:+$CTX, }inside $2"; fi
+  if static_out "$1"; then
+    queue "$OUT" "$OA" "${CTX:+$CTX, }inside $2"
+    splice_out "$1" "${CTX:+$CTX, }inside $2"
+  fi
+}
+
+# Has the substitution in command $1 queue OUT, what that command writes, with
+# the substitution's output in place, as the text that $2 names runs. printf
+# can repeat or reorder what its arguments hold, so OUT's \001 is matched to a
+# substitution only when the command has one of each.
+splice_out() {
+  local t x=-1 rest=${OUT#*$'\001'}
+  if [[ $OUT != *$'\001'* || $rest == *$'\001'* || $OUT == *$'\006'* ]]; then return 0; fi
+  for ((t = CF[$1]; t <= CL[$1]; t++)); do
+    if [[ ${K[t]} != X ]]; then continue; fi
+    if ((x >= 0)); then return 0; fi
+    x=$t
+  done
+  if ((x >= 0)); then QO[XQ[x]]=${OUT%%$'\001'*}$'\006'$rest QL[XQ[x]]=$2; fi
 }
 
 # Queues what each command in the process substitution that token $1 opens
@@ -1248,18 +1314,19 @@ alias_values() {
 # parameter expansion, a brace group, a glob (zsh's extendedglob # ^ ~
 # included), zsh's =name, which is name's path, or a ( right after it with no
 # blank, which opens a glob group, in zsh always and in bash's extglob, whose
-# qualifiers can rewrite the whole word. A parameter expansion and the text a
-# brace group makes are taken to be anything, a brace group's with a / when it
-# holds one, and so is the rest of the word from a $ the guard cannot read.
+# qualifiers can rewrite the whole word. A parameter expansion, the UNKNOWN a
+# substitution's output leaves, and the text a brace group makes are taken to
+# be anything, a brace group's with a / when it holds one, and so is the rest
+# of the word from a $ the guard cannot read.
 # bash reads a ~ as a letter and zsh's ends the word, excluding what follows,
 # so the word is read both ways; a cut that leaves a [ open, whose set held the
-# ~, is taken to match. A last part made only of parameter expansions, as
-# written, passes, since denying it would deny "$EDITOR" f.
+# ~, is taken to match. A last part made only of parameter expansions and
+# UNKNOWN, as written, passes, since denying it would deny "$EDITOR" f.
 expands_to_walked() {
   # shellcheck disable=SC2016  # a regex for the parameter expansions in the word
-  local t=${WT[$1]} w=${WD[$1]} seen=${WD[$1]##*/} group any raw rest param='\$\{[^{}]*\}|\$([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])'
+  local t=${WT[$1]} w=${WD[$1]} seen=${WD[$1]##*/} group any raw rest param='\$\{[^{}]*\}|\$([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])|'$UNKNOWN
   if [[ ${K[t + 1]:-} == O && ${S[t + 1]} == "${E[t]}" && ${TX:S[t + 1]:1} == '(' ]]; then return 0; fi
-  if [[ $w != *[][{}*?^#~\$]* && $w != =* ]]; then return 1; fi
+  if [[ $w != *[][{}*?^#~\$]* && $w != =* && $w != *"$UNKNOWN"* ]]; then return 1; fi
   raw=${TX:S[t]:E[t]-S[t]}
   while [[ $raw =~ $param ]]; do
     raw=${raw/"${BASH_REMATCH[0]}"/$'\001'}

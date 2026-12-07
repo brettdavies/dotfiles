@@ -92,6 +92,9 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 @test "an rm in a command substitution, quoted or not, is denied" {
   assert_rebuilt 'echo "$(rm -v x)" `rm y`' 'echo "$(trash x)" `trash y`'
   assert_rebuilt 'x=$(rm -v a)' 'x=$(trash a)'
+  decide 'echo `\`rm x\``'
+  [ "$DECISION" = DENY ]
+  [[ "$TEXT" == *"edit it by hand."* ]]
 }
 
 @test "an rm behind a wrapper is denied, and the wrapper stays" {
@@ -210,6 +213,19 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   assert_rebuilt 'setsid -f rm x && noglob rm y && busybox rm z' 'setsid -f trash x && noglob trash y && busybox trash z'
 }
 
+@test "an rm behind zsh's nocorrect or - is denied, and the modifier stays" {
+  assert_rebuilt 'nocorrect rm x' 'nocorrect trash x'
+  assert_rebuilt '- rm x' '- trash x'
+  assert_rebuilt 'command - rm x' 'command - trash x'
+  local c
+  for c in '[-] rm x' '-{,} rm x'; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = DENY ]
+    [[ "$TEXT" == *"edit it by hand."* ]]
+  done
+}
+
 @test "the command string of flock -c and sg is read as a script" {
   assert_rebuilt "flock /tmp/l -c 'rm x'" "flock /tmp/l -c 'trash x'"
   assert_rebuilt "sg wheel -c 'rm x'" "sg wheel -c 'trash x'"
@@ -287,6 +303,30 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   [ "$DECISION" = DENY ]
   decide "printf 'rm -f %s\n' x | bash"
   [ "$DECISION" = DENY ]
+  decide "echo - 'rm x' | bash"
+  [ "$DECISION" = DENY ]
+}
+
+@test "a cat, echo or printf whose name is a glob is denied, to be edited by hand" {
+  local c
+  for c in 'ech[o] "rm x" | bash' $'/bin/ca[t] <<E | bash\nrm x\nE' 'bash <(ech[o] "rm x")' '$(ech[o] rm) x' \
+    "prin[t]f 'rm x' | sh"; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = DENY ]
+    [[ "$TEXT" == *"edit it by hand."* ]]
+  done
+}
+
+@test "an rm printf builds, piped into a shell however it is named, is denied" {
+  local c
+  for c in "printf '%s%s x' r m | /bin/sh" "printf '%s%s x' r m | /bin/bas[h]" "printf '%s%s x' r m | nohup bash" \
+    "printf '%s%s x' r m | /usr/bin/sud[o] bash" "printf '%s%s x' r m 2>&1 | bash" "printf '%s%s x;' r m | bash"; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = DENY ]
+    [[ "$TEXT" == *"edit it by hand."* ]]
+  done
 }
 
 @test "a substitution in an unquoted heredoc body runs, so its rm is denied" {
@@ -442,12 +482,42 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   done
 }
 
-@test "WALKED holds every name resolve() and check() branch on, but rm and the grammar words" {
+@test "a command word a substitution splits can make rm or a walked name, so it is denied" {
+  local c
+  for c in 'r$(:)m x' 'sud$(:)o rm x' 'r`:`m x' 'r$(echo $(:))m x' 's$(echo $(:))udo rm x' '$(echo "$(:)rm") x' \
+    'echo "$(:)rm x" | bash' 'bash <(echo "$(:)rm x")' 'bash <<<"$(:)rm x"' 'r`echo \`:\``m x' 'sud`echo \`:\``o rm x' \
+    'r$(echo - m) x' 'r$(echo -n - m) x' 'echo "`\"rm\" x`"' 'bash -c "`echo \"rm x\"`"' 'bash -c "`echo \"\`:\`rm x\"`"'; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = DENY ]
+    [[ "$TEXT" == *"edit it by hand."* ]]
+  done
+}
+
+@test "a substitution's output that a pipe or a here-string hands a shell is read in place, so an rm in it is denied" {
+  local c
+  for c in 'echo "$(echo rm x)" | bash' 'bash <<<"$(echo rm x)"' 'sh <<<"$(echo rm x)"' 'bash <(echo "$(echo rm x)")' \
+    'cat <<<"$(echo rm x)" | bash' "echo \"\$(printf '%s%s x' r m)\" | bash" 'bash <<< $(echo "$(:)rm x")' \
+    'echo "`echo \"\`:\`rm x\"`" | bash' 'echo "$(echo rm)" x | bash'; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = DENY ]
+    [[ "$TEXT" == *"edit it by hand."* ]]
+  done
+  for c in 'echo "$(echo ls x)" | bash' 'bash <<<"$(echo ls)"' 'echo "$(echo rm x)" | wc -c' 'echo "$(date)" | bash'; do
+    decide "$c"
+    echo "$c: decision=$DECISION"
+    [ "$DECISION" = ALLOW ]
+  done
+}
+
+@test "WALKED holds every name resolve(), check() and static_out() branch on, but rm and the grammar words" {
   local arms walked
   # bash prints each case arm on a line of its own, however the hook lays it out.
-  arms=$(bash -c 'eval "$(sed -n "/^resolve() {/,/^}/p; /^check() {/,/^}/p" "$1")"; declare -f resolve check' _ "$HOOK" |
+  arms=$(bash -c 'eval "$(sed -n "/^resolve() {/,/^}/p; /^check() {/,/^}/p; /^static_out() {/,/^}/p" "$1")"
+    declare -f resolve check static_out' _ "$HOOK" |
     sed -nE 's/^ *([^ ()|]+( \| [^ ()|]+)*)\)$/\1/p' | sed 's/ | /|/g' | tr '|' '\n' | tr -d "'\"" | sed 's|^\*/||' |
-    grep -vxE '\*|-.*|if|then|elif|else|do|while|until|!|\{|function|rm' | sort -u)
+    grep -vxE '\*|-.+|if|then|elif|else|do|while|until|!|\{|function|nocorrect|rm' | sort -u)
   walked=$(bash -c 'eval "$(awk "/^readonly -a WALKED=\\(/ { f = 1 } f { print } f && /\\)\$/ { exit }" "$1")"
     printf "%s\n" "${WALKED[@]}"' _ "$HOOK" | sort -u)
   echo "arms: $arms"
@@ -556,7 +626,7 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
     '"$RM" x && ${x}/tool r[m]' '"$EDITOR" f "rm" && $x x && ${dir}/$tool && python$ver x' \
     'exec {fd}>/tmp/l; man rm' "cat<(echo) x; echo 'rm'" 'REF=HEAD^ git show $REF; echo rm' \
     "URL='http://x/#frag' curl \"\$URL\"; echo rm" "if(true) then echo 'rm'; fi && time(ls)" \
-    'echo rm; ~/bin/git status' '$SUDO rm x'; do
+    'echo rm; ~/bin/git status' '$SUDO rm x' '$(git rev-parse --show-toplevel)/bin/tool rm && $(command -v jq) . f'; do
     decide "$c"
     echo "$c: decision=$DECISION text=$TEXT"
     [ "$DECISION" = ALLOW ]
@@ -604,6 +674,8 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   decide $'cat <<\'EOF\' | grep x\nrm x\nEOF'
   [ "$DECISION" = ALLOW ]
   decide "echo 'rm x' | cat"
+  [ "$DECISION" = ALLOW ]
+  decide "printf '%s%s x' r m | wc -c"
   [ "$DECISION" = ALLOW ]
   decide $'bash x.sh <<\'EOF\'\nrm x\nEOF'
   [ "$DECISION" = ALLOW ]
