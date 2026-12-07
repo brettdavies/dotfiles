@@ -1096,6 +1096,8 @@ changed, and a retire pass for the RSA keys.
 - 2026-12-07 01:53 CST: U1 (PR #556) round 2 ended: "Ready to merge", P1 fixed, three P3. A stored GPG copy gpg
   cannot read now gives `fingerprint-mismatch` rather than `op-save-failed`, the passphrase guard for a type unknown
   here has a test, and the Read-back bullet states the `openssh-key-v1` rule; fixed in `70109dc` and this commit.
+- 2026-12-07 02:04 CST: U2 (PR #557) round 1 started at `d4607e7`: `ce-code-review`, `/devex-review`, and `/cso`,
+  each on Opus from its own clone of the pushed head.
 
 ## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
 
