@@ -45,9 +45,9 @@
 # call can write before it runs it; what a program other than cat, echo or
 # printf writes; a command word whose last part is only a value the shell
 # takes as it runs (`$RM`, `${x:-rm}`, `$(<f)`), or whose value splits into
-# words before the rest (`${x}f` with x set to `rm `), since denying them would
-# deny `"$EDITOR" f` and `$HOME/bin/tool`; and a program not named above that
-# runs its arguments as a command (`parallel`, `tmux send-keys`,
+# words before the rest (`${x}foo` with x set to `rm `), since denying them
+# would deny `"$EDITOR" f` and `$HOME/bin/tool`; and a program not named above
+# that runs its arguments as a command (`parallel`, `tmux send-keys`,
 # `docker exec`), since any program can.
 # The parse starts only when the text holds rm or -delete, whole or in parts,
 # or a lone r or m beside an expansion, so a command word that expands to rm
