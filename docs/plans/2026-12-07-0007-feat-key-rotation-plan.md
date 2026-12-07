@@ -167,13 +167,15 @@ Tailscale SSH, which serves its own host keys, offers RSA. Evidence:
 
 So no per-route exception is needed. After a swap, tailscaled serves the new RSA-4096, because it has no RSA key of its
 own: on the next connection through v1.106.4, and after the restart U2 schedules once a release carries `main`'s
-behavior. It generates fresh Ed25519 and ECDSA keys in its own directory, because the system ones are gone; clients
-never accept those, because they ask for RSA only. So on a host with Tailscale SSH, port 22 on the tailnet also offers
-those fresh curve keys: they are new, never retired, and accepted by no client, and REQ3 governs `sshd`. The hazard is a
-tailscaled that finds no readable system RSA key at some connection or start: it would generate an RSA-2048 key in
-`<var root>/ssh`, and a release with `main`'s behavior would prefer it from then on. U2's `check` fails on such a file
-and its `stage` refuses while one exists. U2 reads the var root from tailscaled's arguments, restarts tailscaled the
-way each platform does after a swap, and `empty` waits for that restart (E5).
+behavior. Every release advertises its keys to peers in Hostinfo (`sshHostKeys`) only at a start or a prefs change
+(bf353f9754's commit message), so U2's restart is also what updates the advertised key. It generates fresh Ed25519 and
+ECDSA keys in its own directory, because the system ones are gone; clients never accept those, because they ask for RSA
+only. So on a host with Tailscale SSH, port 22 on the tailnet also offers those fresh curve keys: they are new, never
+retired, and accepted by no client, and REQ3 governs `sshd`. The hazard is a tailscaled that finds no readable system
+RSA key at some connection or start: it would generate an RSA-2048 key in `<var root>/ssh`, and a release with `main`'s
+behavior would prefer it from then on. U2's `check` fails on such a file and its `stage` refuses while one exists. U2
+reads the var root from tailscaled's arguments, restarts tailscaled the way each platform does after a swap, and `empty`
+waits for that restart (E5).
 
 **KTD4. Retired copies go into 1Password through stdin only.** The 1password skill's wrappers take field values as
 `--field` arguments, which puts them in the process's argv. U1's script builds the item JSON with `jaq --rawfile` from a
