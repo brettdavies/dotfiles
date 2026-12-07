@@ -426,8 +426,8 @@ scripts/key-save-1p.sh --help
 - Read-back: `op read "op://<vault>/<id>/private key"` piped into `ssh-keygen -y -P '' -f /dev/stdin`, and the
   fingerprint of the line it derives compared with the one derived from stdin. For a type the local `ssh -Q key` does
   not list, this `ssh-keygen` cannot read the key, so the stored copy's SHA-256 is compared with stdin's instead, each
-  with its trailing newlines ignored; stdin must then open with a `-----BEGIN … PRIVATE KEY-----` line and end with its
-  matching `-----END` line, so a key cut short fails as `not-a-private-key` before `op` runs. `--public` reads back the
+  with its trailing newlines ignored; stdin must then be a whole unencrypted `openssh-key-v1` block that holds the
+  `--pubkey` blob, as the `--pubkey` bullet says, so a key cut short fails as `not-a-private-key` before `op` runs. `--public` reads back the
   `public key` field, and `--gpg` pipes the `private key` field into `gpg --show-keys`. The key read back passes only
   through pipes, never an argv, an environment variable, a file, or any output.
 - Success prints `saved: <fingerprint> <item id> <title>` on stdout and exits 0. `--dry-run` passes `--dry-run` to
@@ -1079,6 +1079,9 @@ changed, and a retire pass for the RSA keys.
   `--pubkey` blob. Every finding is fixed in `dee66a6` and `91384f2`, and the plan text in `a4ea1b7` and this commit.
 - 2026-12-07 01:35 CST: U1 (PR #556) round 2 started at `984df2b`: `ce-code-review` on Opus, `base:0f87305`, on the
   P1 fix alone (a key of a type unknown here saved and verified against its own `--pubkey`).
+- 2026-12-07 01:53 CST: U1 (PR #556) round 2 ended: "Ready to merge", P1 fixed, three P3. A stored GPG copy gpg
+  cannot read now gives `fingerprint-mismatch` rather than `op-save-failed`, the passphrase guard for a type unknown
+  here has a test, and the Read-back bullet states the `openssh-key-v1` rule; fixed in `70109dc` and this commit.
 
 ## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
 
