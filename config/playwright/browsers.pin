@@ -24,10 +24,13 @@ ffmpeg-aliases 1011
 
 # One macOS WebKit archive serves macOS 15 and later, as library-version's
 # registry maps both mac15 and mac26 to webkit-mac-15-arm64.zip; its mac14
-# WebKit is a different revision, so macOS 14 is unsupported.
+# WebKit is a different revision, so macOS 14 is unsupported. On Linux the
+# registry downloads webkit-ubuntu-26.04.zip for Ubuntu 26 and 27 and
+# webkit-ubuntu-24.04.zip for every other host, and the set does the same.
 sha256 chrome-linux64.zip 8cdeb344e9b2cefe59f4aea8d1d93d5d93054c03cde217665c16fc1f62e72a66
 sha256 chrome-headless-shell-linux64.zip deafffa74660b34853a4119c361fd427ac8c9fcb62db51ddb8a797cd83a4ba2d
 sha256 webkit-ubuntu-24.04.zip b15753f528e990ca941cbd6d0c61a5dac09abcf04cbd8969ea077f1901aeac92
+sha256 webkit-ubuntu-26.04.zip 2bab9bd9266e976c802f7138d024f98020b735b06771be015af115215a96edce
 sha256 ffmpeg-linux.zip ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679
 sha256 chrome-mac-arm64.zip 3406b38b52b7d341d74450eb7b369be038c9fec9894c8b8a9e9e9f97333caf2f
 sha256 chrome-headless-shell-mac-arm64.zip e6a6b13551aa12f951d0891d79282606b13742837c8fa0505e1272bae116ce82

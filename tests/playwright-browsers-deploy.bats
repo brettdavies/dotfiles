@@ -355,6 +355,42 @@ EOF
   [ "$(cat "$BATS_TEST_TMPDIR/mv.log")" = registered ]
 }
 
+# deploy_webkit NAME: a deploy into a fresh cache named NAME, which passes and fetches exactly one WebKit archive.
+deploy_webkit() {
+  export PLAYWRIGHT_BROWSERS_PATH="$BATS_TEST_TMPDIR/browsers-$1"
+  : >"$BS_CURL_LOG"
+  deploy
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'builds/webkit/' "$BS_CURL_LOG")" -eq 1 ]
+}
+
+@test "an Ubuntu 24.04 host provisions WebKit from the 24.04 archive" {
+  bs_os_release ubuntu 24.04
+  deploy_webkit noble
+  grep -q 'builds/webkit/2311/webkit-ubuntu-24.04.zip$' "$BS_CURL_LOG"
+}
+
+@test "an Ubuntu host picks WebKit the way the pinned library's registry does: the 26.04 build for 26 and 27, the 24.04 build below" {
+  local row
+  for row in 26.04=26.04 27.04=26.04 25.10=24.04; do
+    bs_os_release ubuntu "${row%%=*}"
+    deploy_webkit "${row%%=*}"
+    grep -q "builds/webkit/2311/webkit-ubuntu-${row#*=}.zip\$" "$BS_CURL_LOG"
+    [ "$(printf '%s\n' "$PLAYWRIGHT_BROWSERS_PATH"/webkit-*)" = "$PLAYWRIGHT_BROWSERS_PATH/webkit-2311" ]
+    grep -qx "url https://cdn.playwright.dev/builds/webkit/2311/webkit-ubuntu-${row#*=}.zip" \
+      "$PLAYWRIGHT_BROWSERS_PATH/webkit-2311/.dotfiles-record"
+  done
+}
+
+@test "a Linux host that is not Ubuntu, or has no os-release to read, takes the 24.04 WebKit archive" {
+  bs_os_release debian 13
+  deploy_webkit debian
+  grep -q 'builds/webkit/2311/webkit-ubuntu-24.04.zip$' "$BS_CURL_LOG"
+  export PW_OS_RELEASE="$BATS_TEST_TMPDIR/absent"
+  deploy_webkit absent
+  grep -q 'builds/webkit/2311/webkit-ubuntu-24.04.zip$' "$BS_CURL_LOG"
+}
+
 @test "on a Mac the archives are the macOS ones, and WebKit is the build for that release" {
   bs_as_mac 27.0.0
   deploy

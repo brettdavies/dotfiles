@@ -15,6 +15,7 @@ BS_ARCHIVE_SPECS=(
   chrome-linux64.zip=chrome-linux64/chrome
   chrome-headless-shell-linux64.zip=chrome-headless-shell-linux64/chrome-headless-shell
   webkit-ubuntu-24.04.zip=pw_run.sh
+  webkit-ubuntu-26.04.zip=pw_run.sh
   ffmpeg-linux.zip=ffmpeg-linux
   'chrome-mac-arm64.zip=chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
   chrome-headless-shell-mac-arm64.zip=chrome-headless-shell-mac-arm64/chrome-headless-shell
@@ -29,12 +30,16 @@ bs_sha256() {
 }
 
 # setup_file: BS_ARCHIVES (fixture archives), BS_TEST_PIN, the repo's pin with
-# each archive's hash set to its fixture's, and the uname and curl stubs
-# bs_sandbox puts on PATH. The stubs are written once per file, not per test.
+# each archive's hash set to its fixture's, BS_OS_RELEASE, an Ubuntu 24.04
+# os-release, and the uname and curl stubs bs_sandbox puts on PATH. The stubs
+# are written once per file, not per test.
 bs_build_archives() {
+  local line name
   BS_ARCHIVES="$BATS_FILE_TMPDIR/archives"
   BS_TEST_PIN="$BATS_FILE_TMPDIR/test.pin"
+  BS_OS_RELEASE="$BATS_FILE_TMPDIR/os-release"
   mkdir -p "$BS_ARCHIVES" "$BATS_FILE_TMPDIR/stubs"
+  printf 'NAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\nID_LIKE=debian\n' >"$BS_OS_RELEASE"
   bs_write_stubs "$BATS_FILE_TMPDIR/stubs"
   python3 -B -I -c '
 import sys, zipfile
@@ -46,13 +51,26 @@ for spec in sys.argv[2:]:
         info.external_attr = 0o755 << 16
         z.writestr(info, "#!/bin/sh\necho " + name + "\n")
 ' "$BS_ARCHIVES" "${BS_ARCHIVE_SPECS[@]}"
-  {
-    grep -v '^sha256 ' "$BS_PIN"
-    for spec in "${BS_ARCHIVE_SPECS[@]}"; do
-      echo "sha256 ${spec%%=*} $(bs_sha256 "$BS_ARCHIVES/${spec%%=*}")"
-    done
-  } >"$BS_TEST_PIN"
-  export BS_ARCHIVES BS_TEST_PIN
+  while IFS= read -r line; do
+    case "$line" in
+      'sha256 '*)
+        read -r _ name _ <<<"$line"
+        [ -f "$BS_ARCHIVES/$name" ] || {
+          echo "the pin hashes $name and BS_ARCHIVE_SPECS has no fixture for it" >&2
+          return 1
+        }
+        echo "sha256 $name $(bs_sha256 "$BS_ARCHIVES/$name")"
+        ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done <"$BS_PIN" >"$BS_TEST_PIN"
+  export BS_ARCHIVES BS_TEST_PIN BS_OS_RELEASE
+}
+
+# PW_OS_RELEASE becomes an os-release of the given ID and VERSION_ID, quoted as Ubuntu writes them.
+bs_os_release() {
+  export PW_OS_RELEASE="$BATS_TEST_TMPDIR/os-release-$1-$2"
+  printf 'NAME="%s"\nVERSION_ID="%s"\nID=%s\n' "$1" "$2" "$1" >"$PW_OS_RELEASE"
 }
 
 # stub_uname's uname (tests/lib/platform.bash), and a curl that serves the
@@ -88,11 +106,11 @@ bs_sandbox() {
   export PLAYWRIGHT_BROWSERS_PATH="$BATS_TEST_TMPDIR/browsers"
   BP="$PLAYWRIGHT_BROWSERS_PATH"
   unset PLAYWRIGHT_SKIP_BROWSER_GC PLAYWRIGHT_DOWNLOAD_HOST BS_CURL_404 BS_CURL_SERVE
-  export STUB_UNAME=Linux STUB_UNAME_M=x86_64 STUB_UNAME_R=6.8.0
+  export STUB_UNAME=Linux STUB_UNAME_M=x86_64 STUB_UNAME_R=6.8.0 PW_OS_RELEASE="$BS_OS_RELEASE"
 }
 
 # setup_file, after bs_build_archives: BS_DEPLOYED, a first deploy of the test pin
-# made by the script itself on the stubs' default Linux host, with its stdout in
+# made by the script itself on the stubs' default Linux host, an Ubuntu 24.04, with its stdout in
 # BS_DEPLOYED_OUT and its curl log in BS_DEPLOYED_CURL_LOG. Tests read it or copy
 # it; none writes to it.
 bs_build_deployed() {
@@ -104,7 +122,7 @@ bs_build_deployed() {
     export PATH="$BATS_FILE_TMPDIR/stubs:$PATH" BS_CURL_LOG="$BS_DEPLOYED_CURL_LOG"
     : >"$BS_CURL_LOG"
     STUB_UNAME=Linux STUB_UNAME_M=x86_64 STUB_UNAME_R=6.8.0 PLAYWRIGHT_BROWSERS_PATH="$BS_DEPLOYED" \
-      "$BS_SCRIPT" --pin "$BS_TEST_PIN" >"$BS_DEPLOYED_OUT"
+      PW_OS_RELEASE="$BS_OS_RELEASE" "$BS_SCRIPT" --pin "$BS_TEST_PIN" >"$BS_DEPLOYED_OUT"
   )
   export BS_DEPLOYED BS_DEPLOYED_OUT BS_DEPLOYED_CURL_LOG
 }

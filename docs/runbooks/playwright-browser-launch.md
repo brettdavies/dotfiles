@@ -32,8 +32,12 @@ names: library 1.61.1 on WebKit 2388 fails 98 of agentnative-site's 100 WebKit t
 1.64.1 on 2311 fails with `Page.overrideSetting`. The set holds the one WebKit `library-version` names, so a Playwright
 that names another revision fails at once with `Executable doesn't exist`, not with a protocol error midway through a
 run. On a Mac, `library-version`'s registry maps macOS 15 and every later release to the macOS 15 archive,
-`webkit-mac-15-arm64.zip`, and macOS 14 to a WebKit revision of its own, so macOS 14 is unsupported. Playwright 1.56 and
-earlier look for `chrome-linux`, so they need `executablePath` or an upgrade.
+`webkit-mac-15-arm64.zip`, and macOS 14 to a WebKit revision of its own, so macOS 14 is unsupported. On Linux the
+WebKit build follows the Ubuntu release, read from the `ID` and `VERSION_ID` of `/etc/os-release` as the library reads
+them: Ubuntu 26 and 27 get `webkit-ubuntu-26.04.zip`, and every other host, an unreadable `/etc/os-release` included,
+gets `webkit-ubuntu-24.04.zip`. Both land in the same `webkit-<revision>` directory, so after a release upgrade `--check`
+reports that directory as `provenance-mismatch` until a deploy replaces it from the new release's archive. Playwright
+1.56 and earlier look for `chrome-linux`, so they need `executablePath` or an upgrade.
 
 ### What a deploy does
 
@@ -177,25 +181,26 @@ verified before any alias moves.
    curl -fsS -o "$T" "https://registry.npmjs.org/playwright-core/-/playwright-core-$L.tgz"
    sha256sum "$T"
    tar -xzOf "$T" package/browsers.json | jq -c '.browsers[] | select(.name == "webkit") | {revision, revisionOverrides}'
-   tar -xzOf "$T" --wildcards 'package/lib/*.js' | grep -E 'builds/webkit/%s/webkit-mac'
+   tar -xzOf "$T" --wildcards 'package/lib/*.js' | grep -E 'builds/webkit/%s/webkit-(mac|ubuntu)'
    ```
 
    Set `library-version` to `$L`, `library-sha256`, and `webkit-revision` to the `revision`. A `revisionOverrides` entry
-   for `ubuntu24.04-x64`, `mac15-arm64`, or `mac26-arm64` is that platform's revision instead, and the pin cannot name
-   two, so a library with one needs the set reworked first. The test suite fetches the tarball by the hash and holds
-   `webkit-revision` to what the library names for those three platforms, so a wrong `library-sha256` or a
+   for `ubuntu24.04-x64`, `ubuntu26.04-x64`, `mac15-arm64`, or `mac26-arm64` is that platform's revision instead, and
+   the pin cannot name two, so a library with one needs the set reworked first. The test suite fetches the tarball by the
+   hash and holds `webkit-revision` to what the library names for those four platforms, so a wrong `library-sha256` or a
    `library-version` moved without `webkit-revision` fails CI. The `grep` shows which archive the library's registry
-   downloads for each macOS release. `scripts/playwright-browsers/lib/plan.sh` selects the same one
+   downloads for each macOS and Ubuntu release. `scripts/playwright-browsers/lib/plan.sh` selects the same one
    (`webkit-mac-15-arm64.zip` for macOS 15 and later at 1.61.1), and a library whose registry maps a release elsewhere
-   needs `pw_mac_webkit` and the archive table there moved with the pin.
-5. **Archive hashes.** Hash all eight archives from their URLs, one `sha256` line each. A hash starting `e3b0c442` is
+   needs `pw_mac_webkit` and the archive table there moved with the pin. `pw_linux_webkit` copies the library's mapping
+   of Ubuntu releases to archives in the same way, and moves with it.
+5. **Archive hashes.** Hash all nine archives from their URLs, one `sha256` line each. A hash starting `e3b0c442` is
    the empty download a 404 gives:
 
    ```bash
    V=<cft-version> W=<webkit-revision> F=<ffmpeg-revision>
    G=https://storage.googleapis.com/chrome-for-testing-public/$V P=https://cdn.playwright.dev/builds
    for u in $G/linux64/chrome-linux64.zip $G/linux64/chrome-headless-shell-linux64.zip \
-     $P/webkit/$W/webkit-ubuntu-24.04.zip $P/ffmpeg/$F/ffmpeg-linux.zip \
+     $P/webkit/$W/webkit-ubuntu-24.04.zip $P/webkit/$W/webkit-ubuntu-26.04.zip $P/ffmpeg/$F/ffmpeg-linux.zip \
      $G/mac-arm64/chrome-mac-arm64.zip $G/mac-arm64/chrome-headless-shell-mac-arm64.zip \
      $P/webkit/$W/webkit-mac-15-arm64.zip $P/ffmpeg/$F/ffmpeg-mac-arm64.zip; do
      echo "sha256 ${u##*/} $(curl -fsS "$u" | sha256sum | cut -d' ' -f1)"
