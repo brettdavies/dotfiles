@@ -96,6 +96,7 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 
 @test "an rm behind a wrapper is denied, and the wrapper stays" {
   assert_rebuilt 'sudo -u bob rm x' 'sudo -u bob trash x'
+  assert_rebuilt '$HOME/bin/sudo rm x' '$HOME/bin/sudo trash x'
   assert_rebuilt 'env FOO=1 nice -n 5 gtime -f %e rm x' 'env FOO=1 nice -n 5 gtime -f %e trash x'
   assert_rebuilt 'timeout -k 5 30 rm x && nohup rm y' 'timeout -k 5 30 trash x && nohup trash y'
 }
@@ -427,6 +428,31 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
   done
 }
 
+@test "a command word whose expansion can make a name the guard reads a command through is denied, to be edited by hand" {
+  local c
+  for c in 'sud[o] rm x' 'gi[t] rm x' 'bas[h] -c "rm x"' '=sudo rm x' 'su{do,} rm x' '/usr/bin/sud? rm x' \
+    'x=o; sud$x rm x' '/usr/bin/sudo~x rm x' 'nohup sud[o] rm x' 'ti[m]e rm x' 'xarg[s] rm <f' \
+    'fin[d] . -exec rm {} +' 'ev[a]l "rm x"'; do
+    decide "$c"
+    echo "$c: decision=$DECISION text=$TEXT"
+    [ "$DECISION" = DENY ]
+    [[ "$TEXT" == *"edit it by hand."* ]]
+  done
+}
+
+@test "WALKED holds every name resolve() and check() branch on, but rm and the grammar words" {
+  local arms walked
+  arms=$(awk '/^(resolve|check)\(\) \{/ { f = 1; next } /^}/ { f = 0 }
+    f && /^ *[a-z.!'\''{][^()]*\)/ { sub(/\).*/, ""); gsub(/[ '\'']/, ""); gsub(/\|/, "\n"); print }' "$HOOK" |
+    grep -vxE 'if|then|elif|else|do|while|until|!|\{|function|rm' | sort -u)
+  walked=$(awk '/^readonly -a WALKED=\(/ { f = 1 } f { print } f && /\)$/ { exit }' "$HOOK" |
+    sed 's/^readonly -a WALKED=(//; s/)$//' | tr -s ' ' '\n' | grep -v '^$' | sort -u)
+  echo "arms: $arms"
+  echo "walked: $walked"
+  [ -n "$walked" ]
+  [ "$arms" = "$walked" ]
+}
+
 @test "git rm --cached and --dry-run are denied, sending the call to the user" {
   decide 'git rm --cached .env'
   [ "$DECISION" = DENY ]
@@ -526,7 +552,8 @@ setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
     'for f in r*; do echo "$f"; done' '/usr/{bin,lib}/tool r{m,} /bin/r?' "./build/*/tool 'rm' && ~/bin/tool 'rm'" \
     '"$RM" x && ${x}/tool r[m]' '"$EDITOR" f "rm" && $x x && ${dir}/$tool && python$ver x' \
     'exec {fd}>/tmp/l; man rm' "cat<(echo) x; echo 'rm'" 'REF=HEAD^ git show $REF; echo rm' \
-    "URL='http://x/#frag' curl \"\$URL\"; echo rm" "if(true) then echo 'rm'; fi && time(ls)"; do
+    "URL='http://x/#frag' curl \"\$URL\"; echo rm" "if(true) then echo 'rm'; fi && time(ls)" \
+    'echo rm; ~/bin/git status' '$SUDO rm x'; do
     decide "$c"
     echo "$c: decision=$DECISION text=$TEXT"
     [ "$DECISION" = ALLOW ]
