@@ -16,6 +16,7 @@ SCRIPT="$BATS_TEST_DIRNAME/../scripts/run-tests"
 PROBE="$BATS_TEST_DIRNAME/.run-probe.bats"
 
 load lib/processes
+load lib/platform
 
 teardown() {
   rm -f "$PROBE"
@@ -755,6 +756,7 @@ _default_budget() {
 }
 
 @test "a process the alone rerun leaves running fails the run while the budget only reports" {
+  require_linux "the leak scan reads /proc"
   _sandbox
   _default_budget 120
   _probe "$SANDBOX/tests/a.bats" "slow probe" \
