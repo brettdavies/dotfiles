@@ -531,8 +531,9 @@ assert_userspace_mismatch() {
   rm -f "$FIXTURE/probe"
   run "$CHECK"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"FAIL  NVENC does not answer: nvenc load-failed libnvidia-encode.so.1"* ]]
-  [[ "$output" == *"FAIL  NVDEC does not answer: nvdec load-failed lib"* ]]
+  # Linux's loader starts its reason with the library's name and macOS's with dlopen(<name>, so match within the line
+  grep -q 'FAIL  NVENC does not answer: nvenc load-failed .*libnvidia-encode\.so\.1' <<<"$output"
+  grep -q 'FAIL  NVDEC does not answer: nvdec load-failed .*lib' <<<"$output"
 }
 
 @test "Vulkan listing only llvmpipe fails; vulkaninfo absent skips" {
