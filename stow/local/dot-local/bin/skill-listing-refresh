@@ -67,8 +67,8 @@ updated=$(jaq --arg unused "$unused" '
     + ($unused | split("\n") | map(select(. != "") | {key: ., value: "name-only"}) | from_entries))
 ' "$settings")
 real=$(readlink -f "$settings")
+cp -p "$real" "$real.refresh"
 printf '%s\n' "$updated" >"$real.refresh"
-chmod --reference="$real" "$real.refresh"
 mv -f "$real.refresh" "$real"
 # A deployed settings.json is tracked, and upstream changes it often enough that a plain pull would keep refusing
 git -C "$(dirname "$real")" config merge.autoStash true 2>/dev/null || true
