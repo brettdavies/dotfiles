@@ -76,16 +76,20 @@ pin_with() {
 @test "a bad value is located by its line, and WebKit aliases are a line the parser does not know" {
   pin_with 's/^library-version .*/library-version 1.x/'
   [[ "$stderr" == *"the pin has an invalid value for library-version at line "[0-9]*"; reason: pin-invalid-value; value: 1.x;"* ]]
-  pin_with '$a webkit-aliases 2227 2311'
+  pin_with '$a\
+webkit-aliases 2227 2311'
   [[ "$stderr" == *"the pin has a line this parser does not know, at line "*"; reason: pin-malformed; value: webkit-aliases;"* ]]
 }
 
 @test "an unknown key, a repeated key, and a repeated archive are malformed" {
-  pin_with '$a mystery-key 1'
+  pin_with '$a\
+mystery-key 1'
   [[ "$stderr" == *"reason: pin-malformed; value: mystery-key;"* ]]
-  pin_with '$a ffmpeg-revision 1013'
+  pin_with '$a\
+ffmpeg-revision 1013'
   [[ "$stderr" == *"the pin repeats a key, at line "*"; reason: pin-malformed; value: ffmpeg-revision;"* ]]
-  pin_with '$a sha256 ffmpeg-linux.zip ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679'
+  pin_with '$a\
+sha256 ffmpeg-linux.zip ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679'
   [[ "$stderr" == *"the pin repeats an archive's sha256, at line "*"; reason: pin-malformed; value: ffmpeg-linux.zip;"* ]]
 }
 
