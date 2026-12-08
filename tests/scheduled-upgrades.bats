@@ -121,6 +121,16 @@ setup() {
   export YAZI_PINS_CMD="$BATS_FILE_TMPDIR/stubs/yazi-pins"
 }
 
+# brew_job_on_linux [VAR=value...]: run the brew job as on Linux, where it bumps the yazi pins. It loads only
+# shell-functions, since the other helpers in config/shell ask uname too and take their Linux branch on any host.
+brew_job_on_linux() {
+  local linux="$BATS_TEST_TMPDIR/linux" helpers="$BATS_TEST_TMPDIR/bu-only"
+  stub_uname "$linux"
+  mkdir -p "$helpers"
+  ln -sf "$REPO_ROOT/config/shell/shell-functions" "$helpers/"
+  run env DOTFILES_SHELL_DIR="$helpers" STUB_UNAME=Linux "$@" PATH="$linux:$STUBS:$PATH" bash "$BREW_JOB"
+}
+
 # Every line is one JSON object carrying the fields an agent filters on, and the last is the run's run.end.
 _assert_run_log() {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
@@ -264,7 +274,7 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
 
 @test "a Linux run whose yazi differs from the version the pins were proven on runs the bump and records its outcome" {
   echo 26.9.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
-  run env -u DOTFILES_SHELL_DIR STUB_PINS_OUT="$PINS_BUMPED" PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  brew_job_on_linux STUB_PINS_OUT="$PINS_BUMPED"
   [ "$status" -eq 0 ]
   _assert_run_log brew-upgrade
   [ "$(cat "$PINS_LOG")" = ran ]
@@ -276,12 +286,12 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
 
 @test "a missing stamp runs the bump, and a matching one skips it" {
   rm -f "$YAZI_PINS_STATE_DIR/yazi-pins-proven"
-  run env -u DOTFILES_SHELL_DIR STUB_PINS_OUT="$PINS_BUMPED" PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  brew_job_on_linux STUB_PINS_OUT="$PINS_BUMPED"
   [ "$status" -eq 0 ]
   [ "$(cat "$PINS_LOG")" = ran ]
   : >"$PINS_LOG"
   echo 26.10.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
-  run env -u DOTFILES_SHELL_DIR STUB_PINS_OUT="$PINS_BUMPED" PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  brew_job_on_linux STUB_PINS_OUT="$PINS_BUMPED"
   [ "$status" -eq 0 ]
   _assert_run_log brew-upgrade
   [ ! -s "$PINS_LOG" ]
@@ -290,7 +300,7 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
 
 @test "a bump that waits is one warning naming its outcome, and the run still succeeds" {
   echo 26.9.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
-  run env -u DOTFILES_SHELL_DIR STUB_PINS_OUT="$PINS_WAITING" PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  brew_job_on_linux STUB_PINS_OUT="$PINS_WAITING"
   [ "$status" -eq 0 ]
   _assert_run_log brew-upgrade
   printf '%s\n' "$output" | jaq -c --arg l "Warning: the yazi pin bump ended waiting (cooldown); run.end yazi_pins holds the next step" \
@@ -300,7 +310,7 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
 
 @test "a bump that prints no outcome object is recorded as failed with reason bad-output" {
   echo 26.9.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
-  run env -u DOTFILES_SHELL_DIR STUB_PINS_OUT="not json" PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  brew_job_on_linux STUB_PINS_OUT="not json"
   [ "$status" -eq 0 ]
   _assert_run_log brew-upgrade
   [ "$(printf '%s' "$END" | jaq -c '[.yazi_pins.outcome, .yazi_pins.reason, .yazi_pins.next_step.action]')" = \
@@ -312,7 +322,7 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
   echo 26.9.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
   printf '#!/bin/sh\ncase "$*" in *yazi-pins-log*) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v mktemp)" >"$STUBS/mktemp"
   chmod +x "$STUBS/mktemp"
-  run env -u DOTFILES_SHELL_DIR PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  brew_job_on_linux
   [ "$status" -ne 0 ]
   _assert_run_log brew-upgrade
   [ "$(printf '%s' "$END" | jaq -c '[.reason, .yazi_pins.outcome, .yazi_pins.reason, .yazi_pins.yazi_version]')" = \
