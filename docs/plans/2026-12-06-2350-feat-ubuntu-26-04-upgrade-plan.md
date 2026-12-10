@@ -188,7 +188,9 @@ assume one release.
   `rex`), and `nvidia-gpu-verify` reads the loaded branch at run time. Driver 620's NVENC API 13.1 serves every encoder
   built for 13.0 or older (GPU runbook). The way back is Procedure E with `B=580` and a reboot (R6); the prebuilt 580
   module stays the rollback for a failed DKMS build (R1). The release notes' `ubuntu-drivers install nvidia:595` path is
-  the non-server family the guard refuses, and is not taken.
+  the non-server family the guard refuses, and is not taken. 620-server is in `multiverse`, which Canonical does not
+  support, while 580-server is in `restricted`, supported to June 2028; Brett confirmed the 620 move with that known on
+  2026-12-10.
 - KTD3. **Rehearse the package resolution without root.** `apt-get -s dist-upgrade` against `resolute` indexes kept in a
   scratch directory (`Dir::State::Lists`, `Dir::Cache`, `Debug::NoLocking`) reads the real dpkg status, the apt
   preferences, and the guard, and changes nothing. On 2026-12-06 it showed 969 upgrades, 183 new packages, about 2067 MB
@@ -291,7 +293,7 @@ flowchart TD
   G2 -- yes --> W3[upgrade runs; sshd_config: maintainer's; obsolete removal: N; restart: N]
   W3 --> G3{dpkg --audit empty, DKMS built for 7.0, netplan generates?}
   G3 -- no --> RC[Rollback and recovery, before any reboot]
-  G3 -- yes --> W4[sshd-locale-deploy, tmp-on-disk-deploy, reboot]
+  G3 -- yes --> W4[sshd-locale-deploy, tmp mask check, reboot]
   W4 --> V[Phase 3: verification on 580, GPU smoke list]
   V --> G4{every check passes or matches the baseline?}
   G4 -- no --> RC
@@ -394,10 +396,9 @@ code; the two marked "regression" pass before and after):
 - The existing Mac cases (`bs_as_mac`, `tests/playwright-browsers-deploy.bats:359` to `:393`) pass unchanged; they are
   the regression contract for the widened filter.
 
-**Verification:** on the server after the upgrade, `scripts/playwright-browsers-deploy.sh --check` reports
-`webkit-2311` as `provenance-mismatch` until the deploy runs, the deploy prints `fetching webkit-ubuntu-26.04.zip for
-webkit-2311`, and the check passes after it. A WebKit page opens through Playwright, and the full suite
-passes on CI.
+**Verification:** on the server after the upgrade, `scripts/playwright-browsers-deploy.sh --check` reports `webkit-2311`
+as `provenance-mismatch` until the deploy runs, the deploy prints `fetching webkit-ubuntu-26.04.zip for webkit-2311`,
+and the check passes after it. A WebKit page opens through Playwright, and the full suite passes on CI.
 
 ### U2. Keep `/tmp` on disk
 
@@ -726,10 +727,12 @@ Expected: both timers list a next run, after midnight. Neither runs now: the ser
 first run, overnight, fails with "NVIDIA 620-server-open 620.70.06-0ubuntu0.24.04.1 is in noble-updates": the watch
 working, not a fault. The Phase 2 reboot clears that failed state, and Phase 4.4 retires the timer.
 
-1.3. Reboot rehearsal onto `6.8.0-151-generic`, with the live USB tested on the way (Q2). Stopping the Rex server first
-lets it save the tab layout, which a shutdown's five-second limit does not:
+1.3. Reboot rehearsal onto `6.8.0-151-generic`, with the live USB tested on the way (Q2). The `/tmp` mask is deployed
+first: on 24.04 it changes nothing (KTD6), and this reboot proves the server boots with it in place. Stopping the Rex
+server lets it save the tab layout, which a shutdown's five-second limit does not:
 
 ```bash
+sudo ~/dotfiles/scripts/tmp-on-disk-deploy.sh       # KTD6
 systemctl --user stop rex-server.service
 sudo systemctl reboot
 ```
@@ -748,7 +751,8 @@ Expected: the listing shows the image, and with the stick out the server boots f
 `6.8.0-151-generic`, `nvidia-gpu-verify` passes, and these match the baseline in `~/upgrade-26-04/baseline`:
 `systemctl --failed --no-legend` and `systemctl --user --failed --no-legend` against `failed-system.txt` and
 `failed-user.txt`, `tailscale serve status` against `tailscale-serve.txt`, the `is-active` lines of V5, and
-`ls /mnt/nas`. The rest of Phase 3 checks 26.04 and does not apply yet. Resume any slot with `agent-slot resume`.
+`ls /mnt/nas`. `~/dotfiles/scripts/tmp-on-disk-deploy.sh --check` exits 0. The rest of Phase 3 checks 26.04 and does not
+apply yet. Resume any slot with `agent-slot resume`.
 
 1.4. Drop the older kernel and the stale headers. Simulate first; the `Remv` lines must name only these packages:
 
@@ -827,7 +831,9 @@ zstd -t $BK/level1.tar.zst
 
 2.3. Upgrade, 60 to 90 minutes. First open a second tmux window (`C-Space c`) with `sudo -i`, and leave it open until
 the reboot: the upgrade replaces `sudo` with sudo-rs partway through (KTD11), and the root shell keeps root at hand for
-G3 and the fix-ups if the new `sudo` refuses. `C-Space n` switches windows. Then, in the first window:
+G3 and the fix-ups if the new `sudo` refuses. That shell's `~` is `/root`, so a command run there drops `sudo` and
+spells the checkout's path through the invoking user's home: `D=$(getent passwd "$SUDO_USER" | cut -d: -f6)/dotfiles`,
+then `$D/scripts/sshd-locale-deploy.sh`. `C-Space n` switches windows. Then, in the first window:
 
 ```bash
 sudo do-release-upgrade
@@ -862,9 +868,11 @@ sudo sshd -t                                        # exits 0; else R2
 
 ```bash
 sudo ~/dotfiles/scripts/sshd-locale-deploy.sh       # KTD4: AcceptEnv COLORTERM NO_COLOR
-sudo ~/dotfiles/scripts/tmp-on-disk-deploy.sh       # KTD6
-~/dotfiles/scripts/tmp-on-disk-deploy.sh --check    # mask in place
+~/dotfiles/scripts/tmp-on-disk-deploy.sh --check    # KTD6: exits 0, step 1.3's mask still in place
 ```
+
+A `--check` that exits 1 names the missing mask and the `sudo` command that deploys it; run that command before the
+reboot.
 
 2.6. Reboot, then reconnect over SSH, or over Tailscale SSH if `sshd` does not answer:
 
@@ -919,6 +927,15 @@ Compare each result with the Phase 1 baseline.
   - `sudo --version` names sudo-rs, and `sudo -k; sudo true` prompts and succeeds.
   - `~/dotfiles/scripts/playwright-browsers-deploy.sh --check` reports `webkit-2311` as `provenance-mismatch`; run the
     deploy, which prints `fetching webkit-ubuntu-26.04.zip for webkit-2311`, and the check passes.
+  - WebKit's libraries resolve. A missing one, such as `libicu74`, shows only at launch. With the library path the
+    bundle's own `MiniBrowser` wrapper sets, this prints nothing (run 2026-12-10 on 24.04, empty):
+
+    ```bash
+    for d in "$PLAYWRIGHT_BROWSERS_PATH"/webkit-2311/minibrowser-*; do
+      LD_LIBRARY_PATH="$d/lib:$d/sys/lib" ldd "$d/bin/MiniBrowser"
+    done | grep 'not found'
+    ```
+
   - A Chromium launch through `browse` keeps its sandbox.
 - V7. The repo on 26.04 (R9): from `~/dotfiles`, `scripts/run-tests --all` passes, run in the background, and
   `scripts/run-tests --perf-only` passes.
@@ -1575,6 +1592,10 @@ None blocks PR 1's build: E-D3 only names a test seam.
   three P3s fixed in #555 (the `provenance-mismatch` reason row, usage errors naming the argument, replacing a non-mask
   `tmp.mount`). Its three runbook P2s went to the coordinating session for Brett: deploy the mask in Phase 1, the
   `sudo -i` home path in step 2.3, and a WebKit launch in V6. No second round.
+- 2026-12-10 03:00 CST: Brett's answers, applied: the three runbook P2s (the mask deploys in step 1.3 and step 2.5 keeps
+  a `--check`; the root shell's paths go through `$SUDO_USER`'s home; V6 checks WebKit's libraries with `ldd` under the
+  bundle's library path, since a bare `ldd` reports the bundle's own libraries as not found); and the 620 move stands
+  with 620-server in `multiverse` (KTD2).
 
 ## GSTACK REVIEW REPORT
 
