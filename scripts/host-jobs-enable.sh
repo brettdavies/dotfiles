@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # One-shot enable script for the Linux server's scheduled jobs and long-running user services. The timers run the vault
 # agent-workspace mirror and its health check, the GitHub stars sync, the daily brew and uv tool upgrades, the save of
-# the operator's own Rex tabs every 2 minutes, the daily NVIDIA check, and the daily watch for the 620-server NVIDIA
-# driver. The service keeps the account's Rex server running with no client connected. agent-slot's install links and
-# enables agent-slot's own timers.
+# the operator's own Rex tabs every 2 minutes, the daily NVIDIA check, the daily watch for the 620-server NVIDIA driver,
+# and the search presence monitor, weekly and every 30 minutes for a new release. The service keeps the account's Rex
+# server running with no client connected. agent-slot's install links and enables agent-slot's own timers.
 #
 # The units ship in the shared `obsidian` and `local` packages and carry ConditionHost=bigdaddy, so a deploy on any
 # other host leaves them inert. This script enables them on that host and retires the crontab lines the timers replace.
@@ -40,6 +40,8 @@ TIMERS=(
   rexurrect-save.timer
   nvidia-gpu-verify.timer
   nvidia-lts-watch.timer
+  search-presence-weekly.timer
+  search-presence-release.timer
 )
 SERVICES=(
   rex-server.service

@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # The Linux server's scheduled jobs: the vault agent-workspace sync and its health check, the GitHub stars sync, the
-# daily brew and uv tool upgrades, the save of the operator's own Rex tabs, the daily NVIDIA check, and the daily watch
-# for the 620-server NVIDIA driver. They run as systemd user timers shipped in shared stow packages, so every unit
-# carries ConditionHost=bigdaddy: stow-deploy restarts every timer a package ships on each Linux deploy, and `restart`
-# starts a timer whether or not it was enabled.
+# daily brew and uv tool upgrades, the save of the operator's own Rex tabs, the daily NVIDIA check, the daily watch for
+# the 620-server NVIDIA driver, and the weekly and post-release runs of the search presence monitor. They run as systemd
+# user timers shipped in shared stow packages, so every unit carries ConditionHost=bigdaddy and does nothing on any
+# other host that deploys them. stow-deploy restarts only the timers a host has enabled.
 # scripts/host-jobs-enable.sh enables them on that host and retires the crontab lines they replace. The same script
 # enables the host's long-running user services: the Rex server that keeps the account's tabs up with no client
 # connected.
@@ -27,6 +27,8 @@ HOST_JOBS=(
   "$LOCAL_UNITS/rexurrect-save"
   "$LOCAL_UNITS/nvidia-gpu-verify"
   "$LOCAL_UNITS/nvidia-lts-watch"
+  "$LOCAL_UNITS/search-presence-weekly"
+  "$LOCAL_UNITS/search-presence-release"
 )
 SAVE="$LOCAL_UNITS/rexurrect-save"
 
@@ -192,6 +194,25 @@ EOF
   [ "$(_unit_key "$unit.service" Service ExecStart)" = '%h/.local/bin/nvidia-lts-watch' ]
   [ "$(_unit_key "$unit.service" Service NotifyAccess)" = all ]
   [ "$(_unit_key "$unit.timer" Timer OnCalendar)" = daily ]
+}
+
+@test "the search presence monitor runs weekly and per release, and may set its unit's status text for the notice" {
+  local weekly="$LOCAL_UNITS/search-presence-weekly" release="$LOCAL_UNITS/search-presence-release"
+  local run_monitor='%h/.local/bin/search-presence-monitor' site='--site-repo %h/dev/agentnative-site'
+  [ "$(_unit_key "$weekly.service" Service ExecStart)" = "$run_monitor weekly $site" ]
+  [[ "$(_unit_key "$release.service" Service ExecStart)" == \
+    "$run_monitor release $site --repo brettdavies/agentnative-site --crawler-hints "@(on|off) ]]
+  [ "$(_unit_key "$weekly.service" Service NotifyAccess)" = all ]
+  [ "$(_unit_key "$release.service" Service NotifyAccess)" = all ]
+  # SyslogLevel=err covers stdout too, so a summary line left there would read as an error every release tick.
+  [ "$(_unit_key "$weekly.service" Service StandardOutput)" = null ]
+  [ "$(_unit_key "$release.service" Service StandardOutput)" = null ]
+  [ "$(_unit_key "$weekly.service" Service TimeoutStartSec)" = 3h ]
+  [ "$(_unit_key "$release.service" Service TimeoutStartSec)" = 2h ]
+  # 75 is a release run that found another run holding a lock; the next tick retries it.
+  [ "$(_unit_key "$release.service" Service SuccessExitStatus)" = 75 ]
+  [ "$(_unit_key "$weekly.timer" Timer OnCalendar)" = 'Mon *-*-* 09:30:00 UTC' ]
+  [ "$(_unit_key "$release.timer" Timer OnCalendar)" = '*:0/30' ]
 }
 
 # --- the Rex server -----------------------------------------------------------
