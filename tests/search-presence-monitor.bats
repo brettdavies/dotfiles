@@ -241,6 +241,8 @@ one_worse() {
     "$FIX/calls/skill.env"
   [ "$status" -eq 1 ] || { echo "$output"; return 1; }
   grep -qx "SEARCH_PRESENCE_STATE_DIR=$FIX/own-state" "$FIX/calls/skill.env"
+  # Only the scripts' shebang sets this, and `uv run --script <path>` skips it.
+  grep -qx PYTHONDONTWRITEBYTECODE=1 "$FIX/calls/skill.env"
 }
 
 @test "OP_SERVICE_ACCOUNT_TOKEN comes from the secrets file and reaches read_field.sh alone" {

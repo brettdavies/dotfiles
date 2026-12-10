@@ -64,6 +64,9 @@ spm_skill() {
     export OPENSEO_API_KEY="$SPM_OPENSEO_KEY" OPENSEO_URL="$SPM_OPENSEO_URL" \
       BING_WEBMASTER_API_KEY="$SPM_BING_KEY" BRAVE_SEARCH_API_KEY="$SPM_BRAVE_KEY" \
       ANTHROPIC_API_KEY="$SPM_ANTHROPIC_KEY" ANTHROPIC_WORKSPACE_ID="$SPM_ANTHROPIC_WORKSPACE"
+    # The scripts set this in their shebang, which `uv run --script` skips; without it they write __pycache__ into
+    # the skill tree.
+    export PYTHONDONTWRITEBYTECODE=1
     exec uv run --script "$SPM_SKILL/scripts/$script" "$@"
   )
 }
