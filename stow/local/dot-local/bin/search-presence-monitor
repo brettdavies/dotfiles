@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# search-presence-monitor: runs the search-presence skill for one site, weekly or after a production release, with its
+# keys from 1Password, and fails when a measure gets worse so the failed unit shows at session start. --help lists the
+# modes, exit codes, and files. Runbook: docs/runbooks/search-presence-monitor.md.
+#
+# OP_SKILL names the 1password skill's script directory and SPM_SECRETS_FILE the file that holds the service account
+# token.
+# shellcheck disable=SC2034,SC2153 # globals are shared with the sourced libraries
+
+set -euo pipefail
+
+SPM_LIB=$(readlink -f "$0")
+SPM_LIB="${SPM_LIB%/*}/../lib/search-presence-monitor"
+for lib in envelope alert keys release steps report; do
+  # shellcheck source=/dev/null
+  . "$SPM_LIB/$lib.sh"
+done
+
+SPM_SKILL="$HOME/.claude/skills/search-presence"
+SPM_BUSY=200
+SPM_MODE='' SPM_JSON=0 SPM_SITE='' SPM_REPO='' SPM_HINTS='' SPM_CONFIG='' SPM_OUT='' SPM_ALERT_FILE=''
+SPM_ID='' SPM_SHA='' SPM_AT='' SPM_TRIGGER='' SPM_STEM='' SPM_LOG='' SPM_TMP='' SPM_QUEUE_TMP='' SPM_SNAPSHOT=''
+SPM_STEP=fleet SPM_RC=0 SPM_WHY='' SPM_CAUSE='' SPM_NOT_SENT='' SPM_SUBMIT_REPORT='' SPM_DONE='' SPM_ALERT_OPEN=''
+SPM_REPORT='' SPM_QUEUE='' SPM_WORSE=0 SPM_ST_SUBMIT='' SPM_ST_FLEET='' SPM_ST_REQUEST_LOG=''
+
+spm_help() {
+  cat <<EOF
+search-presence-monitor: measure a site's search presence, weekly and after each production release
+
+Usage:
+  search-presence-monitor weekly  --site-repo <path> [--json]
+  search-presence-monitor release --site-repo <path> --repo <owner/name> --crawler-hints <on|off> [--json]
+  search-presence-monitor [<mode>] --help
+
+Modes:
+  weekly   a full-depth run of every check; sends nothing
+  release  when the repo's newest production deployment is new and succeeded: IndexNow, then a run at release depth
+
+Exit codes:
+  0   ran with nothing worse and no alert waiting, or there was no new release
+  1   something got worse, or alert.md is waiting to be acknowledged
+  2   could not run; the error names a reason
+  75  release only: another run holds the monitor lock or the submission lock, and no alert is waiting
+
+Files, under <site-repo>/.context/search-presence/:
+  reports/<date>-weekly.md  reports/<date>-release-<sha7>.md  reports/<name>.worse.json
+  queue.tsv  alert.md  logs/<name>.log  submit/<name>.json  state/last-release.json
+
+Runbook: $SPM_DOCS
+EOF
+}
+
+spm_parse() {
+  local arg
+  for arg in "$@"; do
+    [ "$arg" != --json ] || SPM_JSON=1
+  done
+  case ${1-} in
+    weekly | release) SPM_MODE=$1 && shift ;;
+    --help) spm_help && exit 0 ;;
+    *) spm_fail usage "the first argument is the mode, weekly or release" "${1-}" ;;
+  esac
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --json) shift && continue ;;
+      --help) spm_help && exit 0 ;;
+      --site-repo) ;;
+      --repo | --crawler-hints) [ "$SPM_MODE" = release ] || spm_fail usage "$1 belongs to release" "$1" ;;
+      *) spm_fail usage "unknown argument $1" "$1" ;;
+    esac
+    [ "$#" -ge 2 ] || spm_fail usage "$1 needs a value" "$1"
+    case $1 in
+      --site-repo) SPM_SITE=$2 ;;
+      --repo)
+        [[ $2 =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || spm_fail usage "--repo takes owner/name" "$2"
+        SPM_REPO=$2
+        ;;
+      --crawler-hints)
+        [[ $2 == on || $2 == off ]] || spm_fail usage "--crawler-hints takes on or off" "$2"
+        SPM_HINTS=$2
+        ;;
+    esac
+    shift 2
+  done
+  [ -n "$SPM_SITE" ] || spm_fail usage "--site-repo is required" --site-repo
+  [ "$SPM_MODE" != release ] || [ -n "$SPM_REPO" ] || spm_fail usage "release needs --repo" --repo
+  [ "$SPM_MODE" != release ] || [ -n "$SPM_HINTS" ] || spm_fail usage "release needs --crawler-hints" --crawler-hints
+}
+
+# spm_lock ARGS...: runs this command again while it holds the monitor lock, and exits as that run did.
+spm_lock() {
+  local rc=0 wait=(-n)
+  [ "$SPM_MODE" = release ] || wait=(-w 7200)
+  # A Claude session has no XDG_RUNTIME_DIR.
+  export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$UID}
+  SPM_LOCKED=1 flock "${wait[@]}" -E "$SPM_BUSY" "$XDG_RUNTIME_DIR/search-presence-monitor.lock" "$0" "$@" || rc=$?
+  case $rc in
+    0 | 1 | 2 | 75) exit "$rc" ;;
+    # A monitor stopped by HUP, INT, or TERM has run its exit trap and printed its own error.
+    129 | 130 | 143) exit 2 ;;
+    "$SPM_BUSY")
+      [ "$SPM_MODE" = release ] || spm_fail step-failed "another run held the monitor lock for 2 hours" monitor-lock
+      spm_skip monitor-lock
+      ;;
+    *) spm_fail step-failed "flock exited $rc without running the monitor" monitor-lock ;;
+  esac
+}
+
+spm_on_exit() {
+  local rc=$?
+  # A failure while the report is written leaves stdout pointing at the report.
+  exec 1>&8 2>&9
+  rm -rf "$SPM_TMP" ${SPM_QUEUE_TMP:+"$SPM_QUEUE_TMP"}
+  [ -z "$SPM_DONE" ] || return 0
+  # Every planned exit goes through spm_exit, so anything else is the current step failing. Left alone it could exit 1,
+  # which means something got worse, or leave a release neither recorded nor alerted: a signal can leave $? at 0.
+  SPM_WHY="unexpected exit $rc"
+  [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] || SPM_WHY='stopped by a signal'
+  [ -z "$SPM_LOG" ] || spm_abort "$SPM_STEP"
+  spm_fail step-failed "the run stopped before it finished: $SPM_WHY" "$SPM_STEP"
+}
+
+# The run's name, which its report, log, and submit report share.
+spm_prepare() {
+  local base n=2
+  SPM_TRIGGER=weekly
+  [ "$SPM_MODE" = weekly ] || SPM_TRIGGER="release ${SPM_SHA:0:7}"
+  base="$(date -u +%F)-${SPM_TRIGGER// /-}"
+  mkdir -p "$SPM_OUT/reports" "$SPM_OUT/submit" "$SPM_OUT/state" "$SPM_OUT/logs"
+  SPM_STEM=$base
+  while [ -e "$SPM_OUT/reports/$SPM_STEM.md" ] || [ -e "$SPM_OUT/logs/$SPM_STEM.log" ]; do
+    SPM_STEM=$base-$n
+    n=$((n + 1))
+  done
+  SPM_LOG="$SPM_OUT/logs/$SPM_STEM.log"
+  : >"$SPM_LOG"
+}
+
+spm_main() {
+  spm_scrub_env
+  spm_parse "$@"
+  [[ $SPM_SITE == /* ]] || SPM_SITE="$PWD/$SPM_SITE"
+  SPM_CONFIG="$SPM_SITE/search-presence.toml"
+  SPM_OUT="$SPM_SITE/.context/search-presence"
+  SPM_ALERT_FILE="$SPM_OUT/alert.md"
+  [ -f "$SPM_CONFIG" ] \
+    || spm_fail config-missing "no search-presence.toml in $SPM_SITE; is that checkout up to date?" "$SPM_CONFIG"
+  [ -n "${SPM_LOCKED:-}" ] || spm_lock "$@"
+  unset SPM_LOCKED
+
+  SPM_TMP=$(mktemp -d)
+  exec 8>&1 9>&2
+  trap spm_on_exit EXIT
+  if [ "$SPM_MODE" = release ] && ! spm_find_release; then
+    SPM_SHA=''
+    spm_conclude
+  fi
+  spm_load_keys
+  spm_prepare
+  if [ "$SPM_MODE" = weekly ]; then
+    SPM_ST_SUBMIT=skipped
+  else
+    spm_step_submit
+  fi
+  spm_step_fleet
+  spm_step_request_log
+  spm_step_queue
+  spm_step_worse
+  spm_step_report
+  # Alerted before the release is recorded: a failed write must not lose what got worse.
+  spm_alert_worse
+  spm_alert_close
+  [ "$SPM_MODE" = weekly ] || spm_record_release
+  spm_conclude
+}
+
+spm_main "$@"
