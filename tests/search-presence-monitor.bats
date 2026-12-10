@@ -37,6 +37,8 @@ shift 3
 [ "$name" != report ] || name=report-$1
 printf '%s %s\n' "$name" "$*" >>"$fix/calls/skill.argv"
 env >>"$fix/calls/skill.env"
+# What systemd does at a unit's time limit: SIGTERM to the monitor and to the script it is waiting on.
+[ ! -f "$fix/$name.kill" ] || kill -TERM "$PPID" "$$"
 echo "stub stderr from $name" >&2
 rc=0
 [ ! -f "$fix/$name.rc" ] || rc=$(<"$fix/$name.rc")
@@ -510,6 +512,44 @@ one_worse() {
   [ "$(field '[.value, .cause.reason] | join("|")')" = "request_log|invalid-input" ]
 }
 
+@test "release: a run stopped by SIGTERM still records the deployment and alerts" {
+  : >"$FIX/fleet.kill"
+  release
+  [ "$status" -eq 2 ] || { echo "exited $status: $stderr"; return 1; }
+  recorded 101
+  grep -qx -- '- step-failed: fleet: stopped by a signal' "$OUT/alert.md"
+}
+
+@test "an unexpected failure while the report is written still prints its envelope on stdout" {
+  local old="$FIX/state/fleet/anc.dev/20261203T000000Z"
+  mkdir -p "$old"
+  echo '{"cut off' >"$old/snapshot.json"
+  jq '.evidence.answers.inventory.brave.complete = false' "$FIX/snapshot.json" >"$FIX/snapshot.new"
+  mv -f "$FIX/snapshot.new" "$FIX/snapshot.json"
+  weekly --json
+  [ "$status" -eq 2 ]
+  [ "$(field '[.reason, .value] | join("|")')" = "step-failed|render" ] || { echo "stdout: $output"; return 1; }
+  run grep -c '"reason"' "$OUT/reports/$TODAY-weekly.md"
+  [ "$output" = 0 ]
+}
+
+@test "release: a worsening is alerted even when the report or the release record then fails" {
+  one_worse
+  echo 2 >"$FIX/report-render.rc"
+  release
+  [ "$status" -eq 2 ]
+  grep -q -- '^- google: G7 ' "$OUT/alert.md"
+  grep -q -- '^- step-failed: render: ' "$OUT/alert.md"
+  mv "$OUT/alert.md" "$FIX/first-alert.md"
+  rm -f "$FIX/report-render.rc"
+  echo '{"deployment_id": 100}' >"$OUT/state/last-release.json"
+  # A directory where the record's temporary file goes makes the write fail.
+  mkdir "$OUT/state/last-release.json.new"
+  release --json
+  [ "$(field .reason)" = release-check-failed ]
+  grep -q -- '^- google: G7 ' "$OUT/alert.md"
+}
+
 @test "render exiting 1 on a blocking finding still makes the report" {
   echo 1 >"$FIX/report-render.rc"
   weekly
@@ -533,13 +573,15 @@ one_worse() {
 @test "queue.tsv is replaced whole: its reader never sees a partial file" {
   printf 'OLD\n' >"$OUT/queue.tsv"
   weekly
-  [ "$(cat "$FIX/queue.during")" = OLD ]
+  [ "$(<"$FIX/queue.during")" = OLD ]
   cmp "$FIX/report-queue.out" "$OUT/queue.tsv"
   echo 2 >"$FIX/report-queue.rc"
   echo partial >"$FIX/report-queue.out"
   weekly
   [ "$status" -eq 2 ]
-  [ "$(head -n 1 "$OUT/queue.tsv")" = "$(printf 'rank\turl')" ]
+  local first
+  IFS= read -r first <"$OUT/queue.tsv"
+  [ "$first" = $'rank\turl' ]
 }
 
 @test "reports are named by date and trigger, and a second run that day adds -2" {
@@ -559,7 +601,9 @@ one_worse() {
     >"$OUT/brave-submissions.tsv"
   release
   local report="$OUT/reports/$TODAY-release-0123456.md" line
-  [ "$(head -n 1 "$report")" = "# anc.dev search presence: release 0123456, $TODAY" ]
+  local first
+  IFS= read -r first <"$report"
+  [ "$first" = "# anc.dev search presence: release 0123456, $TODAY" ]
   for line in "- Trigger: release 0123456, deployed 2026-12-10T18:02:11Z" \
     "- IndexNow through OpenSEO: 212 sent, 0 refused, 31 unchanged (submit/$TODAY-release-0123456.json)" \
     "- Brave: found 3 of 243 sitemap URLs (E10, last weekly run, 2026-12-10); 1 submitted through the form (brave-submissions.tsv)" \

@@ -9,7 +9,8 @@
 
 set -euo pipefail
 
-SPM_LIB="$(dirname "$(readlink -f "$0")")/../lib/search-presence-monitor"
+SPM_LIB=$(readlink -f "$0")
+SPM_LIB="${SPM_LIB%/*}/../lib/search-presence-monitor"
 for lib in envelope alert keys release steps report; do
   # shellcheck source=/dev/null
   . "$SPM_LIB/$lib.sh"
@@ -105,12 +106,16 @@ spm_lock() {
 
 spm_on_exit() {
   local rc=$?
+  # A failure while the report is written leaves stdout pointing at the report.
+  exec 1>&8 2>&9
   rm -rf "$SPM_TMP" ${SPM_QUEUE_TMP:+"$SPM_QUEUE_TMP"}
-  [ -z "$SPM_DONE" ] && [ "$rc" -ne 0 ] || return 0
-  # An unforeseen failure is the current step failing: left alone it could exit 1, which means something got worse.
+  [ -z "$SPM_DONE" ] || return 0
+  # Every planned exit goes through spm_exit, so anything else is the current step failing. Left alone it could exit 1,
+  # which means something got worse, or leave a release neither recorded nor alerted: a signal can leave $? at 0.
   SPM_WHY="unexpected exit $rc"
+  [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] || SPM_WHY='stopped by a signal'
   [ -z "$SPM_LOG" ] || spm_abort "$SPM_STEP"
-  spm_fail step-failed "the run stopped on an unexpected error (exit $rc)" "$SPM_STEP"
+  spm_fail step-failed "the run stopped before it finished: $SPM_WHY" "$SPM_STEP"
 }
 
 # The run's name, which its report, log, and submit report share.
@@ -142,6 +147,7 @@ spm_main() {
   unset SPM_LOCKED
 
   SPM_TMP=$(mktemp -d)
+  exec 8>&1 9>&2
   trap spm_on_exit EXIT
   if [ "$SPM_MODE" = release ] && ! spm_find_release; then
     SPM_SHA=''
@@ -159,9 +165,10 @@ spm_main() {
   spm_step_queue
   spm_step_worse
   spm_step_report
-  [ "$SPM_MODE" = weekly ] || spm_record_release
+  # Alerted before the release is recorded: a failed write must not lose what got worse.
   spm_alert_worse
   spm_alert_close
+  [ "$SPM_MODE" = weekly ] || spm_record_release
   spm_conclude
 }
 

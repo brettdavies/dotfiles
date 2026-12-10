@@ -33,6 +33,8 @@ spm_read_error() {
 # next tick would otherwise clear the failed unit and run the release again.
 spm_abort() {
   if [ "$SPM_MODE" = release ]; then
+    # What got worse is alerted now or never: the next run compares against this run's snapshot.
+    spm_alert_worse
     spm_alert "- step-failed: $1: $SPM_WHY"
     spm_alert_close
     spm_record_release
