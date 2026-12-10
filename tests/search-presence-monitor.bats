@@ -514,8 +514,10 @@ one_worse() {
 
 @test "release: a run stopped by SIGTERM still records the deployment and alerts" {
   : >"$FIX/fleet.kill"
-  release
+  release --json
   [ "$status" -eq 2 ] || { echo "exited $status: $stderr"; return 1; }
+  # One envelope: the process holding the lock adds none of its own.
+  [ "$(jq -rs 'map(.value) | join(" ")' <<<"$output")" = fleet ] || { echo "$output"; return 1; }
   recorded 101
   grep -qx -- '- step-failed: fleet: stopped by a signal' "$OUT/alert.md"
 }

@@ -96,6 +96,8 @@ spm_lock() {
   SPM_LOCKED=1 flock "${wait[@]}" -E "$SPM_BUSY" "$XDG_RUNTIME_DIR/search-presence-monitor.lock" "$0" "$@" || rc=$?
   case $rc in
     0 | 1 | 2 | 75) exit "$rc" ;;
+    # A monitor stopped by HUP, INT, or TERM has run its exit trap and printed its own error.
+    129 | 130 | 143) exit 2 ;;
     "$SPM_BUSY")
       [ "$SPM_MODE" = release ] || spm_fail step-failed "another run held the monitor lock for 2 hours" monitor-lock
       spm_skip monitor-lock
