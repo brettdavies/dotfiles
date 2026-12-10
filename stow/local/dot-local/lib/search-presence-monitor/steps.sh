@@ -63,7 +63,7 @@ spm_step_submit() {
   value=$(jq -r '.error.value // empty' "$out" 2>/dev/null) || value=''
   if [ "$SPM_WHY $value" = 'usage-error first-run' ]; then
     SPM_NOT_SENT='the first-run gate refused it'
-    spm_alert '- indexnow-first-run: Q2 holds every URL; record the baseline with O1'
+    spm_alert "- indexnow-first-run: Q2 holds every URL; record the baseline with O1"$'\n'"  Commands: $SPM_DOCS#record-the-indexnow-baseline"
   else
     SPM_NOT_SENT=$SPM_WHY
     spm_alert "- step-failed: submit: $SPM_WHY"

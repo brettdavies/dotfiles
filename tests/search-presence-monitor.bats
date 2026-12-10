@@ -143,6 +143,8 @@ monitor() {
 release() { monitor release --site-repo "$SITE" --repo o/r --crawler-hints on "$@"; }
 weekly() { monitor weekly --site-repo "$SITE" "$@"; }
 
+USER_BUS='XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$UID}'
+
 call_of() { grep "^$1 " "$FIX/calls/skill.argv"; }
 never_called() { ! grep -q "^$1 " "$FIX/calls/skill.argv" 2>/dev/null; }
 recorded() { [ "$(jq -r .deployment_id "$OUT/state/last-release.json")" = "$1" ]; }
@@ -197,6 +199,22 @@ one_worse() {
   [ "$status" -eq 2 ]
   [ "$(field '[.reason, .value] | join("|")')" = "config-missing|$SITE/search-presence.toml" ]
   [[ $(field .next_step.command) == *"fleet.py validate --config $SITE/search-presence.toml" ]]
+  [[ $(field .message) == *"is that checkout up to date"* ]]
+}
+
+@test "the commands it prints survive a site path with a space" {
+  local site="$FIX/a site" command line
+  mkdir "$site"
+  monitor weekly --site-repo "$site" --json
+  command=$(field .next_step.command)
+  eval "set -- $command"
+  [ "${!#}" = "$site/search-presence.toml" ] || { echo "$command"; return 1; }
+  cp "$SITE/search-presence.toml" "$site/"
+  one_worse
+  monitor weekly --site-repo "$site"
+  line=$(grep -F ' trash ' "$site/.context/search-presence/alert.md")
+  eval "set -- ${line%% && *}"
+  [ "$#" -eq 2 ] && [ "$2" = "$site/.context/search-presence/alert.md" ] || { echo "$line"; return 1; }
 }
 
 # --- Keys ---
@@ -209,6 +227,10 @@ one_worse() {
     "item-unreadable|OpenSEO API Key - Claude Code (openseo)|set-credential|null" ]
   [ ! -e "$FIX/calls/skill.argv" ]
   recorded 100
+  [[ $(field .message) != *OP_SERVICE_ACCOUNT_TOKEN* ]]
+  : >"$FIX/secrets"
+  weekly --json
+  [[ $(field .message) == *"no OP_SERVICE_ACCOUNT_TOKEN in $FIX/secrets"* ]] || { echo "$output"; return 1; }
 }
 
 @test "each key is read by item id and reaches the skill scripts in their environment" {
@@ -376,6 +398,7 @@ one_worse() {
   release
   [ "$status" -eq 1 ]
   grep -qx -- '- indexnow-first-run: Q2 holds every URL; record the baseline with O1' "$OUT/alert.md"
+  grep -q '^  Commands: https://.*/search-presence-monitor.md#record-the-indexnow-baseline$' "$OUT/alert.md"
   run grep 'step-failed' "$OUT/alert.md"
   [ "$status" -eq 1 ]
   call_of fleet
@@ -431,7 +454,10 @@ one_worse() {
   [ "$status" -eq 1 ]
   [[ $stderr == *"google: G7"* ]]
   grep -qx -- '- google: G7 https://anc.dev/a: indexed → not-indexed (since 2026-12-03)' "$OUT/alert.md"
-  grep -qF 'reset-failed search-presence-weekly.service search-presence-release.service' "$OUT/alert.md"
+  # A Claude session has no XDG_RUNTIME_DIR, so each systemctl line names the runtime directory itself.
+  grep -qF "$USER_BUS systemctl --user show -p Result" "$OUT/alert.md"
+  grep -qF "$USER_BUS systemctl --user reset-failed search-presence-weekly.service search-presence-release.service" \
+    "$OUT/alert.md"
   grep -qF "reports/$TODAY-weekly.md" "$OUT/alert.md"
   cp "$BATS_FILE_TMPDIR/answers/report-worse.out" "$FIX/report-worse.out"
   echo 0 >"$FIX/report-worse.rc"
@@ -451,7 +477,7 @@ one_worse() {
   [ "$status" -eq 2 ]
   [ "$(field '[.reason, .value, .cause.reason, .cause.message, .next_step.action] | join("|")')" = \
     "step-failed|fleet|api-error|stub failure|set-credential" ]
-  [ "$(field .next_step.command)" = "systemctl --user start --no-block search-presence-release.service" ]
+  [ "$(field .next_step.command)" = "$USER_BUS systemctl --user start --no-block search-presence-release.service" ]
   grep -qx -- '- step-failed: fleet: api-error' "$OUT/alert.md"
   recorded 101
 }

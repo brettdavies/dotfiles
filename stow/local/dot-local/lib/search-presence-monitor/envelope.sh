@@ -5,6 +5,9 @@
 # shellcheck disable=SC2034,SC2153 # globals are shared with the script that sources this file
 
 SPM_DOCS=https://github.com/brettdavies/dotfiles/blob/dev/docs/runbooks/search-presence-monitor.md
+# Starts every systemctl --user command the monitor prints: a Claude session has no XDG_RUNTIME_DIR.
+# shellcheck disable=SC2016 # expands in the shell that runs the printed command
+SPM_USER_BUS='XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$UID}'
 
 # spm_fail REASON MESSAGE VALUE: prints the envelope and exits 2. For step-failed, SPM_CAUSE holds the skill script's
 # {reason, message, next_step} when it gave one, and its next step wins over this one.
@@ -15,7 +18,7 @@ spm_fail() {
     item-unreadable) action=set-credential ;;
     config-missing)
       action=fix-input
-      command="uv run --script $SPM_SKILL/scripts/fleet.py validate --config $SPM_CONFIG"
+      printf -v command 'uv run --script %q validate --config %q' "$SPM_SKILL/scripts/fleet.py" "$SPM_CONFIG"
       ;;
     release-check-failed)
       action=rerun
@@ -23,7 +26,7 @@ spm_fail() {
       ;;
     step-failed)
       action=rerun
-      command="systemctl --user start --no-block search-presence-$SPM_MODE.service"
+      command="$SPM_USER_BUS systemctl --user start --no-block search-presence-$SPM_MODE.service"
       if [ -n "$SPM_CAUSE" ]; then
         theirs=$(jq -r '.next_step.action // empty' <<<"$SPM_CAUSE")
         action=${theirs:-$action}
@@ -103,4 +106,14 @@ spm_skip() {
 
 spm_shown() {
   printf '%s' "${1/#"$HOME"/\~}"
+}
+
+# spm_quoted PATH: PATH as one shell word for a printed command, with ~ for the home directory.
+spm_quoted() {
+  if [[ $1 == "$HOME"/* ]]; then
+    # shellcheck disable=SC2088 # the tilde is printed for the shell that runs the command
+    printf '~/%q' "${1#"$HOME"/}"
+  else
+    printf '%q' "$1"
+  fi
 }

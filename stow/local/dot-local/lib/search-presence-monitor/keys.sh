@@ -17,7 +17,7 @@ spm_scrub_env() {
 # The service account token, which the user manager's environment does not carry. The secrets file is read by key and
 # never sourced.
 spm_token() {
-  local file=${SPM_SECRETS_FILE:-$HOME/.secrets} line value=''
+  local file=$1 line value=''
   [ -r "$file" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line#export }
@@ -27,18 +27,20 @@ spm_token() {
   printf '%s' "${value%[\"\']}"
 }
 
-# spm_item VAR ITEM TITLE FIELD: reads one field into VAR, with the caller's `token`.
+# spm_item VAR ITEM TITLE FIELD: reads one field into VAR, with the caller's `token` from `secrets`.
 spm_item() {
-  local read_field="${OP_SKILL:-$HOME/.claude/skills/1password/scripts}/read_field.sh" out
+  local read_field="${OP_SKILL:-$HOME/.claude/skills/1password/scripts}/read_field.sh" out why=''
   if ! out=$(OP_SERVICE_ACCOUNT_TOKEN=$token "$read_field" "$2" "$4" 2>/dev/null) || [ -z "$out" ]; then
-    spm_fail item-unreadable "1Password item \"$3\", field $4, could not be read; no step ran" "$3"
+    [ -n "$token" ] || why=" (no OP_SERVICE_ACCOUNT_TOKEN in $(spm_shown "$secrets"))"
+    spm_fail item-unreadable "1Password item \"$3\", field $4, could not be read; no step ran$why" "$3"
   fi
   printf -v "$1" '%s' "$out"
 }
 
 spm_load_keys() {
   local token host openseo='OpenSEO API Key - Claude Code (openseo)' anthropic='Anthropic API Key - Streams'
-  token=$(spm_token)
+  local secrets=${SPM_SECRETS_FILE:-$HOME/.secrets}
+  token=$(spm_token "$secrets")
   spm_item SPM_OPENSEO_KEY "$SPM_OPENSEO_ITEM" "$openseo" credential
   spm_item host "$SPM_OPENSEO_ITEM" "$openseo" hostname
   SPM_OPENSEO_URL="https://$host/mcp"

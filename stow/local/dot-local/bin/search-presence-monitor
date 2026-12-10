@@ -136,7 +136,8 @@ spm_main() {
   SPM_CONFIG="$SPM_SITE/search-presence.toml"
   SPM_OUT="$SPM_SITE/.context/search-presence"
   SPM_ALERT_FILE="$SPM_OUT/alert.md"
-  [ -f "$SPM_CONFIG" ] || spm_fail config-missing "no search-presence.toml in $SPM_SITE" "$SPM_CONFIG"
+  [ -f "$SPM_CONFIG" ] \
+    || spm_fail config-missing "no search-presence.toml in $SPM_SITE; is that checkout up to date?" "$SPM_CONFIG"
   [ -n "${SPM_LOCKED:-}" ] || spm_lock "$@"
   unset SPM_LOCKED
 

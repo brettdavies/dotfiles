@@ -4,8 +4,8 @@
 
 # spm_alert LINE: appends LINE under this run's section, creating the file with how to acknowledge it.
 spm_alert() {
-  local shown
-  shown=$(spm_shown "$SPM_ALERT_FILE")
+  local quoted
+  quoted=$(spm_quoted "$SPM_ALERT_FILE")
   if [ ! -f "$SPM_ALERT_FILE" ]; then
     cat >"$SPM_ALERT_FILE" <<EOF
 # Search presence alert
@@ -13,11 +13,11 @@ spm_alert() {
 Both units fail while this file exists. To acknowledge it, read their state first, because the reset clears a weekly
 run's own failure:
 
-    systemctl --user show -p Result -p StatusText search-presence-weekly.service search-presence-release.service
+    $SPM_USER_BUS systemctl --user show -p Result -p StatusText search-presence-weekly.service search-presence-release.service
 
 Then:
 
-    trash $shown && systemctl --user reset-failed search-presence-weekly.service search-presence-release.service
+    trash $quoted && $SPM_USER_BUS systemctl --user reset-failed search-presence-weekly.service search-presence-release.service
 EOF
   fi
   if [ -z "$SPM_ALERT_OPEN" ]; then
