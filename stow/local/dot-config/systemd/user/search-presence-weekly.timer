@@ -1,0 +1,12 @@
+[Unit]
+Description=Weekly search-presence run for anc.dev
+ConditionHost=bigdaddy
+
+[Timer]
+# After Google's quota day turns at 08:00 UTC and Bing's at 00:00 UTC.
+OnCalendar=Mon *-*-* 09:30:00 UTC
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target

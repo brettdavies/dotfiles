@@ -1,0 +1,19 @@
+[Unit]
+Description=Weekly search-presence run for anc.dev
+ConditionHost=bigdaddy
+
+[Service]
+Type=oneshot
+Environment=PATH=/home/linuxbrew/.linuxbrew/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# The monitor sets the unit's status text through systemd-notify, which is not the main process, and the failed-units
+# notice at session start shows that text beside the unit's name.
+NotifyAccess=all
+ExecStart=%h/.local/bin/search-presence-monitor weekly --site-repo %h/dev/agentnative-site
+# A weekly run can wait 2 h for a release run to finish, and Bing's pace alone takes over half an hour.
+TimeoutStartSec=3h
+# The monitor writes only its errors and alert lines to stderr; the skill scripts' output stays in its own log.
+StandardError=journal
+SyslogLevel=err
+
+# Hardening
+NoNewPrivileges=true
