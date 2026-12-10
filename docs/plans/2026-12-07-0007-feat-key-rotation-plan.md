@@ -128,6 +128,7 @@ runbook, and the ML-DSA path.
 | S13 | The Pi's keys reach `secrets-dev` by streaming through the Linux server's `op` (KTD5).                                                                                                                                                                                                                  | D3, 2026-12-07            |
 | S14 | No `rm`: a retired key file is moved to the trash with trash-cli, and that trash entry is emptied in a separate step, only after the 1Password copy is verified. A check then confirms the file is gone from both its path and the trash.                                                               | KTD6 override, 2026-12-07 |
 | S15 | The first build is U1 and U2. U3, U4, and U5 wait until Brett has generated the new keys (R1).                                                                                                                                                                                                          | Coordinator, 2026-12-07   |
+| S16 | The router's old Dropbear host keys are deleted with `rm`, the one exception to S14: after the 1Password copy is verified, then the same gone-check (R10.3). The router has no trash-cli or Python.                                                                                                     | D5, 2026-12-10            |
 
 ### Key Technical Decisions
 
@@ -309,12 +310,8 @@ To verify at execution, each with the step that checks it:
 ### Open decisions
 
 - **D4. The ML-DSA path conflicts with S8.** See [ML-DSA path](#ml-dsa-path). Brett noted it; no action now.
-- **D5. The router has no trash-cli.** OpenWrt ships no Python, and its flash rarely has room for `python3` and
-  trash-cli from `opkg`. Its old Dropbear host keys can be deleted only with `rm`, which S14 rules out, or left on disk
-  unserved. Going ahead on the recommendation, provisional until Brett confirms: one recorded exception, `rm` on the
-  router after the 1Password copy is verified, then the same gone-check (R10.3).
 
-D1 to D3 are settled as S11 to S13, and the KTD6 override as S14.
+D1 to D3 are settled as S11 to S13, the KTD6 override as S14, and D5 (the router has no trash-cli) as S16.
 
 **Provisional decisions from the eng review, pending Brett.** The coordinating session asked that each go ahead on its
 recommendation and be marked provisional. Each is applied in the units and runbook above; the evidence and the
@@ -1011,7 +1008,7 @@ For the router or the second LAN server, whenever R0 or a later check reaches it
 3. Rotate it: for OpenSSH, R5.1's pin for this host on every client, then R5.3 1 to 6. For the router's Dropbear, by
    hand: `dropbearkey -t rsa -s 4096 -f /etc/dropbear/dropbear_rsa_host_key.new`, pin it on every client, set the UCI
    `dropbear` `keyfile` list to it alone, restart dropbear, check the served key from each client, then delete the old
-   key files by the R9 procedure, or as D5 decides, and prune.
+   key files with `rm` (S16), and prune.
 4. Remove the old `SHA256:n4Up…Cc4` line from its `authorized_keys`, and add `HostKeyAlias` and the RSA-only
    `HostKeyAlgorithms` for it to the stowed SSH config in a small PR.
 
@@ -1126,6 +1123,7 @@ changed, and a retire pass for the RSA keys.
   real. All six findings and that risk are fixed in `8f5aaa8` and this commit. Left as they are: a host left `swapped`
   with a stale flash key, which only a hand edit or the code before round 1 makes; aliases reached through `ProxyJump`;
   and macOS trash-cli's trash for `/private`, now an R0.6 check on the Mac.
+- 2026-12-10 03:00 CST: Brett confirmed D5, the router's `rm` exception; it is settled as S16, and R10 step 3 names it.
 
 ## Appendix: Developer Experience Review (plan-devex-review, 2026-12-07)
 
@@ -1562,7 +1560,7 @@ go ahead on the recommendation and mark it provisional. Alternatives are the one
 | ID        | Choice (recommended, applied)                                                | Alternative rejected                                     | State                           |
 | --------- | ---------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------- |
 | structure | original arrangement, one PR per unit                                        | U1 and U2 in one PR, too large for one review round      | approved, evidence              |
-| D5        | one recorded `rm` exception on the router                                    | leaving the old Dropbear keys on disk, unserved          | approved, provisional for Brett |
+| D5        | one recorded `rm` exception on the router                                    | leaving the old Dropbear keys on disk, unserved          | approved by Brett, 2026-12-10   |
 | E1        | remote host verbs only with root or passwordless sudo                        | `ssh -t` prompts; a NOPASSWD rule                        | approved, provisional for Brett |
 | E2        | U1 on Linux only, `--save-via` for the Mac                                   | a 0600 temporary file on the Mac                         | approved, provisional for Brett |
 | E3        | U1 `--pubkey`, the pair checked on its own host                              | skip saving the ML-DSA key                               | approved, provisional for Brett |
@@ -1603,7 +1601,7 @@ tracks; D4 is noted with no action.
 | -------------- | --------------------- | ------------------------------- | ---- | ----------- | ---------------------------------------------------------------------------- |
 | CEO Review     | `/plan-ceo-review`    | Scope & strategy                | 0    | none        | none                                                                         |
 | Outside Review | codex (plan-review)   | Independent 2nd opinion         | 2    | disabled    | `codex_reviews` is disabled in gstack config                                 |
-| Eng Review     | `/plan-eng-review`    | Architecture & tests (required) | 1    | ISSUES OPEN | 18 issues, 0 critical gaps; all applied, D5 and E1 to E9 provisional         |
+| Eng Review     | `/plan-eng-review`    | Architecture & tests (required) | 1    | ISSUES OPEN | 18 issues, 0 critical gaps; all applied, E1 to E9 provisional                |
 | Design Review  | `/plan-design-review` | UI/UX gaps                      | 0    | n/a         | no UI scope                                                                  |
 | DX Review      | `/plan-devex-review`  | Developer experience gaps       | 1    | clean       | score: 5/10 → 8/10, TTHW: over 60 min → about 30 min (first host), estimated |
 
