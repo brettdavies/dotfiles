@@ -46,22 +46,26 @@ Run the first weekly pass by hand. It takes over half an hour, most of it Bing's
 
 ```bash
 systemctl --user start --no-block search-presence-weekly.service
-systemctl --user show -p ActiveState -p Result -p ExecMainStatus search-presence-weekly.service
+systemctl --user show -p ActiveState -p Result -p ExecMainStatus -p ExecMainExitTimestamp search-presence-weekly.service
 ```
 
-It has finished once `ActiveState` is no longer `activating`.
+It has finished once `ActiveState` is `inactive` or `failed` and `ExecMainExitTimestamp` is later than the moment you
+started it. Until then, `Result` and `ExecMainStatus` can describe an earlier run, and a unit that has never run reads
+`success` and 0.
 
 ## Keys
 
 The monitor reads each key from the `secrets-dev` vault through the 1password skill's `read_field.sh`, and takes the
-service account token from the `OP_SERVICE_ACCOUNT_TOKEN` line of `~/.secrets`.
+service account token from the `OP_SERVICE_ACCOUNT_TOKEN` line of `~/.secrets`. It asks for each item by the ID in
+`stow/local/dot-local/lib/search-presence-monitor/keys.sh`, so an item that is deleted and created again needs its new
+ID there.
 
-| 1Password item                              | Fields                       |
-| ------------------------------------------- | ---------------------------- |
-| `OpenSEO API Key - Claude Code (openseo)`   | `credential`, `hostname`     |
-| `Bing Webmaster API Key - Personal Account` | `credential`                 |
-| `Brave Search API Key (Free)`               | `credential`                 |
-| `Anthropic API Key - Streams`               | `credential`, `workspace_id` |
+| 1Password item                              | Fields                       | ID in `keys.sh`      |
+| ------------------------------------------- | ---------------------------- | -------------------- |
+| `OpenSEO API Key - Claude Code (openseo)`   | `credential`, `hostname`     | `SPM_OPENSEO_ITEM`   |
+| `Bing Webmaster API Key - Personal Account` | `credential`                 | `SPM_BING_ITEM`      |
+| `Brave Search API Key (Free)`               | `credential`                 | `SPM_BRAVE_ITEM`     |
+| `Anthropic API Key - Streams`               | `credential`, `workspace_id` | `SPM_ANTHROPIC_ITEM` |
 
 ## Outputs
 
@@ -86,8 +90,8 @@ To request indexing, work `queue.tsv` from the top in Search Console, then recor
 ## The alert
 
 A run writes `alert.md` when something got worse, or when a release run could not send IndexNow or finish a step. While
-the file exists, both units fail, and each agent session on the server starts by naming the failed unit with its status
-text.
+the file exists, every run of either unit fails, and each agent session on the server starts by naming the failed unit
+with its status text.
 
 To acknowledge it, read the file and both units' state first, because the reset also clears a weekly run's own failure:
 
@@ -111,7 +115,7 @@ retries). An exit of 2 names one of these reasons, on stderr or, with `--json`, 
 line:
 
 ```bash
-journalctl --user -u 'search-presence-*' -n 50
+journalctl --user -u 'search-presence-*' -p err -n 50
 ```
 
 ### usage
@@ -121,40 +125,52 @@ it, fix its `ExecStart=` in `stow/local/dot-config/systemd/user/` and run `syste
 
 ### item-unreadable
 
-A 1Password field could not be read, and `value` is the item's title. No check ran. Confirm that `~/.secrets` has the
-`OP_SERVICE_ACCOUNT_TOKEN` line, then that the field reads:
+A 1Password field could not be read. `value` is the item's title, the message names the field, and no check ran. This
+reads one field as the monitor does, by the item's ID and with the token from `~/.secrets`, and prints `readable` when
+it works. Put the item's variable from [Keys](#keys) and the field from the message in place of `SPM_OPENSEO_ITEM` and
+`credential`:
 
 ```bash
-~/.claude/skills/1password/scripts/read_field.sh "<item title>" credential >/dev/null && echo readable
+bash -c '. ~/.local/lib/search-presence-monitor/keys.sh
+  OP_SERVICE_ACCOUNT_TOKEN=$(spm_token ~/.secrets) ~/.claude/skills/1password/scripts/read_field.sh \
+    "$SPM_OPENSEO_ITEM" credential >/dev/null && echo readable'
 ```
+
+When it does not, check that the `OP_SERVICE_ACCOUNT_TOKEN` line in `~/.secrets` is current, and that the ID in
+`keys.sh` is still the item's. Once it reads, the release unit retries on its next tick. A weekly run that failed waits
+until Monday unless you start it again with `systemctl --user start --no-block search-presence-weekly.service`.
 
 ### config-missing
 
 `~/dev/agentnative-site` has no `search-presence.toml`. [Sync the checkouts](#sync-the-checkouts), which ends by
-validating the file.
+validating the file. The release unit retries on its next tick. A weekly run that failed waits until Monday unless you
+start it again with `systemctl --user start --no-block search-presence-weekly.service`.
 
 ### release-check-failed
 
 The newest production deployment could not be read from GitHub, or `state/last-release.json` could not be read or
-written.
+written. The message says which:
 
-When `value` is the repository, run this as the user the units run as; `gh auth status` shows whether its login still
-works:
+- **`last-release.json is not JSON`:** the state file is damaged.
+  [Record the current release](#record-the-current-release) again. The `gh api` command the error prints does not repair
+  it.
+- **`last-release.json could not be written`:** `value` is the file's path, and there is no command to run. Free disk
+  space or fix that directory's permissions soon, because until the write works each release tick runs the same release
+  again.
+- **Anything else:** GitHub could not be read, and `value` is the repository. Run this as the user the units run as;
+  `gh auth status` shows whether its login still works:
 
 ```bash
 gh api 'repos/brettdavies/agentnative-site/deployments?environment=production&per_page=1'
 ```
 
-If the state file is damaged, [record the current release](#record-the-current-release) again.
-
-When `value` is the path of `state/last-release.json`, writing it failed and there is no command to run: free disk space
-or fix that directory's permissions soon, because until the write works each release tick runs the same release again.
-
 ### step-failed
 
 A step of the run failed, and `value` names it: `fleet`, `request_log`, `queue`, `worse`, `render`, `submit`, or
-`monitor-lock` (a weekly run waited two hours for another run to finish). `cause` carries the skill script's own error,
-and `logs/<name>.log` has everything it printed. Fix what `cause` names, then run the checks again:
+`monitor-lock` (a weekly run waited two hours for another run to finish). The message carries the skill script's reason,
+`logs/<name>.log` has everything it printed, and with `--json`, `cause` holds its whole error. Fix what they name,
+[acknowledge the alert](#the-alert) if the run left one (every run fails while `alert.md` exists), then run the checks
+again:
 
 ```bash
 systemctl --user start --no-block search-presence-weekly.service
@@ -192,8 +208,10 @@ OPENSEO_API_KEY=$("$rf" "$item" credential) OPENSEO_URL="https://$("$rf" "$item"
 
 ## Record the current release
 
-The release run acts on a deployment `state/last-release.json` does not name. This writes the file for the newest
-production deployment, and writes nothing while that deployment is still running:
+The release run acts on a deployment `state/last-release.json` does not name. With no file, its first run records the
+newest deployment and acts on nothing, so writing the file before the timers are on means a release that lands in
+between still gets acted on. This writes it for the newest production deployment, and writes nothing while that
+deployment is still running:
 
 ```bash
 api=repos/brettdavies/agentnative-site/deployments
@@ -242,4 +260,9 @@ setup behind that button is in [the OpenSEO runbook](openseo.md#search-console).
 systemctl --user disable --now search-presence-weekly.timer search-presence-release.timer
 ```
 
-A stow deploy leaves a disabled timer off. `bash scripts/host-jobs-enable.sh` turns both back on.
+A stow deploy leaves a disabled timer off, but `bash scripts/host-jobs-enable.sh`, run for any job, turns these two
+back on. To resume:
+
+```bash
+systemctl --user enable --now search-presence-weekly.timer search-presence-release.timer
+```

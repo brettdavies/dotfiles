@@ -11,7 +11,9 @@ NotifyAccess=all
 ExecStart=%h/.local/bin/search-presence-monitor weekly --site-repo %h/dev/agentnative-site
 # A weekly run can wait 2 h for a release run to finish, and Bing's pace alone takes over half an hour.
 TimeoutStartSec=3h
-# The monitor writes only its errors and alert lines to stderr; the skill scripts' output stays in its own log.
+# The monitor writes only its errors and alert lines to stderr, so every journal line it leaves is one of those. The
+# summary on stdout is dropped: SyslogLevel= would log it as an error too.
+StandardOutput=null
 StandardError=journal
 SyslogLevel=err
 
