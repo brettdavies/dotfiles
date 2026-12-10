@@ -477,9 +477,16 @@ one_worse() {
   [ "$status" -eq 2 ]
   [ "$(field '[.reason, .value, .cause.reason, .cause.message, .next_step.action] | join("|")')" = \
     "step-failed|fleet|api-error|stub failure|set-credential" ]
-  [ "$(field .next_step.command)" = "$USER_BUS systemctl --user start --no-block search-presence-release.service" ]
+  # The deployment is recorded, so the release unit would find nothing new: the weekly unit reruns the checks.
+  [ "$(field .next_step.command)" = "$USER_BUS systemctl --user start --no-block search-presence-weekly.service" ]
   grep -qx -- '- step-failed: fleet: api-error' "$OUT/alert.md"
   recorded 101
+  # The script's own next command wins over that one.
+  jq '.error.next_step.command = "its-own-fix"' "$FIX/fleet.out" >"$FIX/fleet.new"
+  mv -f "$FIX/fleet.new" "$FIX/fleet.out"
+  echo '{"deployment_id": 100}' >"$OUT/state/last-release.json"
+  release --json
+  [ "$(field .next_step.command)" = its-own-fix ] || { echo "$output"; return 1; }
 }
 
 @test "weekly: a step that fails outright exits 2 and writes no alert" {

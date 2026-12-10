@@ -26,7 +26,8 @@ spm_fail() {
       ;;
     step-failed)
       action=rerun
-      command="$SPM_USER_BUS systemctl --user start --no-block search-presence-$SPM_MODE.service"
+      # A failed release run has recorded its deployment, so only the weekly unit runs the checks again.
+      command="$SPM_USER_BUS systemctl --user start --no-block search-presence-weekly.service"
       if [ -n "$SPM_CAUSE" ]; then
         theirs=$(jq -r '.next_step.action // empty' <<<"$SPM_CAUSE")
         action=${theirs:-$action}
