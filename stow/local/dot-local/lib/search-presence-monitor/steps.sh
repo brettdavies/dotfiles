@@ -29,16 +29,14 @@ spm_read_error() {
   [ -z "$SPM_CAUSE" ] || SPM_WHY=$(jq -r .reason <<<"$SPM_CAUSE")
 }
 
-# spm_abort STEP: the step failed outright. A release run still records the deployment and leaves an alert, because the
-# next tick would otherwise clear the failed unit and run the release again.
+# spm_abort STEP: the step failed outright. What got worse is alerted now or never, because the next run compares
+# against this run's snapshot. A release run also alerts the failure and records the deployment, because the next tick
+# would otherwise clear the failed unit and run the release again.
 spm_abort() {
-  if [ "$SPM_MODE" = release ]; then
-    # What got worse is alerted now or never: the next run compares against this run's snapshot.
-    spm_alert_worse
-    spm_alert "- step-failed: $1: $SPM_WHY"
-    spm_alert_close
-    spm_record_release
-  fi
+  spm_alert_worse
+  [ "$SPM_MODE" != release ] || spm_alert "- step-failed: $1: $SPM_WHY"
+  spm_alert_close
+  [ "$SPM_MODE" != release ] || spm_record_release
   spm_fail step-failed "the $1 step failed: $SPM_WHY; its output is in $SPM_LOG" "$1"
 }
 

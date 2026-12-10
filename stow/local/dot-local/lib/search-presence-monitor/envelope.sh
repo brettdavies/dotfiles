@@ -22,7 +22,8 @@ spm_fail() {
       ;;
     release-check-failed)
       action=rerun
-      command="gh api 'repos/$SPM_REPO/deployments?environment=production&per_page=1'"
+      # The command reads GitHub, which helps only when the value is the repository, not a file that cannot be written.
+      [ "$value" != "$SPM_REPO" ] || command="gh api 'repos/$SPM_REPO/deployments?environment=production&per_page=1'"
       ;;
     step-failed)
       action=rerun

@@ -41,6 +41,6 @@ spm_record_release() {
         '{deployment_id: $id, sha: $sha, deployed_at: $at, seen_at: (now | todate)}' >"$file.new" \
       && mv -f "$file.new" "$file"
   }; then
-    spm_release_unreadable "$file could not be written"
+    spm_fail release-check-failed "$file could not be written" "$file"
   fi
 }

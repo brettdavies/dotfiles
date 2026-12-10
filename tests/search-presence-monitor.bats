@@ -548,8 +548,21 @@ one_worse() {
   # A directory where the record's temporary file goes makes the write fail.
   mkdir "$OUT/state/last-release.json.new"
   release --json
-  [ "$(field .reason)" = release-check-failed ]
+  # GitHub answered, so the error names the file it could not write and offers no command.
+  [ "$(field '[.reason, .value, .next_step.action, .next_step.command] | map(. // "null") | join("|")')" = \
+    "release-check-failed|$OUT/state/last-release.json|rerun|null" ] || { echo "$output"; return 1; }
   grep -q -- '^- google: G7 ' "$OUT/alert.md"
+}
+
+@test "weekly: a worsening is alerted even when the report then fails, with no step-failed line" {
+  one_worse
+  echo 2 >"$FIX/report-render.rc"
+  weekly
+  [ "$status" -eq 2 ]
+  grep -q -- '^- google: G7 ' "$OUT/alert.md"
+  grep -q '^Log: ' "$OUT/alert.md"
+  run grep -c 'step-failed' "$OUT/alert.md"
+  [ "$output" = 0 ]
 }
 
 @test "render exiting 1 on a blocking finding still makes the report" {
