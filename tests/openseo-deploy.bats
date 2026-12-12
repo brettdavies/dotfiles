@@ -19,6 +19,7 @@ ADMIN_ITEM=hwacawam6ghon7c4tlxswldzye
 DFS_ITEM=lx26y32x6zcxkfiahuvis6yv2m
 GOOGLE_ITEM=ws3ujqnvak5jvhnikn3zwh4sxi
 OPENROUTER_ITEM=3pyrzbnoefzfsvbdquhh3w5fei
+CONTEXT_ITEM=p74cl4fnnccvfjegihcctqjbha
 COMPOSE_SH=/usr/local/emhttp/plugins/compose.manager/scripts/compose.sh
 REAL_DOCKER=$(command -v docker || true)
 
@@ -63,6 +64,7 @@ setup() {
     google-item:client_id | '$GOOGLE_ITEM':client_id) printf "stub-client-id.apps.test" ;;
     google-item:client_secret | '$GOOGLE_ITEM':client_secret) printf "STUBSECRET_google_secret" ;;
     '$OPENROUTER_ITEM':credential) printf "STUBSECRET_openrouter_key" ;;
+    '$CONTEXT_ITEM':credential) printf "STUBSECRET_context_key" ;;
     *) exit 1 ;;
   esac'
   _stub tailscale 'echo "tailscale $*" >>"$CALLS"
@@ -168,7 +170,7 @@ _script_image() { sed -n 's/^OS_IMAGE=//p' "$SCRIPT"; }
   [ "$status" -eq 0 ]
   [ "$(stat -c %a "$OPENSEO_ENV_DIR")" = 700 ]
   [ "$(stat -c %a "$OPENSEO_ENV_DIR/local.env")" = 600 ]
-  for key in AUTH_MODE PORT STORAGE_ACCESS_KEY STORAGE_SECRET_KEY BETTER_AUTH_URL OPENSEO_IMAGE DATAFORSEO_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OPENROUTER_API_KEY OPENROUTER_MODEL; do
+  for key in AUTH_MODE PORT STORAGE_ACCESS_KEY STORAGE_SECRET_KEY BETTER_AUTH_URL OPENSEO_IMAGE DATAFORSEO_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OPENROUTER_API_KEY OPENROUTER_MODEL CONTEXT_API_KEY; do
     grep -q "^$key=" "$OPENSEO_ENV_DIR/local.env"
   done
   grep -qx 'BETTER_AUTH_URL=https://openseo.tail-test.ts.net' "$OPENSEO_ENV_DIR/local.env"
@@ -225,6 +227,20 @@ _script_image() { sed -n 's/^OS_IMAGE=//p' "$SCRIPT"; }
   grep -qx 'OPENROUTER_API_KEY=' "$OPENSEO_ENV_DIR/local.env"
   grep -qx 'OPENROUTER_MODEL=anthropic/claude-sonnet-5.5' "$OPENSEO_ENV_DIR/local.env"
   [[ "$output" == *"NOTE: OPENROUTER_API_KEY renders empty"*"OPENSEO_OPENROUTER_ITEM"* ]]
+}
+
+@test "render writes CONTEXT_API_KEY from its item, on both hosts" {
+  _run render
+  [ "$status" -eq 0 ]
+  grep -q "^read_field $CONTEXT_ITEM credential" "$CALLS"
+  grep -qx 'CONTEXT_API_KEY=STUBSECRET_context_key' "$OPENSEO_ENV_DIR/local.env"
+  _run render --host nas
+  grep -qx 'CONTEXT_API_KEY=STUBSECRET_context_key' "$OPENSEO_ENV_DIR/nas.env"
+  _no_leaks
+  OPENSEO_CONTEXT_ITEM='' _run render
+  [ "$status" -eq 0 ]
+  grep -qx 'CONTEXT_API_KEY=' "$OPENSEO_ENV_DIR/local.env"
+  [[ "$output" == *"NOTE: CONTEXT_API_KEY renders empty"*"OPENSEO_CONTEXT_ITEM"* ]]
 }
 
 @test "render writes the script's image over the one already in the env file" {
