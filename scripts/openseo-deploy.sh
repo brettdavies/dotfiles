@@ -20,6 +20,7 @@ OS_DATAFORSEO_ITEM=${OPENSEO_DATAFORSEO_ITEM-lx26y32x6zcxkfiahuvis6yv2m}   # Dat
 OS_GOOGLE_ITEM=${OPENSEO_GOOGLE_ITEM-ws3ujqnvak5jvhnikn3zwh4sxi}           # OpenSEO - Google OAuth Client (openseo)
 OS_OPENROUTER_ITEM=${OPENSEO_OPENROUTER_ITEM-3pyrzbnoefzfsvbdquhh3w5fei}   # OpenRouter API Key - OpenSEO
 OS_OPENROUTER_MODEL=anthropic/claude-sonnet-5.5
+OS_CONTEXT_ITEM=${OPENSEO_CONTEXT_ITEM-p74cl4fnnccvfjegihcctqjbha}         # Context.dev API Key
 
 # The app image, a rolling tag on GHCR that render writes to every host's env file. 0 moves to each 0.x release and to
 # no other build; latest moves with every merge to upstream's main branch, so it is not used. Following 0 is a

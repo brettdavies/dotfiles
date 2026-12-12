@@ -19,6 +19,7 @@ ADMIN_ITEM=hwacawam6ghon7c4tlxswldzye
 DFS_ITEM=lx26y32x6zcxkfiahuvis6yv2m
 GOOGLE_ITEM=ws3ujqnvak5jvhnikn3zwh4sxi
 OPENROUTER_ITEM=3pyrzbnoefzfsvbdquhh3w5fei
+CONTEXT_ITEM=p74cl4fnnccvfjegihcctqjbha
 COMPOSE_SH=/usr/local/emhttp/plugins/compose.manager/scripts/compose.sh
 REAL_DOCKER=$(command -v docker || true)
 
@@ -63,6 +64,7 @@ setup() {
     google-item:client_id | '$GOOGLE_ITEM':client_id) printf "stub-client-id.apps.test" ;;
     google-item:client_secret | '$GOOGLE_ITEM':client_secret) printf "STUBSECRET_google_secret" ;;
     '$OPENROUTER_ITEM':credential) printf "STUBSECRET_openrouter_key" ;;
+    '$CONTEXT_ITEM':credential) printf "STUBSECRET_context_key" ;;
     *) exit 1 ;;
   esac'
   _stub tailscale 'echo "tailscale $*" >>"$CALLS"
@@ -90,7 +92,7 @@ setup() {
     https://openseo.tail-test.ts.net/api/health) [ "$STUB_ADDR" = ok ] || exit 22; echo "{\"status\":\"ok\"}" ;;
   esac'
   _stub docker 'echo "docker $*" >>"$CALLS"
-  echo "env COMPOSE_FILE=${COMPOSE_FILE-unset} COMPOSE_ENV_FILES=${COMPOSE_ENV_FILES-unset} PORT=${PORT-unset} OPENSEO_IMAGE=${OPENSEO_IMAGE-unset} OPENROUTER_API_KEY=${OPENROUTER_API_KEY-unset} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-unset} DOCKER_HOST=${DOCKER_HOST-unset}" >>"$CALLS"
+  echo "env COMPOSE_FILE=${COMPOSE_FILE-unset} COMPOSE_ENV_FILES=${COMPOSE_ENV_FILES-unset} PORT=${PORT-unset} OPENSEO_IMAGE=${OPENSEO_IMAGE-unset} OPENROUTER_API_KEY=${OPENROUTER_API_KEY-unset} TREG_API_TOKEN=${TREG_API_TOKEN-unset} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-unset} DOCKER_HOST=${DOCKER_HOST-unset}" >>"$CALLS"
   sub=$2; [ "$sub" != -p ] || sub=$4
   case "$sub" in
     pull) [ "${STUB_PULL_FAIL:-}" != 1 ] || { echo "pull access denied" >&2; exit 1; } ;;
@@ -168,7 +170,7 @@ _script_image() { sed -n 's/^OS_IMAGE=//p' "$SCRIPT"; }
   [ "$status" -eq 0 ]
   [ "$(stat -c %a "$OPENSEO_ENV_DIR")" = 700 ]
   [ "$(stat -c %a "$OPENSEO_ENV_DIR/local.env")" = 600 ]
-  for key in AUTH_MODE PORT STORAGE_ACCESS_KEY STORAGE_SECRET_KEY BETTER_AUTH_URL OPENSEO_IMAGE DATAFORSEO_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OPENROUTER_API_KEY OPENROUTER_MODEL; do
+  for key in AUTH_MODE PORT STORAGE_ACCESS_KEY STORAGE_SECRET_KEY BETTER_AUTH_URL OPENSEO_IMAGE DATAFORSEO_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OPENROUTER_API_KEY OPENROUTER_MODEL CONTEXT_API_KEY; do
     grep -q "^$key=" "$OPENSEO_ENV_DIR/local.env"
   done
   grep -qx 'BETTER_AUTH_URL=https://openseo.tail-test.ts.net' "$OPENSEO_ENV_DIR/local.env"
@@ -225,6 +227,20 @@ _script_image() { sed -n 's/^OS_IMAGE=//p' "$SCRIPT"; }
   grep -qx 'OPENROUTER_API_KEY=' "$OPENSEO_ENV_DIR/local.env"
   grep -qx 'OPENROUTER_MODEL=anthropic/claude-sonnet-5.5' "$OPENSEO_ENV_DIR/local.env"
   [[ "$output" == *"NOTE: OPENROUTER_API_KEY renders empty"*"OPENSEO_OPENROUTER_ITEM"* ]]
+}
+
+@test "render writes CONTEXT_API_KEY from its item, on both hosts" {
+  _run render
+  [ "$status" -eq 0 ]
+  grep -q "^read_field $CONTEXT_ITEM credential" "$CALLS"
+  grep -qx 'CONTEXT_API_KEY=STUBSECRET_context_key' "$OPENSEO_ENV_DIR/local.env"
+  _run render --host nas
+  grep -qx 'CONTEXT_API_KEY=STUBSECRET_context_key' "$OPENSEO_ENV_DIR/nas.env"
+  _no_leaks
+  OPENSEO_CONTEXT_ITEM='' _run render
+  [ "$status" -eq 0 ]
+  grep -qx 'CONTEXT_API_KEY=' "$OPENSEO_ENV_DIR/local.env"
+  [[ "$output" == *"NOTE: CONTEXT_API_KEY renders empty"*"OPENSEO_CONTEXT_ITEM"* ]]
 }
 
 @test "render writes the script's image over the one already in the env file" {
@@ -289,9 +305,9 @@ _script_image() { sed -n 's/^OS_IMAGE=//p' "$SCRIPT"; }
 }
 
 @test "up drops exported variables that would override the env file" {
-  PORT=3000 OPENSEO_IMAGE=wrong OPENROUTER_API_KEY=leak COMPOSE_PROJECT_NAME=other DOCKER_HOST=ssh://elsewhere _run up
+  PORT=3000 OPENSEO_IMAGE=wrong OPENROUTER_API_KEY=leak TREG_API_TOKEN=leak COMPOSE_PROJECT_NAME=other DOCKER_HOST=ssh://elsewhere _run up
   [ "$status" -eq 0 ]
-  [ "$(grep -c 'PORT=unset OPENSEO_IMAGE=unset OPENROUTER_API_KEY=unset COMPOSE_PROJECT_NAME=unset DOCKER_HOST=unset$' "$CALLS")" -eq 4 ]
+  [ "$(grep -c 'PORT=unset OPENSEO_IMAGE=unset OPENROUTER_API_KEY=unset TREG_API_TOKEN=unset COMPOSE_PROJECT_NAME=unset DOCKER_HOST=unset$' "$CALLS")" -eq 4 ]
 }
 
 @test "up stops before any docker call when render fails" {

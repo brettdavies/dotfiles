@@ -47,7 +47,7 @@ os_optional() {
 }
 
 os_render() {
-  local secret dfs='' gid='' gsec='' orkey=''
+  local secret dfs='' gid='' gsec='' orkey='' ctxkey=''
   [ "$(uname -s)" = Linux ] || os_fail unsupported-host "only the Linux server runs OpenSEO; this host is $(os_mask "$(uname -s)")" "run $OS_DEPLOY on the Linux server" "$(uname -s)"
   os_need jq tailscale
   os_need_suffix
@@ -56,6 +56,7 @@ os_render() {
   os_optional "$OS_GOOGLE_ITEM" "OpenSEO - Google OAuth Client (openseo)" client_id gid "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET render empty: OPENSEO_GOOGLE_ITEM is empty, so Search Console cannot connect" OPENSEO_GOOGLE_ITEM
   os_optional "$OS_GOOGLE_ITEM" "OpenSEO - Google OAuth Client (openseo)" client_secret gsec '' OPENSEO_GOOGLE_ITEM
   os_optional "$OS_OPENROUTER_ITEM" "OpenRouter API Key - OpenSEO" credential orkey "OPENROUTER_API_KEY renders empty: OPENSEO_OPENROUTER_ITEM is empty, so OpenSEO makes no OpenRouter call" OPENSEO_OPENROUTER_ITEM
+  os_optional "$OS_CONTEXT_ITEM" "Context.dev API Key" credential ctxkey "CONTEXT_API_KEY renders empty: OPENSEO_CONTEXT_ITEM is empty, so the site audit's Render JavaScript option and the web research tools are off" OPENSEO_CONTEXT_ITEM
   os_keep_storage STORAGE_ACCESS_KEY "$OS_STORAGE_ACCESS_KEY"
   os_keep_storage STORAGE_SECRET_KEY "$secret"
   mkdir -p "$OS_ENV_DIR"
@@ -67,6 +68,7 @@ os_render() {
     printf 'BETTER_AUTH_URL=https://openseo.%s\nOPENSEO_IMAGE=%s\n' "$OS_SUFFIX" "$OS_IMAGE"
     printf 'DATAFORSEO_API_KEY=%s\nGOOGLE_CLIENT_ID=%s\nGOOGLE_CLIENT_SECRET=%s\n' "$dfs" "$gid" "$gsec"
     printf 'OPENROUTER_API_KEY=%s\nOPENROUTER_MODEL=%s\n' "$orkey" "$OS_OPENROUTER_MODEL"
+    printf 'CONTEXT_API_KEY=%s\n' "$ctxkey"
   } >"$OS_TMP"
   mv -f "$OS_TMP" "$OS_LOCAL_ENV"
   echo "==> wrote $OS_ENV_SHOWN (mode 600; keys: $(sed -n 's/=.*//p' "$OS_LOCAL_ENV" | tr '\n' ' '))"

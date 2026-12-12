@@ -36,9 +36,10 @@ of `scripts/openseo-deploy.sh`. To check one without revealing it:
 ~/.claude/skills/1password/scripts/get_item.sh hwacawam6ghon7c4tlxswldzye   # OpenSEO - Admin Login (openseo)
 ```
 
-`render` also reads three optional items by the UUIDs in the same header: DataForSEO API Key, OpenSEO - Google OAuth Client
-(openseo), and OpenRouter API Key - OpenSEO. `OPENSEO_DATAFORSEO_ITEM`, `OPENSEO_GOOGLE_ITEM`, and
-`OPENSEO_OPENROUTER_ITEM` override their UUIDs, and an empty value skips the item and renders its keys empty.
+`render` also reads four optional items by the UUIDs in the same header: DataForSEO API Key, OpenSEO - Google OAuth
+Client (openseo), OpenRouter API Key - OpenSEO, and Context.dev API Key. `OPENSEO_DATAFORSEO_ITEM`,
+`OPENSEO_GOOGLE_ITEM`, `OPENSEO_OPENROUTER_ITEM`, and `OPENSEO_CONTEXT_ITEM` override their UUIDs, and an empty value
+skips the item and renders its keys empty.
 
 To rebuild a lost item, use `create_item.sh`. Rebuilding the storage item gives it a new value, so do it only for a host
 with no volumes and no env file; with existing data, recover the old value from the item's 1Password history instead
@@ -375,6 +376,11 @@ credential in an item named `DataForSEO API Key` (field `credential`), whose UUI
 `OS_OPENROUTER_ITEM`; `render` writes it as `OPENROUTER_API_KEY` beside `OPENROUTER_MODEL`, the constant
 `OS_OPENROUTER_MODEL` in the header.
 
+The Context.dev key is the item `Context.dev API Key` (field `credential`), named by `OS_CONTEXT_ITEM`; `render` writes
+it as `CONTEXT_API_KEY`. It turns on the site audit's **Render JavaScript** option and the web research MCP tools, and
+rendered pages and tool calls use credits on the Context.dev account (upstream's
+[Render JavaScript in site audits](https://github.com/every-app/open-seo/blob/v0.1.35/docs/SELF_HOSTING_CLOUDFLARE_OPERATIONS.md#render-javascript-in-site-audits)).
+
 ## OpenSEO API keys
 
 OpenSEO's API keys are rows in each install's own database, the `apikey` table in upstream's
@@ -408,9 +414,9 @@ Only the Linux server runs OpenSEO. `render` refuses on macOS before it reads a 
 
 A 1Password read failed. The error names the item's UUID and title. Check that the item exists and that the service
 account reaches `secrets-dev` with `get_item.sh <uuid>` (it redacts secret fields). `render` changes nothing on this
-error, so a rerun is safe. For the DataForSEO, Google, and OpenRouter items the message also names the variable that
-skips the item: `OPENSEO_DATAFORSEO_ITEM=`, `OPENSEO_GOOGLE_ITEM=`, or `OPENSEO_OPENROUTER_ITEM=` set to the empty string
-renders its keys empty.
+error, so a rerun is safe. For the DataForSEO, Google, OpenRouter, and Context.dev items the message also names the
+variable that skips the item: `OPENSEO_DATAFORSEO_ITEM=`, `OPENSEO_GOOGLE_ITEM=`, `OPENSEO_OPENROUTER_ITEM=`, or
+`OPENSEO_CONTEXT_ITEM=` set to the empty string renders its keys empty.
 
 ### value-unsafe
 
