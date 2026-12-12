@@ -94,7 +94,9 @@ setup() {
   _stub docker 'echo "docker $*" >>"$CALLS"
   echo "env COMPOSE_FILE=${COMPOSE_FILE-unset} COMPOSE_ENV_FILES=${COMPOSE_ENV_FILES-unset} PORT=${PORT-unset} OPENSEO_IMAGE=${OPENSEO_IMAGE-unset} OPENROUTER_API_KEY=${OPENROUTER_API_KEY-unset} TREG_API_TOKEN=${TREG_API_TOKEN-unset} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-unset} DOCKER_HOST=${DOCKER_HOST-unset}" >>"$CALLS"
   sub=$2; [ "$sub" != -p ] || sub=$4
+  [ "$1" != tag ] || sub=tag
   case "$sub" in
+    tag) [ "${STUB_TAG_FAIL:-}" != 1 ] || { echo "Error response from daemon: no such image" >&2; exit 1; } ;;
     pull) [ "${STUB_PULL_FAIL:-}" != 1 ] || { echo "pull access denied" >&2; exit 1; } ;;
     up)
       [ "${STUB_INIT:-ok}" != hang ] || exec sleep 30
@@ -137,7 +139,9 @@ _remote_only() { awk '/^(curl http:\/\/127\.0\.0\.1|tailscale serve)/ && prev !~
 _ssh_only_allowed() { ! grep '^ssh ' "$CALLS" | grep -qvE "^ssh -n -o BatchMode=yes -o ConnectTimeout=10 -- pool (tailscale|curl|docker|test -x|d=.*exec $COMPOSE_SH -c(up|stop)) "; }
 _web_label() { awk '/^  [a-z][a-z-]*:/ { svc = $1 } svc == "web:" && $1 == "net.unraid.docker.webui:" { print $2 }' "$1" | tr -d '"'; }
 _break_stack_dir() { mkdir -p "${STACK%/*/*}" && : >"${STACK%/*}"; }
-_nas_compose_calls() { grep -c "COMPOSE_ENV_FILES=$OPENSEO_ENV_DIR/nas.env .*DOCKER_HOST=ssh://${1:-pool}\$" "$CALLS"; }
+_nas_compose_calls() { grep -A1 '^docker compose ' "$CALLS" | grep -c "COMPOSE_ENV_FILES=$OPENSEO_ENV_DIR/nas.env .*DOCKER_HOST=ssh://${1:-pool}\$"; }
+# _tag_call REPO: the call that tags the image the vendored compose file pins REPO at.
+_tag_call() { echo "docker tag $1@$(sed -n "s|^ *image: $1:[^@]*@\(sha256:[0-9a-f]\{64\}\)\$|\1|p" "$COMPOSE") $1:openseo"; }
 _script_image() { sed -n 's/^OS_IMAGE=//p' "$SCRIPT"; }
 
 @test "every image but the OPENSEO_IMAGE default is pinned by digest, and every port binds loopback" {
@@ -298,16 +302,45 @@ _script_image() { sed -n 's/^OS_IMAGE=//p' "$SCRIPT"; }
   [ "${lines[0]}" = "docker compose pull" ]
   [ "${lines[1]}" = "docker compose up -d" ]
   [ "${lines[2]}" = "docker compose up -d --force-recreate init web crawl-gateway" ]
-  [[ "${lines[3]}" == "docker compose logs"*" init" ]]
-  [ "${#lines[@]}" -eq 4 ]
-  [ "$(grep -c "^env COMPOSE_FILE=$COMPOSE COMPOSE_ENV_FILES=$OPENSEO_ENV_DIR/local.env " "$CALLS")" -eq 4 ]
+  [[ "${lines[3]}" == "docker tag "* && "${lines[4]}" == "docker tag "* ]]
+  [[ "${lines[5]}" == "docker compose logs"*" init" ]]
+  [ "${#lines[@]}" -eq 6 ]
+  [ "$(grep -c "^env COMPOSE_FILE=$COMPOSE COMPOSE_ENV_FILES=$OPENSEO_ENV_DIR/local.env " "$CALLS")" -eq 6 ]
   _served
 }
 
 @test "up drops exported variables that would override the env file" {
   PORT=3000 OPENSEO_IMAGE=wrong OPENROUTER_API_KEY=leak TREG_API_TOKEN=leak COMPOSE_PROJECT_NAME=other DOCKER_HOST=ssh://elsewhere _run up
   [ "$status" -eq 0 ]
-  [ "$(grep -c 'PORT=unset OPENSEO_IMAGE=unset OPENROUTER_API_KEY=unset TREG_API_TOKEN=unset COMPOSE_PROJECT_NAME=unset DOCKER_HOST=unset$' "$CALLS")" -eq 4 ]
+  [ "$(grep -c 'PORT=unset OPENSEO_IMAGE=unset OPENROUTER_API_KEY=unset TREG_API_TOKEN=unset COMPOSE_PROJECT_NAME=unset DOCKER_HOST=unset$' "$CALLS")" -eq 6 ]
+}
+
+@test "up tags each digest-pinned image <repo>:openseo, and never the app image" {
+  _run up
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^docker tag ' "$CALLS")" -eq 2 ]
+  grep -qxF "$(_tag_call nginx)" "$CALLS"
+  grep -qxF "$(_tag_call rustfs/rustfs)" "$CALLS"
+  _never "^docker tag .*open-seo-standalone"
+}
+
+@test "up --host nas tags both images on the NAS's daemon" {
+  _run up --host nas
+  [ "$status" -eq 0 ]
+  grep -qxF "$(_tag_call nginx)" "$CALLS"
+  grep -qxF "$(_tag_call rustfs/rustfs)" "$CALLS"
+  [ "$(grep -A1 '^docker tag ' "$CALLS" | grep -c 'DOCKER_HOST=ssh://pool$')" -eq 2 ]
+}
+
+@test "a docker tag that fails warns with the image and the command to rerun, and up still succeeds" {
+  STUB_TAG_FAIL=1 _run up
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^WARNING: image-tag-failed: ' <<<"$output")" -eq 2 ]
+  grep -q "^WARNING: image-tag-failed: nginx:.*; rerun: $(_tag_call nginx)\$" <<<"$output"
+  _served
+  STUB_TAG_FAIL=1 _run up --host nas
+  [ "$status" -eq 0 ]
+  grep -q "^WARNING: image-tag-failed: nginx:.*; rerun: DOCKER_HOST=ssh://pool $(_tag_call nginx)\$" <<<"$output"
 }
 
 @test "up stops before any docker call when render fails" {

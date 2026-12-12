@@ -192,25 +192,18 @@ slot() { checkout "$AGENT_SLOT_ROOT/$1/$2" main "git@github.com:acme/$1.git"; }
   [ "$(gh_calls)" -eq 0 ]
 }
 
-@test "a session in a prime checkout on a feature branch is titled by its branch, and a prime keeps its own name" {
+@test "a session in a prime checkout on a feature branch gets no title, under the dev root or in the extra list" {
   needs_agent_slot
   prime widget
   git -C "$AGENT_SLOT_DEV/widget" checkout -q -b fix/login-timeout
   run --separate-stderr fire "$AGENT_SLOT_DEV/widget"
   [ "$status" -eq 0 ]
-  titled widget-branch-fix-login-timeout
-  run --separate-stderr fire "$AGENT_SLOT_DEV/widget" widget-prime
-  [ "$status" -eq 0 ]
   untitled
-  [ "$(gh_calls)" -eq 0 ]
-}
-
-@test "a session in an extra prime outside the dev root is titled by its branch too" {
-  needs_agent_slot
   checkout "$T/extra/notes" fix/login-timeout git@github.com:acme/notes.git
   AGENT_SLOT_EXTRA_PRIMES=$T/extra/notes run --separate-stderr fire "$T/extra/notes"
   [ "$status" -eq 0 ]
-  titled notes-branch-fix-login-timeout
+  untitled
+  [ "$(gh_calls)" -eq 0 ]
 }
 
 @test "a linked worktree of a prime is a checkout of its own and is titled by its branch" {

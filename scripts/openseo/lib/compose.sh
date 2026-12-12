@@ -12,9 +12,8 @@ os_compose_env() {
 
 # Compose lets an exported variable override the env file, so a shell that exports PORT, a provider key, or
 # OPENSEO_IMAGE would reconfigure the stack silently. Every variable the vendored file interpolates, the project name,
-# and the daemon selectors are unset for the call, and --host nas sets DOCKER_HOST; OS_TIMEOUT bounds it. Under --host
-# nas the calls name the project of the NAS's Compose Manager stack.
-os_compose() {
+# and the daemon selectors are unset for every docker call, and --host nas sets DOCKER_HOST; OS_TIMEOUT bounds it.
+os_docker() {
   local cmd=() v
   [ -z "${OS_TIMEOUT:-}" ] || cmd=(timeout "$OS_TIMEOUT")
   cmd+=(env)
@@ -23,9 +22,25 @@ os_compose() {
     cmd+=(-u "$v")
   done
   [ -z "$OS_DOCKER_HOST" ] || cmd+=("DOCKER_HOST=$OS_DOCKER_HOST")
-  cmd+=(docker compose)
-  [ -z "$OS_PROJECT" ] || cmd+=(-p "$OS_PROJECT")
-  "${cmd[@]}" "$@"
+  "${cmd[@]}" docker "$@"
+}
+
+# Under --host nas the calls name the project of the NAS's Compose Manager stack.
+os_compose() {
+  [ -z "$OS_PROJECT" ] || set -- -p "$OS_PROJECT" "$@"
+  os_docker compose "$@"
+}
+
+# Docker lists an image pulled by name:tag@digest as <none>, the way it lists a replaced one, until its repository has a
+# tag on it. No other stack on a shared daemon pulls a tag named openseo, and one fixed name moves to each new digest.
+os_tag_images() {
+  local ref digest repo
+  while read -r ref digest; do
+    repo=${ref%:*}
+    OS_TIMEOUT=60 os_docker tag "$repo@$digest" "$repo:openseo" \
+      || printf 'WARNING: image-tag-failed: %s was not tagged %s:openseo; up continues; rerun: %sdocker tag %s@%s %s:openseo\n' \
+        "$ref" "$repo" "${OS_DOCKER_HOST:+DOCKER_HOST=$OS_DOCKER_HOST }" "$repo" "$digest" "$repo" >&2
+  done < <(sed -nE 's/^[[:space:]]*image:[[:space:]]*([^[:space:]$]+:[^[:space:]:/@]+)@(sha256:[0-9a-f]{64})[[:space:]]*$/\1 \2/p' "$OS_COMPOSE_FILE")
 }
 
 # A start returns only once init has exited 0, because web and crawl-gateway wait for it to complete, so the wait and its
@@ -80,6 +95,7 @@ os_up() {
     os_up_step os_compose up -d
     os_up_step os_compose up -d --force-recreate init web crawl-gateway
   fi
+  os_tag_images
   os_wait_init
   os_wait_health
   os_serve
