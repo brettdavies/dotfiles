@@ -83,7 +83,8 @@ assert_no_value() {
   [[ "$TEXT" == "never-send-guard denied [address-in-tool-call]:"* ]]
   [[ "$TEXT" == *"did not run"* ]]
   [[ "$TEXT" == *"next_step [send-without-it]:"* ]]
-  [[ "$TEXT" == *'git remote get-url origin'* ]]
+  [[ "$TEXT" == *'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'* ]]
+  [[ "$TEXT" != *'git remote get-url origin'* ]]
   [[ "$TEXT" == *'docs: ~/.claude/CLAUDE.md'* ]]
   [[ "$MESSAGE" == *"Bash"*"$CLAUDE_CONFIG_DIR/.claude.json"* ]]
   assert_no_value "$ACCOUNT" pat.example
