@@ -90,7 +90,7 @@ setup() {
     https://openseo.tail-test.ts.net/api/health) [ "$STUB_ADDR" = ok ] || exit 22; echo "{\"status\":\"ok\"}" ;;
   esac'
   _stub docker 'echo "docker $*" >>"$CALLS"
-  echo "env COMPOSE_FILE=${COMPOSE_FILE-unset} COMPOSE_ENV_FILES=${COMPOSE_ENV_FILES-unset} PORT=${PORT-unset} OPENSEO_IMAGE=${OPENSEO_IMAGE-unset} OPENROUTER_API_KEY=${OPENROUTER_API_KEY-unset} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-unset} DOCKER_HOST=${DOCKER_HOST-unset}" >>"$CALLS"
+  echo "env COMPOSE_FILE=${COMPOSE_FILE-unset} COMPOSE_ENV_FILES=${COMPOSE_ENV_FILES-unset} PORT=${PORT-unset} OPENSEO_IMAGE=${OPENSEO_IMAGE-unset} OPENROUTER_API_KEY=${OPENROUTER_API_KEY-unset} TREG_API_TOKEN=${TREG_API_TOKEN-unset} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME-unset} DOCKER_HOST=${DOCKER_HOST-unset}" >>"$CALLS"
   sub=$2; [ "$sub" != -p ] || sub=$4
   case "$sub" in
     pull) [ "${STUB_PULL_FAIL:-}" != 1 ] || { echo "pull access denied" >&2; exit 1; } ;;
@@ -289,9 +289,9 @@ _script_image() { sed -n 's/^OS_IMAGE=//p' "$SCRIPT"; }
 }
 
 @test "up drops exported variables that would override the env file" {
-  PORT=3000 OPENSEO_IMAGE=wrong OPENROUTER_API_KEY=leak COMPOSE_PROJECT_NAME=other DOCKER_HOST=ssh://elsewhere _run up
+  PORT=3000 OPENSEO_IMAGE=wrong OPENROUTER_API_KEY=leak TREG_API_TOKEN=leak COMPOSE_PROJECT_NAME=other DOCKER_HOST=ssh://elsewhere _run up
   [ "$status" -eq 0 ]
-  [ "$(grep -c 'PORT=unset OPENSEO_IMAGE=unset OPENROUTER_API_KEY=unset COMPOSE_PROJECT_NAME=unset DOCKER_HOST=unset$' "$CALLS")" -eq 4 ]
+  [ "$(grep -c 'PORT=unset OPENSEO_IMAGE=unset OPENROUTER_API_KEY=unset TREG_API_TOKEN=unset COMPOSE_PROJECT_NAME=unset DOCKER_HOST=unset$' "$CALLS")" -eq 4 ]
 }
 
 @test "up stops before any docker call when render fails" {
