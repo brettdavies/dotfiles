@@ -131,6 +131,7 @@ scripts/openseo-deploy.sh status
   `svc:openseo` binding off, so the address stays dark for the whole `up` and a restart cannot leave a first-visitor
   sign-up bound. It starts the stack and force-recreates `init`, `web`, and `crawl-gateway`. Compose holds each
   `docker compose up -d` until `init` exits, which takes about two minutes, twice; each call is cut off after 360 s.
+  Once both return, `up` tags each image that `compose.yaml` pins by digest `<repo>:openseo`, such as `nginx:openseo`.
   `up` prints the command that follows the log (`docker compose logs -f init`), reads the log once afterwards for
   `OpenSEO initialized and ready.`, and waits up to 30 s for `/api/health`. It then tries to bind the address; with no
   account yet it stops and names `create-admin`.
@@ -233,7 +234,9 @@ treat `.env` as readable by anyone who can read the flash; `nas.env` here stays 
 command the dashboard runs, with its recreate option. Every service is recreated, so settings reach `init`, `web`, and
 `crawl-gateway`. There is no separate pull step: the plugin pulls an image the NAS lacks and no newer release of one it
 has, so [Update OpenSEO](#update-openseo) is how a newer release arrives. A pull failure is [up-failed](#up-failed).
-`up` waits for `init`, then for `/api/health`, and tries to bind the address.
+Once the stack has started, `up` tags each image that `compose.yaml` pins by digest `<repo>:openseo` (`nginx:openseo`,
+`rustfs/rustfs:openseo`) on the NAS's Docker daemon. It then waits for `init`, then for `/api/health`, and tries to bind
+the address.
 
 ### Fresh install
 
@@ -321,16 +324,22 @@ first runs a release's migrations against the older file.
 
 ### After updating
 
-A pull can leave the replaced image on disk with no tag. List the images, and remove each row whose TAG is `<none>` by
-its ID, because the NAS's `docker.img` is 20 GiB shared by every container on it:
+A pull can leave a replaced image on disk. `up` tags each image that `compose.yaml` pins by digest `<repo>:openseo`, and
+the app image carries `:0`, so a `<none>` row in these lists is a replaced image or one that another stack pinned by
+digest. Remove OpenSEO's replaced images by ID, because the NAS's `docker.img` is 20 GiB shared by every container on
+it:
 
 ```bash
 docker image ls ghcr.io/every-app/open-seo-standalone
+docker image ls nginx
+docker image ls rustfs/rustfs
+docker ps -a --filter ancestor=IMAGE_ID
 docker image rm IMAGE_ID
 ```
 
-Replace `IMAGE_ID` with the ID on that row. On the NAS, put `ssh pool` before each command. Never use
-`docker image prune`: it removes every untagged image, and LanguageTool keeps a replaced image on purpose.
+Replace `IMAGE_ID` with the ID on a `<none>` row, and run `docker image rm` only when `docker ps -a` lists no container
+for it. On the NAS, put `ssh pool` before each command. Never use `docker image prune`: it removes every untagged image,
+and LanguageTool keeps a replaced image on purpose.
 
 ## First read-only run
 
@@ -456,6 +465,13 @@ includes an image it could not pull. The `cause:` lines show why. Rerun
 `init` exited non-zero, exited without printing its ready line, or kept a `docker compose up -d` waiting past 360 s.
 Read its log with the command on the `fix:` line. The runtime needs a kernel with 4 KiB memory pages and about 4 GiB of
 memory for Docker. Rerun `scripts/openseo-deploy.sh up` once the cause is fixed.
+
+### image-tag-failed
+
+`up` prints this as a `WARNING:` and carries on when `docker tag` fails for an image that `compose.yaml` pins by digest.
+The stack is unaffected, but that image lists as `<none>`, like a replaced one. Docker's own message is printed above
+the warning. Run the command after `rerun:`, which names the NAS's daemon under `--host nas`; the next `up` also tags
+the image.
 
 ### stop-failed
 
