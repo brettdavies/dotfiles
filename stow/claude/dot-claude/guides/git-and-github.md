@@ -249,10 +249,15 @@ workflows with the lower PR's before calling it green; the usual cause is an unl
 
 Merge the lowest unmerged PR with `gh stack merge <pr> --squash --yes`, then read what GitHub did before touching
 anything locally. It deletes the merged head branch, retargets the next PR to the base, and restacks every branch above
-onto the new tip with the trees preserved and itself as committer. The local side only needs
-`git branch -f <branch> origin/<branch>` per branch (or `git reset --hard origin/<branch>` in a checkout); never
-force-push over GitHub's rewrite, and never delete a branch by hand. Then wait for the restacked heads' CI, which is the
-only gate on a repo whose workflows trigger on `pull_request` alone, and repeat.
+onto the new tip with the trees preserved and itself as committer. A local branch with nothing unpushed or uncommitted
+needs only `git branch -f <branch> origin/<branch>` (or `git reset --hard origin/<branch>` in a checkout). Both drop
+every commit that was never pushed, and the reset also discards uncommitted edits, so a branch holding either follows
+the carry-over recipe instead, which commits the edits, replays only the unpushed commits onto GitHub's head from a
+backup, and checks that nothing was lost before pushing:
+`docs/solutions/workflow-issues/carry-unpushed-commits-onto-a-branch-github-restacked-and-drop-the-save-branch-before-pushing.md`.
+Never force-push over GitHub's rewrite, and never delete a pushed branch by hand; a local branch an agent made, such as
+that recipe's backup, may be deleted once its commits are verified in a pushed head. Then wait for the restacked heads'
+CI, which is the only gate on a repo whose workflows trigger on `pull_request` alone, and repeat.
 
 The restack happens only while GitHub still tracks the stack. A pair stacked by base branch alone, or removed from the
 stack before the lower PR merges (both timelines show `removed_from_stack`), is retargeted to the base and left as it
