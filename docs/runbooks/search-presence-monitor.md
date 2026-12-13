@@ -38,7 +38,8 @@ uv run --script ~/.claude/skills/search-presence/scripts/fleet.py validate \
 [the current release](#record-the-current-release), then:
 
 ```bash
-cd ~/dotfiles && git pull --ff-only && scripts/stow-deploy --headless --only local && bash scripts/host-jobs-enable.sh
+cd ~/dotfiles && git pull --ff-only && scripts/stow-deploy --headless --only local &&
+  systemctl --user enable --now search-presence-weekly.timer search-presence-release.timer
 systemctl --user list-timers 'search-presence-*'
 ```
 
@@ -260,8 +261,7 @@ setup behind that button is in [the OpenSEO runbook](openseo.md#search-console).
 systemctl --user disable --now search-presence-weekly.timer search-presence-release.timer
 ```
 
-A stow deploy leaves a disabled timer off, but `bash scripts/host-jobs-enable.sh`, run for any job, turns these two
-back on. To resume:
+A stow deploy leaves a disabled timer off, and `bash scripts/host-jobs-enable.sh` leaves these two alone. To resume:
 
 ```bash
 systemctl --user enable --now search-presence-weekly.timer search-presence-release.timer
