@@ -4,9 +4,9 @@
 # the 620-server NVIDIA driver, and the weekly and post-release runs of the search presence monitor. They run as systemd
 # user timers shipped in shared stow packages, so every unit carries ConditionHost=bigdaddy and does nothing on any
 # other host that deploys them. stow-deploy restarts only the timers a host has enabled.
-# scripts/host-jobs-enable.sh enables them on that host and retires the crontab lines they replace. The same script
-# enables the host's long-running user services: the Rex server that keeps the account's tabs up with no client
-# connected.
+# scripts/host-jobs-enable.sh enables them on that host, all but the search presence monitor's two, and retires the
+# crontab lines they replace. The same script enables the host's long-running user services: the Rex server that keeps
+# the account's tabs up with no client connected.
 #
 # Run: bats tests/host-scheduled-jobs.bats
 
@@ -361,11 +361,12 @@ _mode() {
   grep -qx -- '--user enable --now github-stars.timer' "$SYSTEMCTL_LOG"
 }
 
-@test "enable script reloads systemd and enables every host-job timer on its host" {
+@test "enable script reloads systemd and enables every host-job timer but the search presence monitor's" {
   _enable
   [ "$status" -eq 0 ]
   grep -qx -- '--user daemon-reload' "$SYSTEMCTL_LOG"
   for job in "${HOST_JOBS[@]}"; do
+    [[ "$job" == */search-presence-* ]] && continue
     grep -qx -- "--user enable --now $(basename "$job").timer" "$SYSTEMCTL_LOG" || { cat "$SYSTEMCTL_LOG"; return 1; }
   done
 }
