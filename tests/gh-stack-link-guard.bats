@@ -165,6 +165,16 @@ assert_rebuilt() {
   assert_rebuilt $'gh stack \\\n link 41 42' $'gh stack \\\n link --base dev 41 42'
 }
 
+@test "every denied call in one command gets --base dev" {
+  assert_rebuilt 'gh stack link a b && gh stack link c d' \
+    'gh stack link --base dev a b && gh stack link --base dev c d'
+}
+
+@test "the insert lands on the denied call when earlier text reads the same" {
+  assert_rebuilt 'echo x; gh stack linked; gh stack link' \
+    'echo x; gh stack linked; gh stack link --base dev'
+}
+
 # ---------------------------------------------------------------------------
 # JSON parser
 # ---------------------------------------------------------------------------

@@ -106,10 +106,11 @@ has_base() {
   return 1
 }
 
-# Each `gh stack link` in CMD in turn. At the first denied one, head is CMD
-# through its words and rest is what follows them.
-head="" rest=$CMD denied=0
-while ((! denied)) && [[ $rest =~ $LINK_RE ]]; do
+# Each `gh stack link` in CMD in turn, with --base dev added to every denied
+# one. The added space gives each match a character after `link`, so the first
+# copy of the matched text in rest is the match itself.
+head="" rest="$CMD " denied=0
+while [[ $rest =~ $LINK_RE ]]; do
   before=${rest%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}
   words=${BASH_REMATCH[2]}
   head+=$before
@@ -117,16 +118,19 @@ while ((! denied)) && [[ $rest =~ $LINK_RE ]]; do
   split_words "$head"
   if command_word "$N" && ! has_base "$rest"; then
     denied=1
+    words+=' --base dev'
   fi
   head+=$words
 done
 ((denied)) || exit 0
+fixed=$head$rest
+fixed=${fixed% }
 
 code=stack-link-without-base
 why="the bottom PR would target the repository's default branch"
 text="$GUARD denied [$code]: \`gh stack link\` has no --base, so $why.
 next_step [rerun-with-base]: run your command with --base dev right after link:
-$head --base dev$rest
+$fixed
 A repository with no dev branch takes its own trunk after --base.
 docs: $DOCS"
 
