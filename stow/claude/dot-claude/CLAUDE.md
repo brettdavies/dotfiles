@@ -68,10 +68,11 @@ review starts and when it ends, each time with a line in its `## Review log`; wh
 **Code reviews:** run the reviews a change needs, not every one: none for a trivial change, with the reason in the PR
 body; `ce-code-review` for code or prose; add `/devex-review` for a new or changed command, flag, output, or setup step;
 for credentials, auth, egress, or untrusted input, add a security audit: a headless Opus session in the throwaway review
-clone, asked to audit the diff for security problems. One round per PR, and a second only to review round 1's P0 and P1
-fixes. Every review runs on Opus, and each verdict goes in a PR comment. When the task has a plan doc, log each review
-in its `## Review log`, committed and pushed when the review starts and when it ends; a slot also tells its coordinating
-prime both times. The table and the effort per review → the agent-slot skill's `references/slot-rules.md` § Reviews.
+clone, given a plain prompt, never a slash command, to audit the diff for security problems. One round per PR, and a
+second only to review round 1's P0 and P1 fixes. Every review runs on Opus, and each verdict goes in a PR comment. When
+the task has a plan doc, log each review in its `## Review log`, committed and pushed when the review starts and when it
+ends; a slot also tells its coordinating prime both times. The table and the effort per review → the agent-slot skill's
+`references/slot-rules.md` § Reviews.
 
 **Smallest change:** build the smallest change that meets the task. Add no verb, flag, option, config key, abstraction,
 or harness it does not name; a reviewer's suggestion of one goes under "Not in scope". When a fix would widen the

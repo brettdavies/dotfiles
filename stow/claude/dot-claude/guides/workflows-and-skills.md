@@ -46,7 +46,7 @@ ad-hoc answers.
 - Visual audit, design polish → invoke design-review
 - Architecture review → invoke plan-eng-review
 - Security audit (credentials, auth, egress, untrusted input) → a headless Opus session in the throwaway review clone,
-  asked to audit the diff for security problems; its verdict goes in a PR comment
+  given a plain prompt, never a slash command, to audit the diff for security problems; its verdict goes in a PR comment
 
 ### Reviewing a plan
 
