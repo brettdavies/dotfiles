@@ -49,7 +49,7 @@ apply() { run env CLAUDE_CONFIG_DIR="$FAKE" "$SCRIPT" "$@"; }
   run "$SCRIPT" --list
   [ "$status" -eq 0 ]
   [ -n "$output" ]
-  run bash -c 'grep -vcE "^[a-z_]+ [a-z_]+$"' <<<"$output"
+  run bash -c 'grep -vcE "^[a-z_]+ [a-z_,-]+$"' <<<"$output"
   [ "$output" = "0" ]
 }
 
@@ -106,6 +106,20 @@ apply() { run env CLAUDE_CONFIG_DIR="$FAKE" "$SCRIPT" "$@"; }
   [ -z "$output" ]
 }
 
+@test "skill_includes keeps the two opt-in review skills" {
+  run "$SCRIPT" --list
+  grep -qxF 'skill_includes devex-review,plan-devex-review' <<<"$output"
+  seed_all
+  printf 'skill_includes=devex-review\n' >>"$STATE"
+  apply --check
+  [ "$status" -eq 1 ]
+  [ "$output" = "skill_includes: devex-review (want devex-review,plan-devex-review)" ]
+  apply
+  [ "$status" -eq 0 ]
+  [ "$output" = "skill_includes: devex-review -> devex-review,plan-devex-review" ]
+  [ "$(cat "$SETLOG")" = "set skill_includes devex-review,plan-devex-review" ]
+}
+
 # ---------------------------------------------------------------------------
 # Against the installed gstack (skipped where it is absent, e.g. CI)
 # ---------------------------------------------------------------------------
@@ -138,7 +152,9 @@ apply() { run env CLAUDE_CONFIG_DIR="$FAKE" "$SCRIPT" "$@"; }
 @test "live: converges a fresh GSTACK_HOME and the values survive gstack's validators" {
   [ -x "$REAL_CONFIG" ] || skip "gstack not installed"
   home="$(mktemp -d)"
-  run env GSTACK_HOME="$home" "$SCRIPT"
+  # A skill_includes write makes gstack-config relink the installed skills from
+  # whatever GSTACK_HOME holds; GSTACK_SETUP_RUNNING stops the relink.
+  run env GSTACK_HOME="$home" GSTACK_SETUP_RUNNING=1 "$SCRIPT"
   [ "$status" -eq 0 ]
   managed | while read -r k v; do
     got=$(GSTACK_HOME="$home" "$REAL_CONFIG" get "$k")
