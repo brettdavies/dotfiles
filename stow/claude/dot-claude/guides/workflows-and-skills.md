@@ -23,10 +23,8 @@ IMPLEMENTATION (compound-engineering)
 
 SHIPPING + OPERATIONS (gstack)
   /ship                — PR, changelog, release
-  /investigate         — root cause debugging
   /learn               — persist learnings across sessions
   /retro               — weekly retrospective
-  /cso                 — security audit
 ```
 
 For the full routing table and decision guide, see `~/.claude/skills/docs/workflow-routing.md`.
@@ -38,7 +36,6 @@ ad-hoc answers.
 ### Key routing rules
 
 - Product ideas, "is this worth building", brainstorming → invoke office-hours
-- Bugs, errors, "why is this broken", 500 errors → invoke investigate
 - Ship, deploy, push, create PR → invoke ship
 - QA, test the site, find bugs → invoke qa
 - Code review, check my diff → invoke review
@@ -48,6 +45,8 @@ ad-hoc answers.
 - Typography, fonts, type hierarchy, readability → invoke typeset
 - Visual audit, design polish → invoke design-review
 - Architecture review → invoke plan-eng-review
+- Security audit (credentials, auth, egress, untrusted input) → a headless Opus session in the throwaway review clone,
+  given a plain prompt, never a slash command, to audit the diff for security problems; its verdict goes in a PR comment
 
 ### Reviewing a plan
 
@@ -82,7 +81,7 @@ Before answering questions, diagnosing issues, researching options, or proposing
 decisions that cannot be inferred from the file layout alone. This applies to all interactions — questions, debugging,
 code review, and architecture discussions — not just implementation.
 
-**This explicitly includes `/investigate` and any gstack debugging skill.** Their built-in prior-learnings step runs
+**This explicitly includes every gstack debugging skill.** Their built-in prior-learnings step runs
 `gstack-learnings-search`, which queries the gstack brain, NOT `docs/solutions/` — a different store. Run
 `qmd query "<symptoms>" --collection solutions` yourself during symptom-collection, before forming a hypothesis. The
 skill's history search does not cover the shared corpus, and treating it as if it does has cost a full re-derivation of
@@ -101,10 +100,10 @@ misses. This is a local hack around
 [compound-engineering-plugin#655](https://github.com/EveryInc/compound-engineering-plugin/issues/655) — remove this
 directive once that lands upstream.
 
-**Extend the same dispatch to `/investigate` and other gstack debugging skills.** They are not CE skills, so the rule
-above does not auto-apply, and their `gstack-learnings-search` step does not reach `docs/solutions/`. When investigating
-a bug, dispatch `qmd-learnings-researcher` (or run `qmd query "<symptoms>" --collection solutions`) during the skill's
-Phase 1 symptom-collection, before the first hypothesis — the shared corpus is where prior root causes and fixes live.
+**Extend the same dispatch to every gstack debugging skill.** They are not CE skills, so the rule above does not
+auto-apply, and their `gstack-learnings-search` step does not reach `docs/solutions/`. When investigating a bug,
+dispatch `qmd-learnings-researcher` (or run `qmd query "<symptoms>" --collection solutions`) during the skill's Phase 1
+symptom-collection, before the first hypothesis — the shared corpus is where prior root causes and fixes live.
 
 ## Shared solutions repo
 

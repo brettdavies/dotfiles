@@ -357,8 +357,8 @@ REPO="$BATS_TEST_DIRNAME/.."
   [ -z "$hits" ]
 }
 
-# Slots and primes run the reviews their briefs name: ce-code-review, gstack /devex-review and /cso. The skills below
-# overlap those or send code to another model, so no agent may run them.
+# Slots and primes run the reviews their briefs name: ce-code-review, gstack /devex-review, and a plain security audit.
+# The skills below overlap those or send code to another model, so no agent may run them.
 @test "the review skills that overlap the named reviews are denied" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
   local skill
