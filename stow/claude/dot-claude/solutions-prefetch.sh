@@ -5,8 +5,9 @@
 # nearest-neighbors with no "no match" signal — so the agent runs a FOCUSED
 # `qmd query` with its own phrasing, which retrieves far better.
 #
-# Closes the gap where /investigate's own history search (gstack-learnings-search)
-# queries the gstack brain, not the shared docs/solutions corpus.
+# Closes the gap where a gstack debugging skill's history search
+# (gstack-learnings-search) queries the gstack brain, not the shared
+# docs/solutions corpus.
 #
 # Triggers are tuned for RECALL: a miss repeats the failure we're preventing; a
 # false fire is one harmless reminder line. The only words held back are ones
@@ -39,6 +40,6 @@ if grep -qiE "$CONV" <<<"$prompt" || grep -qE "$LOG" <<<"$prompt"; then
   # puts its dispatcher on every host's PATH, including one with no qmd checkout behind it.
   qmd --version >/dev/null 2>&1 || exit 0
   # shellcheck disable=SC2016  # backticks are literal markdown in the reminder text, not command substitution
-  printf 'Debugging task: before investigating, run `qmd query "<focused: component + error>" --collection solutions`. A documented root cause/fix may already exist; /investigate does NOT search the docs/solutions corpus. Use focused keywords, not the raw log (raw pastes mis-rank).\n'
+  printf 'Debugging task: before investigating, run `qmd query "<focused: component + error>" --collection solutions`. A documented root cause/fix may already exist; gstack debugging skills do NOT search the docs/solutions corpus. Use focused keywords, not the raw log (raw pastes mis-rank).\n'
 fi
 exit 0
