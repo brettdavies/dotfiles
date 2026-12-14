@@ -136,6 +136,7 @@ apply() { run env CLAUDE_CONFIG_DIR="$FAKE" "$SCRIPT" "$@"; }
 
 # ---------------------------------------------------------------------------
 # Against the installed gstack (skipped where it is absent, e.g. CI)
+# GSTACK_STATE_ROOT outranks GSTACK_HOME, so every call here clears it.
 # ---------------------------------------------------------------------------
 
 @test "live: every key gstack-egress grants names is managed" {
@@ -156,10 +157,10 @@ apply() { run env CLAUDE_CONFIG_DIR="$FAKE" "$SCRIPT" "$@"; }
   [ -x "$REAL_CONFIG" ] || skip "gstack not installed"
   home="$(mktemp -d)"
   managed | while read -r k _; do
-    GSTACK_HOME="$home" "$REAL_CONFIG" get "$k" >/dev/null || { echo "gstack-config does not know: $k"; exit 1; }
+    env -u GSTACK_STATE_ROOT GSTACK_HOME="$home" "$REAL_CONFIG" get "$k" >/dev/null || { echo "gstack-config does not know: $k"; exit 1; }
   done
   rm -rf "$home"
-  run env GSTACK_HOME="$home" "$REAL_CONFIG" get definitely_not_a_key
+  run env -u GSTACK_STATE_ROOT GSTACK_HOME="$home" "$REAL_CONFIG" get definitely_not_a_key
   [ "$status" -eq 1 ]
 }
 
@@ -168,13 +169,13 @@ apply() { run env CLAUDE_CONFIG_DIR="$FAKE" "$SCRIPT" "$@"; }
   home="$(mktemp -d)"
   # A skill_includes write makes gstack-config relink the installed skills from
   # whatever GSTACK_HOME holds; GSTACK_SETUP_RUNNING stops the relink.
-  run env GSTACK_HOME="$home" GSTACK_SETUP_RUNNING=1 "$SCRIPT"
+  run env -u GSTACK_STATE_ROOT GSTACK_HOME="$home" GSTACK_SETUP_RUNNING=1 "$SCRIPT"
   [ "$status" -eq 0 ]
   managed | while read -r k v; do
-    got=$(GSTACK_HOME="$home" "$REAL_CONFIG" get "$k")
+    got=$(env -u GSTACK_STATE_ROOT GSTACK_HOME="$home" "$REAL_CONFIG" get "$k")
     [ "$got" = "$v" ] || { echo "$k: got '$got', want '$v'"; exit 1; }
   done
-  run env GSTACK_HOME="$home" "$SCRIPT" --check
+  run env -u GSTACK_STATE_ROOT GSTACK_HOME="$home" "$SCRIPT" --check
   rm -rf "$home"
   [ "$status" -eq 0 ]
 }
