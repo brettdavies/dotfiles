@@ -38,6 +38,7 @@ ad-hoc answers.
 - Product ideas, "is this worth building", brainstorming → invoke office-hours
 - Ship, deploy, push, create PR → invoke ship
 - QA, test the site, find bugs → invoke qa
+- Bug report, failing behavior → invoke compound-engineering:ce-debug
 - Code review, check my diff → invoke review
 - Update docs after shipping → invoke document-release
 - Weekly retro → invoke retro
