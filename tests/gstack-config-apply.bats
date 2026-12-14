@@ -106,6 +106,20 @@ apply() { run env CLAUDE_CONFIG_DIR="$FAKE" "$SCRIPT" "$@"; }
   [ -z "$output" ]
 }
 
+@test "destructive_guard stays off" {
+  run "$SCRIPT" --list
+  grep -qxF 'destructive_guard off' <<<"$output"
+  seed_all
+  printf 'destructive_guard=on\n' >>"$STATE"
+  apply --check
+  [ "$status" -eq 1 ]
+  [ "$output" = "destructive_guard: on (want off)" ]
+  apply
+  [ "$status" -eq 0 ]
+  [ "$output" = "destructive_guard: on -> off" ]
+  [ "$(cat "$SETLOG")" = "set destructive_guard off" ]
+}
+
 @test "skill_includes keeps the two opt-in review skills" {
   run "$SCRIPT" --list
   grep -qxF 'skill_includes devex-review,plan-devex-review' <<<"$output"

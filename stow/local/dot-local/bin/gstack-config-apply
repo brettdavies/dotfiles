@@ -40,6 +40,7 @@ timeline_stop_hook no
 update_check true
 auto_upgrade true
 plan_tune_hooks no
+destructive_guard off
 cross_project_learnings true
 question_tuning false
 founder_resources false
