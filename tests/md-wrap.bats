@@ -129,3 +129,11 @@ MD
   printf '%s\n' "$output" > "$BATS_TEST_TMPDIR/got.md"
   diff -u "$BATS_TEST_TMPDIR/want.md" "$BATS_TEST_TMPDIR/got.md"
 }
+
+@test "md-wrap never ends a wrapped line on a suspended hyphen, so a second run changes nothing" {
+  printf '%s\n' 'The analysis covers both the short- and long-term effects of the change.' > "$BATS_TEST_TMPDIR/in.md"
+  python3 -B "$MD_WRAP" -w 36 < "$BATS_TEST_TMPDIR/in.md" > "$BATS_TEST_TMPDIR/once.md"
+  python3 -B "$MD_WRAP" -w 36 < "$BATS_TEST_TMPDIR/once.md" > "$BATS_TEST_TMPDIR/twice.md"
+  grep -qF 'short- and' "$BATS_TEST_TMPDIR/once.md"
+  diff -u "$BATS_TEST_TMPDIR/once.md" "$BATS_TEST_TMPDIR/twice.md"
+}
