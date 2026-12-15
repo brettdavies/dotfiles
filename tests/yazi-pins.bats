@@ -317,7 +317,9 @@ _branch_pins() { # the package.toml on the pushed bump branch
   [ "$BUMP_STATUS" -eq 1 ]
   [ "$(_field '[.outcome, .reason, .exit_code, .value, .next_step.action] | tostring')" = \
     '["failed","upstream-unreachable",1,"yazi-rs/plugins","rerun"]' ]
-  [[ "$(_field .message)" == *"check: failed-fetchers"* && "$(_field .message)" == *"git"* ]]
+  msg=$(_field .message)
+  [[ "$msg" == *"check: failed-fetchers (pane $T/state/yazi-pins-check.txt)"* ]]
+  [[ "$msg" == *"git.yazi cannot be checked for changes since 2026-10-26T00:00:00Z"* ]]
   [[ "$BUMP_ERR" == *"gh: Not Found (HTTP 404)"* ]]
   [ ! -e "$T/state/yazi-pins-proven" ]
   run grep -c 'pr create' "$T/gh.log"
