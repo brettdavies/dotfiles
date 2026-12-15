@@ -143,9 +143,12 @@ or use a `<placeholder>` — quoting the value to show what happened re-leaks it
 `~/.claude/guides/writing-safety.md`.
 
 **Never send Brett's email address to an outside service:** not in a `User-Agent` header, any other request header, a
-query string, or a payload. An API's etiquette that asks for a contact in the `User-Agent` (crates.io, Wikipedia)
-does not override this. Every outbound request sends Googlebot's `User-Agent` in place of the tool's own:
-`Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)`. No request carries anything else about him
+query string, or a payload. An API's etiquette that asks for a contact in the `User-Agent` (crates.io, Wikipedia) does
+not override this. No request's `User-Agent` identifies Brett or the tool acting for him. The default is Googlebot's,
+sent in place of the tool's own: `Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)`. A service
+that blocks or misreads Googlebot gets a plain desktop Chrome string,
+`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36`, or Bingbot's,
+`Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)`. No request carries anything else about him
 either: not his name, accounts, repos, or projects, nor what he is doing or working on, beyond what the request itself
 needs. The address is for git authorship and for finding his own work, nothing else.
 
