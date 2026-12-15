@@ -22,7 +22,6 @@ line; every other line is emitted as written.
 import argparse
 import re
 import sys
-from pathlib import Path
 
 from md_wrap_fill import flush
 
@@ -37,7 +36,7 @@ FENCE_OPEN_RE = re.compile(r"^(\s*)(```+|~~~+)")
 LINK_DEF_RE = re.compile(r"^\[.+\]:\s")
 HYPHEN_END_RE = re.compile(r"\w-$")
 CANONICAL_BEGIN_RE = re.compile(r"^\s*<!--\s*canonical:begin\s+(\S+)\s*-->\s*$")
-RANGE_RE = re.compile(r"(\d+)(?:-(\d+))?")
+RANGE_RE = re.compile(r"([0-9]+)(?:-([0-9]+))?")
 
 Range = tuple[int, int]
 
@@ -61,8 +60,10 @@ def parse_ranges(spec: str) -> list[Range]:
             raise argparse.ArgumentTypeError(f"cannot read line range {part!r}: expected N or N-M")
         first = int(m.group(1))
         last = int(m.group(2) or first)
-        if first < 1 or last < first:
-            raise argparse.ArgumentTypeError(f"bad line range {part!r}: lines count from 1 and a range runs forward")
+        if first < 1:
+            raise argparse.ArgumentTypeError(f"bad line range {part!r}: lines count from 1")
+        if last < first:
+            raise argparse.ArgumentTypeError(f"bad line range {part!r}: it ends before it starts")
         ranges.append((first, last))
     return ranges
 
@@ -230,6 +231,23 @@ def wrap_markdown(content: str, width: int = 120, ranges: list[Range] | None = N
     return "\n".join(out)
 
 
+def reflow(content: str, width: int, ranges: list[Range] | None) -> str:
+    """Wrap `content`; a ranged run returns the CRLF endings it was read with."""
+    crlf = ranges is not None and "\r\n" in content
+    result = wrap_markdown(content.replace("\r\n", "\n") if crlf else content, width, ranges)
+    if content.endswith("\n") and not result.endswith("\n"):
+        result += "\n"
+    return result.replace("\n", "\r\n") if crlf else result
+
+
+def read_source(fp: str | None, exact: bool) -> str:
+    """Read a file, or stdin when `fp` is None; `exact` keeps its line endings as stored."""
+    if fp is None:
+        return sys.stdin.buffer.read().decode() if exact else sys.stdin.read()
+    with open(fp, newline="" if exact else None) as f:
+        return f.read()
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Markdown-aware prose line wrapper")
     p.add_argument("files", nargs="*", help="files to process (stdin if omitted)")
@@ -246,21 +264,16 @@ def main() -> None:
     )
     args = p.parse_args()
 
+    exact = args.lines is not None
+
     if not args.files:
-        content = sys.stdin.read()
-        result = wrap_markdown(content, args.width, args.lines)
-        if content.endswith("\n") and not result.endswith("\n"):
-            result += "\n"
-        sys.stdout.write(result)
+        sys.stdout.write(reflow(read_source(None, exact), args.width, args.lines))
         return
 
     rc = 0
     for fp in args.files:
-        path = Path(fp)
-        content = path.read_text()
-        result = wrap_markdown(content, args.width, args.lines)
-        if content.endswith("\n") and not result.endswith("\n"):
-            result += "\n"
+        content = read_source(fp, exact)
+        result = reflow(content, args.width, args.lines)
 
         if args.check:
             if content != result:
@@ -268,7 +281,8 @@ def main() -> None:
                 rc = 1
         elif args.in_place:
             if content != result:
-                path.write_text(result)
+                with open(fp, "w", newline="" if exact else None) as f:
+                    f.write(result)
         else:
             sys.stdout.write(result)
 

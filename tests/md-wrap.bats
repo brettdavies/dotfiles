@@ -206,8 +206,27 @@ MD
 @test "md-wrap --lines refuses a range it cannot read" {
   run python3 -B "$MD_WRAP" -w 120 --lines 1 <<< 'text'
   [ "$status" -eq 0 ]
-  for spec in 0 5-3 abc 1- -2 '' '1,,2'; do
+  for spec in 0 5-3 abc 1- -2 '' '1,,2' ٣; do
     run python3 -B "$MD_WRAP" -w 120 --lines "$spec" <<< 'text'
     [ "$status" -eq 2 ] || { echo "spec '$spec' exited $status"; return 1; }
   done
+}
+
+@test "md-wrap --lines names which mistake a range makes" {
+  run python3 -B "$MD_WRAP" -w 120 --lines 0 <<< 'text'
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"count from 1"* ]]
+  run python3 -B "$MD_WRAP" -w 120 --lines 5-3 <<< 'text'
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"ends before it starts"* ]]
+}
+
+@test "md-wrap --lines keeps the CRLF ending of every line, rewrapped or not" {
+  printf 'Para one\r\nwrapped short.\r\n\r\nSecond para\r\nwrapped short.\r\n' > "$BATS_TEST_TMPDIR/in.md"
+  cp "$BATS_TEST_TMPDIR/in.md" "$BATS_TEST_TMPDIR/stdin.md"
+  printf 'Para one\r\nwrapped short.\r\n\r\nSecond para wrapped short.\r\n' > "$BATS_TEST_TMPDIR/want.md"
+  python3 -B "$MD_WRAP" -w 120 -i --lines 4 "$BATS_TEST_TMPDIR/in.md"
+  cmp "$BATS_TEST_TMPDIR/want.md" "$BATS_TEST_TMPDIR/in.md"
+  python3 -B "$MD_WRAP" -w 120 --lines 4 < "$BATS_TEST_TMPDIR/stdin.md" > "$BATS_TEST_TMPDIR/got.md"
+  cmp "$BATS_TEST_TMPDIR/want.md" "$BATS_TEST_TMPDIR/got.md"
 }
