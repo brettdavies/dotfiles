@@ -115,28 +115,35 @@ rust_edition_for() {
 }
 
 # Prints the 1-based, inclusive line ranges of $2 that an Edit or MultiEdit in the hook payload $1 wrote,
-# as "3-5,9-9", and nothing for an edit with no text to find: a deletion, or text the file no longer holds.
-# A range runs from a new_string's first non-blank character to its last, so a leading "\n\n" that
-# only ends the paragraph above does not pull that paragraph in. The file cannot say which copy of a
-# new_string it holds more than once was the edit's, so every copy counts, replace_all or not.
+# as "3-5,9-9", merged so the list stays short, and nothing for an edit with no text to find: a deletion,
+# text the file no longer holds, or a new_string the file holds more than once without replace_all, since
+# the file cannot say which copy that edit wrote. A range runs from a new_string's first non-blank
+# character to its last, so a leading "\n\n" that only ends the paragraph above does not pull that
+# paragraph in.
 written_line_ranges() {
   jq -r --rawfile text "$2" '
     def newlines: if . == "" then 0 else (split("\n") | length) - 1 end;
-    def ranges($s):
+    def spans($s; $all):
       ($s | match("\\A\\s*").length) as $lead
       | ($s | match("\\s*\\z").length) as $trail
-      | select(($s | length) > $lead + $trail)
+      | ($text | split($s)) as $parts
+      | select(($s | length) > $lead + $trail and ($all or ($parts | length) == 2))
       | ($s | newlines) as $own
       | ($s[:$lead] | newlines) as $skipped
       | ($s[$lead:($s | length) - $trail] | newlines) as $span
-      | foreach ($text | split($s))[:-1][] as $gap (-$own; . + $own + ($gap | newlines); . + $skipped + 1)
-      | "\(.)-\(. + $span)";
+      | foreach $parts[:-1][] as $gap (-$own; . + $own + ($gap | newlines); . + $skipped + 1)
+      | [., . + $span];
     [ (if .tool_name == "MultiEdit" then .tool_input.edits // []
        elif .tool_name == "Edit" then [.tool_input]
        else [] end)[]
       | (.new_string // "") as $s
       | select($s != "")
-      | ranges($s) ]
+      | spans($s; .replace_all // false) ]
+    | sort
+    | reduce .[] as [$lo, $hi] ([];
+        if length > 0 and $lo <= .[-1][1] + 1 then .[-1][1] |= ([., $hi] | max)
+        else . + [[$lo, $hi]] end)
+    | map("\(.[0])-\(.[1])")
     | join(",")
   ' <<<"$1"
 }

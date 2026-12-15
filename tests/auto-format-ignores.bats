@@ -196,3 +196,25 @@ max_line_length() {
   edit_payload 'Text that is not in the file.' | run_edit_hook
   diff -u "$TMP/before.md" "$DOC"
 }
+
+@test "an Edit whose new text the file holds twice wraps nothing unless replace_all is set" {
+  doc_setup "Alpha $PHRASE here." "$BAD" "Beta $PHRASE too."
+  edit_payload "$PHRASE" | run_edit_hook
+  diff -u "$TMP/before.md" "$DOC"
+}
+
+@test "a MultiEdit wraps the edit it can place and skips the one it cannot" {
+  doc_setup "First $PHRASE here." "$BAD"
+  jq -n --arg f "$DOC" --arg a "First $PHRASE here." --arg b 'Text that is not in the file.' \
+    '{tool_name: "MultiEdit", tool_input: {file_path: $f, edits: [
+      {old_string: "one", new_string: $a}, {old_string: "two", new_string: $b}]}}' | run_edit_hook
+  [ "$(max_line_length)" -le 120 ]
+  [ "$(tail -n 3 "$DOC")" = "$BAD" ]
+}
+
+@test "a replace_all Edit over thousands of copies still wraps the block it wrote" {
+  doc_setup "$LONG"
+  awk 'BEGIN { for (i = 0; i < 800; i++) { s = "a"; for (j = 1; j < 25; j++) s = s " a"; print ""; print s } }' >>"$DOC"
+  edit_payload a true | run_edit_hook
+  [ "$(max_line_length)" -le 120 ]
+}
