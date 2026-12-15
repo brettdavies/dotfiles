@@ -68,7 +68,14 @@ case $1 in
           if [ "$a" = "$b" ]; then s=identical; elif [ "$b" = main ]; then s=ahead; else s=behind; fi
         fi
         echo "$s" ;;
-      *"/commits?path="*) d=${2#*path=}; d=${d%%&*}; cat "$T/stub/newer-$d" 2>/dev/null || echo 0 ;;
+      *"/commits?path="*)
+        d=${2#*path=}; d=${d%%&*}
+        if [ -e "$T/stub/api-fails-$d" ]; then
+          printf '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/commits/commits#list-commits","status":"404"}'
+          echo "gh: Not Found (HTTP 404)" >&2
+          exit 1
+        fi
+        cat "$T/stub/newer-$d" 2>/dev/null || echo 0 ;;
       repos/*/commits/*) cat "$T/stub/merge-parent" 2>/dev/null || echo false ;;
       repos/*) echo main ;;
     esac ;;
@@ -298,6 +305,21 @@ _branch_pins() { # the package.toml on the pushed bump branch
   _bump
   [ "$BUMP_STATUS" -eq 1 ]
   [ "$(_field '[.outcome, .reason] | tostring')" = '["failed","check-failed"]' ]
+  run grep -c 'pr create' "$T/gh.log"
+  [ "$output" = 0 ]
+}
+
+@test "when no pins pass and the upstream lookup fails, the bump reports it and does not count it as a change" {
+  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
+  printf '%s\n' ccccccc aaaaaaa >"$T/stub/bad-revs"
+  touch "$T/stub/api-fails-git.yazi"
+  _bump
+  [ "$BUMP_STATUS" -eq 1 ]
+  [ "$(_field '[.outcome, .reason, .exit_code, .value, .next_step.action] | tostring')" = \
+    '["failed","upstream-unreachable",1,"yazi-rs/plugins","rerun"]' ]
+  [[ "$(_field .message)" == *"check: failed-fetchers"* && "$(_field .message)" == *"git"* ]]
+  [[ "$BUMP_ERR" == *"gh: Not Found (HTTP 404)"* ]]
+  [ ! -e "$T/state/yazi-pins-proven" ]
   run grep -c 'pr create' "$T/gh.log"
   [ "$output" = 0 ]
 }

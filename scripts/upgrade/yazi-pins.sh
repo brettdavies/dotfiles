@@ -216,7 +216,10 @@ fi
 if [ "$verdict" != ok ]; then
   newer=''
   while IFS='|' read -r kind use rev hash; do
-    n=$(gh api "repos/${use%%:*}/commits?path=${use#*:}.yazi&since=$cutoff&per_page=1" --jq length 2>/dev/null || echo 0)
+    up=${use%%:*}
+    n=$(gh api "repos/$up/commits?path=${use#*:}.yazi&since=$cutoff&per_page=1" --jq length) \
+      || emit failed upstream-unreachable "check: $verdict (pane $capture), and gh api failed for $up, so ${use#*:} cannot be checked for changes since $cutoff" \
+        "$up" "" null rerun "$SELF"
     [ "$n" = 0 ] || newer+="${use#*:} "
   done <<<"$current"
   if [ -n "$newer" ]; then
