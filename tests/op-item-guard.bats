@@ -288,13 +288,21 @@ EOF'
   assert_denied '~/.claude/skills/1password/scripts/read_field.sh "op item demo" credential'
 }
 
-@test "known residual: a redirect, or a newline inside a quoted flag value, between op and item is not read" {
+@test "known residual: a redirect, or a newline inside a flag value, between op and item is not read" {
   assert_allowed 'op 2>/dev/null item get x'
   assert_allowed 'op >/dev/null item get x'
   assert_allowed 'op </dev/null item get x'
   assert_allowed 'op 2>&1 item get x'
   assert_allowed 'op --account "a
 b" item get x'
+  assert_allowed 'op --account $(echo a
+b) item get x'
+}
+
+@test "known residual: a word between op and item that expands to nothing, or to a flag, is not read" {
+  assert_allowed 'op $(true) item get x'
+  assert_allowed 'op "${F[@]}" item get x'
+  assert_allowed 'op ${A:+--account "$A"} item get x'
 }
 
 @test "known residual: a script or file whose body holds op item is not read" {
@@ -328,22 +336,27 @@ b" item get x'
   [ "$(jaq -r '.systemMessage' <<<"$out")" = "op-item-guard denied [op-item-text-not-plain-op]: this command names \`op item\` and is not one plain call that opens with it, so the ask rule for \`op item *\` cannot be relied on to see it" ]
 }
 
-@test "the offending words are op, each flag name, and item, with a flag's value left out" {
-  [[ $(deny_reason 'op --account a item get x') == *$'\noffending: op --account ... item\n'* ]]
-  [[ $(deny_reason 'op --account="$A" item get x') == *$'\noffending: op --account ... item\n'* ]]
-  [[ $(deny_reason '/usr/bin/op --debug item list') == *$'\noffending: op --debug item\n'* ]]
-  [[ $(deny_reason 'op --debug --account "My Family" item list') == *$'\noffending: op --debug --account ... item\n'* ]]
+@test "the offending words are op item, or op ... item when words stand between them" {
+  [[ $(deny_reason 'op --account a item get x') == *$'\noffending: op ... item\n'* ]]
+  [[ $(deny_reason 'op --account="$A" item get x') == *$'\noffending: op ... item\n'* ]]
+  [[ $(deny_reason '/usr/bin/op --debug item list') == *$'\noffending: op ... item\n'* ]]
+  [[ $(deny_reason 'op --debug --account "My Family" item list') == *$'\noffending: op ... item\n'* ]]
   [[ $(deny_reason "rg 'op item' docs") == *$'\noffending: op item\n'* ]]
+  [[ $(deny_reason 'op item get x | jaq .') == *$'\noffending: op item\n'* ]]
 }
 
-@test "a flag value that starts with a dash is left out of the offending words too" {
+@test "a flag value is never in the offending words, whatever it starts with" {
   local reason
   reason=$(deny_reason 'op --session -sekret item get x')
   echo "$reason"
-  [[ $reason == *$'\noffending: op --session ... item\n'* ]]
+  [[ $reason == *$'\noffending: op ... item\n'* ]]
   [[ $reason != *sekret* ]]
-  reason=$(deny_reason 'op --account "My -x Family" item get x')
-  [[ $reason == *$'\noffending: op --account ... item\n'* ]]
+  reason=$(deny_reason 'op --session --sekret item get x')
+  [[ $reason == *$'\noffending: op ... item\n'* ]]
+  [[ $reason != *sekret* ]]
+  reason=$(deny_reason 'op --version && mytool --api-key=S --hunter2pass && echo item')
+  [[ $reason == *$'\noffending: op ... item\n'* ]]
+  [[ $reason != *hunter2pass* && $reason != *api-key* ]]
 }
 
 @test "a deny does not repeat the rest of the command, which may carry a secret value" {
@@ -360,7 +373,7 @@ b" item get x'
   local reason
   reason=$(deny_reason 'op --session abc123secret item get x')
   echo "$reason"
-  [[ $reason == *$'\noffending: op --session ... item\n'* ]]
+  [[ $reason == *$'\noffending: op ... item\n'* ]]
   [[ $reason != *abc123secret* ]]
   reason=$(deny_reason 'op --session=abc123secret item get x')
   [[ $reason != *abc123secret* ]]

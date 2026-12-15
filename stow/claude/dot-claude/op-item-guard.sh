@@ -24,12 +24,14 @@
 #
 # The aim is to catch drift, not an adversary. A spelling the text does not
 # show passes: `o""p item`, `op i\tem`, an op held in a variable, a script or
-# file body. tests/op-item-guard.bats lists each as a known residual.
+# file body, a word between op and item that expands to nothing or to a flag, a
+# redirect there, a newline inside a flag value. tests/op-item-guard.bats lists
+# each as a known residual.
 #
-# Each deny names one reason, op-item-text-not-plain-op, the matched words from
-# op through item with each flag's value left out, and a next_step. The rest of
-# the command is never repeated, since it may carry a secret on its way into an
-# item.
+# Each deny names one reason, op-item-text-not-plain-op, the matched words
+# (`op item`, or `op ... item` when words stand between them), and a next_step.
+# The rest of the command is never repeated, since it may carry a secret, a
+# flag's value included.
 #
 # Protocol: exit 0 + JSON deny on stdout to block. Exit 0 + no output to allow.
 # Exit 2 + JSON deny when the call cannot be checked: no JSON parser on PATH,
@@ -130,19 +132,8 @@ for ((i = 0; i < N; i++)); do
   w=${T[i]##*=}
   w=${w##*/}
   if [[ $w == [Oo][Pp] ]] && reaches_item "$i"; then
-    offending=op
-    valued=0
-    for ((k = i + 1; k < ITEM_AT; k++)); do
-      name=${T[k]%%=*}
-      if [[ $name == --[a-z]* ]]; then
-        offending+=" $name"
-        [[ $name == "${T[k]}" ]] || valued=1
-      else
-        valued=1
-      fi
-    done
-    if ((valued)); then offending+=" ..."; fi
-    offending+=" item"
+    offending="op item"
+    ((ITEM_AT == i + 1)) || offending="op ... item"
     break
   fi
 done
