@@ -97,3 +97,102 @@ line_count() {
   run_hook vendored/upstream.md
   [ "$(line_count vendored/upstream.md)" -eq 3 ]
 }
+
+# An Edit or MultiEdit is wrapped only where it wrote text. The hook runs after
+# the tool, so the file already holds each new_string; every other block keeps
+# the wrapping it was committed with, however far it is from a greedy fill.
+
+BAD=$'Untouched paragraph that someone wrapped by hand\nwell short of the width, so a greedy fill\nwould join it into one line.'
+BAD_JOINED='Untouched paragraph that someone wrapped by hand well short of the width, so a greedy fill would join it into one line.'
+PHRASE='is a replacement phrase long enough to push the paragraph holding it past the width of one hundred and twenty'
+
+# doc_setup BODY...: README.md holding each BODY as a paragraph under a heading,
+# and a markdownlint stub so the hook's last step leaves the file as wrapped.
+doc_setup() {
+  DOC="$CLAUDE_PROJECT_DIR/README.md"
+  local body
+  printf '# Heading\n' >"$DOC"
+  for body in "$@"; do
+    printf '\n%s\n' "$body" >>"$DOC"
+  done
+  cp "$DOC" "$TMP/before.md"
+  mkdir -p "$TMP/stubs"
+  printf '#!/bin/sh\nexit 0\n' >"$TMP/stubs/markdownlint-cli2"
+  chmod +x "$TMP/stubs/markdownlint-cli2"
+}
+
+# edit_payload NEW_STRING [REPLACE_ALL]
+edit_payload() {
+  jq -n --arg f "$DOC" --arg ns "$1" --argjson all "${2:-false}" \
+    '{tool_name: "Edit", tool_input: {file_path: $f, old_string: "old text", new_string: $ns, replace_all: $all}}'
+}
+
+# run_edit_hook: the payload on stdin goes to the hook.
+run_edit_hook() {
+  PATH="$TMP/stubs:$PATH" bash "$HOOK" >/dev/null 2>&1 || true
+}
+
+max_line_length() {
+  awk '{ if (length > max) max = length } END { print max + 0 }' "$DOC"
+}
+
+@test "an Edit leaves a badly wrapped paragraph it did not touch as written" {
+  doc_setup "$BAD" 'Edited sentence.'
+  edit_payload 'Edited sentence.' | run_edit_hook
+  diff -u "$TMP/before.md" "$DOC"
+}
+
+@test "an Edit wraps the new text that runs past the width and spares the paragraph above" {
+  doc_setup "$BAD" "$LONG"
+  edit_payload "$LONG" | run_edit_hook
+  [ "$(sed -n 3,5p "$DOC")" = "$BAD" ]
+  [ "$(max_line_length)" -le 120 ]
+  [ "$(tail -n +7 "$DOC" | tr '\n' ' ')" = "$LONG " ]
+}
+
+@test "an Edit opening with a blank line does not reach the paragraph above it" {
+  doc_setup "$BAD" 'New paragraph.'
+  edit_payload $'\n\nNew paragraph.' | run_edit_hook
+  diff -u "$TMP/before.md" "$DOC"
+}
+
+@test "an Edit with replace_all wraps every block holding the new text and no other" {
+  doc_setup "Alpha $PHRASE here." "$BAD" "Beta $PHRASE too."
+  edit_payload "$PHRASE" true | run_edit_hook
+  [ "$(max_line_length)" -le 120 ]
+  grep -qxF "$(sed -n 3p <<<"$BAD")" "$DOC"
+  [ "$(grep -cF "$BAD_JOINED" "$DOC")" -eq 0 ]
+  [ "$(grep -c 'Alpha' "$DOC")" -eq 1 ]
+  [ "$(grep -c 'Beta' "$DOC")" -eq 1 ]
+  [ "$(wc -l <"$DOC")" -gt "$(wc -l <"$TMP/before.md")" ]
+}
+
+@test "a MultiEdit wraps the blocks each of its edits wrote and no other" {
+  doc_setup "First $PHRASE here." "$BAD" "Second $PHRASE too." "$BAD"
+  jq -n --arg f "$DOC" --arg a "First $PHRASE here." --arg b "Second $PHRASE too." \
+    '{tool_name: "MultiEdit", tool_input: {file_path: $f, edits: [
+      {old_string: "one", new_string: $a}, {old_string: "two", new_string: $b}]}}' | run_edit_hook
+  [ "$(max_line_length)" -le 120 ]
+  [ "$(grep -cxF 'would join it into one line.' "$DOC")" -eq 2 ]
+  [ "$(grep -cF "$BAD_JOINED" "$DOC")" -eq 0 ]
+}
+
+@test "a Write wraps the whole file" {
+  doc_setup "$BAD" "$LONG"
+  jq -n --arg f "$DOC" --rawfile c "$DOC" \
+    '{tool_name: "Write", tool_input: {file_path: $f, content: $c}}' | run_edit_hook
+  [ "$(grep -cxF "$BAD_JOINED" "$DOC")" -eq 1 ]
+  [ "$(max_line_length)" -le 120 ]
+}
+
+@test "an Edit that deleted text wraps nothing" {
+  doc_setup "$BAD" "$LONG"
+  edit_payload '' | run_edit_hook
+  diff -u "$TMP/before.md" "$DOC"
+}
+
+@test "an Edit whose new text the file no longer holds wraps nothing" {
+  doc_setup "$BAD" "$LONG"
+  edit_payload 'Text that is not in the file.' | run_edit_hook
+  diff -u "$TMP/before.md" "$DOC"
+}

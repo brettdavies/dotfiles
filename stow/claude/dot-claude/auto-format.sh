@@ -4,7 +4,8 @@
 # Each formatter uses `|| true` so failures never block Claude's file writes
 set -e
 
-file=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty')
+input=$(cat)
+file=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"$input")
 
 [[ -z "$file" ]] && exit 0
 [[ ! -f "$file" ]] && exit 0
@@ -111,6 +112,33 @@ rust_edition_for() {
     }
     END { if (!done) settle() }
   ' "${manifests[@]}" 2>/dev/null || true
+}
+
+# Prints the 1-based, inclusive line ranges of $2 that an Edit or MultiEdit in the hook payload $1 wrote,
+# as "3-5,9-9", and nothing for an edit with no text to find: a deletion, or text the file no longer holds.
+# A range runs from a new_string's first non-blank character to its last, so a leading "\n\n" that
+# only ends the paragraph above does not pull that paragraph in. The file cannot say which copy of a
+# new_string it holds more than once was the edit's, so every copy counts, replace_all or not.
+written_line_ranges() {
+  jq -r --rawfile text "$2" '
+    def newlines: if . == "" then 0 else (split("\n") | length) - 1 end;
+    def ranges($s):
+      ($s | match("\\A\\s*").length) as $lead
+      | ($s | match("\\s*\\z").length) as $trail
+      | select(($s | length) > $lead + $trail)
+      | ($s | newlines) as $own
+      | ($s[:$lead] | newlines) as $skipped
+      | ($s[$lead:($s | length) - $trail] | newlines) as $span
+      | foreach ($text | split($s))[:-1][] as $gap (-$own; . + $own + ($gap | newlines); . + $skipped + 1)
+      | "\(.)-\(. + $span)";
+    [ (if .tool_name == "MultiEdit" then .tool_input.edits // []
+       elif .tool_name == "Edit" then [.tool_input]
+       else [] end)[]
+      | (.new_string // "") as $s
+      | select($s != "")
+      | ranges($s) ]
+    | join(",")
+  ' <<<"$1"
 }
 
 case "$ext" in
@@ -255,8 +283,23 @@ case "$ext" in
       exit 0
     fi
 
-    if [[ -x "$md_wrap" ]]; then
-      python3 "$md_wrap" -i -w "$max_len" "$file" 2>/dev/null || true
+    # An Edit or MultiEdit wraps only the blocks it wrote into, so paragraphs it left alone keep the
+    # shape they have; a Write is all new text. No range to wrap means no md-wrap run: without
+    # --lines it would wrap the whole file.
+    wrap_args=(-i -w "$max_len")
+    wrap_file=1
+    case "$(jq -r '.tool_name // empty' <<<"$input" 2>/dev/null)" in
+      Edit | MultiEdit)
+        written=$(written_line_ranges "$input" "$file" 2>/dev/null) || written=""
+        if [[ -n "$written" ]]; then
+          wrap_args+=(--lines "$written")
+        else
+          wrap_file=0
+        fi
+        ;;
+    esac
+    if [[ -x "$md_wrap" ]] && ((wrap_file)); then
+      python3 "$md_wrap" "${wrap_args[@]}" "$file" 2>/dev/null || true
     fi
 
     # --- Step 2: align GFM tables (MD060 autofix; upstream gap tracked at
