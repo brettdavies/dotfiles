@@ -390,7 +390,6 @@ Sequential: U1-U5 touch the same two library files and one suite, and U6 needs t
 Scope accepted as-is; 4 findings in Sections 1-4 (1 critical, 3 informational), all accepted and applied to the plan; 0
 critical gaps in failure modes; premise table unverified=0.
 
-
 ## DX Review
 
 Run unattended in agent slot dotfiles/3; every choice below was made from the code, the repo's docs, and #399's
@@ -497,7 +496,6 @@ Overall 6/10 → 8/10. TTHW for the persona's clock: one query, under 2 minutes 
 
 - None: D7 was answered B by `rex-linux`.
 
-
 ## Doc Review
 
 `/compound-engineering:ce-doc-review` in non-interactive mode, run unattended in agent slot dotfiles/3. Reviewers:
@@ -532,7 +530,7 @@ than adding a new one); and a yazi release that changes how ya records hashes wo
 ## GSTACK REVIEW REPORT
 
 | Review | Trigger | Why | Runs | Status | Findings |
-|--------|---------|-----|------|--------|----------|
+| --- | --- | --- | --- | --- | --- |
 | CEO Review | `/plan-ceo-review` | Scope & strategy | 0 | not run | — |
 | Outside Review | none | Independent 2nd opinion | 0 | skipped (unattended) | — |
 | Eng Review | `/plan-eng-review` | Architecture & tests (required) | 1 | ISSUES OPEN | 4 issues, 0 critical gaps |

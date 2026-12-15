@@ -75,7 +75,7 @@ HOOKS_DIR="$BATS_TEST_DIRNAME/../.githooks"
 # ---------------------------------------------------------------------------
 
 @test "both gates route their checks through the same scripts" {
-  for script in lint-shell lint-workflows run-tests core-env-guard.sh; do
+  for script in lint-shell lint-workflows lint-markdown run-tests core-env-guard.sh; do
     grep -q "scripts/$script" "$HOOKS_DIR/pre-commit"
     grep -q "scripts/$script" "$HOOKS_DIR/pre-push"
   done
@@ -221,7 +221,7 @@ _commit_fixture() {
   cp "$HOOKS_DIR/pre-commit" "$WORK/.githooks/pre-commit"
   cp "$HOOKS_DIR"/lib/*.sh "$WORK/.githooks/lib/"
   local s t
-  for s in lint-shell lint-workflows run-tests core-env-guard.sh; do
+  for s in lint-shell lint-workflows lint-markdown run-tests core-env-guard.sh; do
     printf '#!/bin/sh\n' >"$WORK/scripts/$s"
     # --affected-by is a lookup, not a run, so it stays out of the calls log. It prints $FIX/affected when a test
     # writes one, and otherwise answers as the real one does for a staged suite.
@@ -233,7 +233,7 @@ _commit_fixture() {
     printf 'case "$*" in --perf-only) if [ -e "%s/perf-skip" ]; then echo "ok 1 probe # skip not deployed"; else echo "ok 1 probe"; fi ;; esac\n' "$FIX" >>"$WORK/scripts/$s"
     chmod +x "$WORK/scripts/$s"
   done
-  for t in shellcheck actionlint bats; do
+  for t in shellcheck actionlint markdownlint-cli2 bats; do
     printf '#!/bin/sh\nexit 0\n' >"$FIX/bin/$t"
     chmod +x "$FIX/bin/$t"
   done
@@ -277,6 +277,31 @@ _called() { grep -qx -- "$1" "$FIX/calls"; }
   [ "$status" -eq 0 ]
   grep -qx 'README.md' "$FIX/lookups"
   _called 'run-tests tests/other.bats'
+}
+
+@test "pre-commit: a staged markdown file runs the markdown lint on it, and a commit with none says so" {
+  _commit_fixture
+  : >"$FIX/affected"
+  _touch README.md
+  _precommit
+  [ "$status" -eq 0 ]
+  _called 'lint-markdown README.md'
+  [[ "$output" == *"markdownlint (1 file(s))"* ]]
+  _touch tests/other.bats
+  rm -f "$FIX/calls"
+  git -C "$WORK" reset -q README.md
+  _precommit
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"markdownlint (no staged markdown files)"* ]]
+  [ ! -e "$FIX/calls" ] || ! grep -q '^lint-markdown' "$FIX/calls"
+}
+
+@test "pre-commit: a failing markdown lint fails the commit" {
+  _commit_fixture
+  printf '#!/bin/sh\nexit 1\n' >"$WORK/scripts/lint-markdown"
+  _touch README.md
+  _precommit
+  [ "$status" -eq 1 ]
 }
 
 @test "pre-commit: a staged path no suite names runs no bats, and says pre-push runs them all" {

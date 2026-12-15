@@ -37,13 +37,13 @@ setup_file() {
   # stream; a perf-skip file in $STUB_FIX makes every test in it skip.
   GATE_STUBS="$BATS_FILE_TMPDIR/gate-stubs" STUB_BIN="$BATS_FILE_TMPDIR/bin"
   mkdir -p "$GATE_STUBS" "$STUB_BIN"
-  for s in lint-shell lint-workflows run-tests core-env-guard.sh; do
+  for s in lint-shell lint-workflows lint-markdown run-tests core-env-guard.sh; do
     # shellcheck disable=SC2016 # expanded by the stub, from the test's STUB_FIX
     printf '#!/bin/sh\ntouch "$STUB_FIX/ran-%s"\nprintf "%%s %%s\\n" "%s" "$*" >>"$STUB_FIX/calls"\n' "$s" "$s" >"$GATE_STUBS/$s"
     # shellcheck disable=SC2016
     printf 'case "$*" in --perf-only) if [ -e "$STUB_FIX/perf-skip" ]; then echo "ok 1 probe # skip not deployed"; else echo "ok 1 probe"; fi ;; esac\n' >>"$GATE_STUBS/$s"
   done
-  for t in shellcheck actionlint bats git-lfs; do printf '#!/bin/sh\nexit 0\n' >"$STUB_BIN/$t"; done
+  for t in shellcheck actionlint markdownlint-cli2 bats git-lfs; do printf '#!/bin/sh\nexit 0\n' >"$STUB_BIN/$t"; done
   chmod 555 "$GATE_STUBS"/* "$STUB_BIN"/*
   export DEV_SHA GATE_STUBS STUB_BIN
 }
@@ -427,12 +427,48 @@ perf_ran() { grep -qx 'run-tests --perf-only' "$FIX/calls"; }
   run ! gate_ran
 }
 
-@test "hook: a markdown-only push skips the gate" {
+@test "hook: a markdown-only push skips every check but the markdown lint" {
   install_hook_with_stubs
   new=$(commit_file README.md 'hello')
   hook "refs/heads/dev $new refs/heads/dev $DEV_SHA"
   [ "$status" -eq 0 ]
-  run ! gate_ran
+  [ ! -e "$FIX/ran-lint-shell" ]
+  [ ! -e "$FIX/ran-run-tests" ]
+  [ ! -e "$FIX/ran-lint-workflows" ]
+  [ ! -e "$FIX/ran-core-env-guard.sh" ]
+  grep -qx 'lint-markdown --all' "$FIX/calls"
+}
+
+# path_without_markdownlint <path>: the directories of <path> that hold no markdownlint-cli2.
+path_without_markdownlint() {
+  local dir out=''
+  while IFS= read -r dir; do
+    [ -x "$dir/markdownlint-cli2" ] || out+="${out:+:}$dir"
+  done < <(tr ':' '\n' <<<"$1")
+  printf '%s' "$out"
+}
+
+@test "hook: a markdown-only push without markdownlint-cli2 runs nothing and does not say all checks passed" {
+  install_hook_with_stubs
+  new=$(commit_file README.md 'hello')
+  local bin="$BATS_TEST_TMPDIR/bin-without-markdownlint"
+  mkdir -p "$bin"
+  cp "$STUB_BIN"/* "$bin"/
+  rm "$bin/markdownlint-cli2"
+  run env PATH="$bin:$(path_without_markdownlint "$PATH")" bash -c 'cd "$1"; url=$2; shift 2; printf "%s\n" "$@" | .githooks/pre-push origin "$url"' _ "$WORK" "$FIX/origin.git" "refs/heads/dev $new refs/heads/dev $DEV_SHA"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"markdownlint (install via"* ]]
+  [[ "$output" != *"All checks passed"* ]]
+  [ ! -e "$FIX/ran-lint-shell" ]
+  [ ! -e "$FIX/calls" ] || ! grep -q '^lint-markdown' "$FIX/calls"
+}
+
+@test "hook: a failing markdown lint fails a push of markdown alone" {
+  install_hook_with_stubs
+  replace_gate lint-markdown $'#!/bin/sh\nexit 1\n'
+  new=$(commit_file README.md 'hello')
+  hook "refs/heads/dev $new refs/heads/dev $DEV_SHA"
+  [ "$status" -eq 1 ]
 }
 
 @test "hook: a ref list larger than the pipe buffer still exits clean" {
@@ -458,6 +494,14 @@ perf_ran() { grep -qx 'run-tests --perf-only' "$FIX/calls"; }
   hook "refs/heads/dev $new refs/heads/dev $DEV_SHA"
   [ "$status" -eq 0 ]
   gate_ran
+}
+
+@test "hook: a shell change runs the markdown lint as well" {
+  install_hook_with_stubs
+  new=$(commit_file b.sh 'echo b')
+  hook "refs/heads/dev $new refs/heads/dev $DEV_SHA"
+  [ "$status" -eq 0 ]
+  grep -qx 'lint-markdown --all' "$FIX/calls"
 }
 
 @test "hook: an unknown scope runs the gate" {

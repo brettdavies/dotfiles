@@ -19,6 +19,11 @@ runs:
       # those tests when actionlint is missing.
       uses: ./.github/actions/setup-actionlint
 
+    - name: Install markdownlint-cli2
+      # tests/lint-markdown.bats runs the real markdownlint-cli2 on its fixtures
+      # and skips those tests when it is missing.
+      uses: ./.github/actions/setup-markdownlint-cli2
+
     - name: Install bats-core
       # Pinned rather than apt-installed: several suites use `run !`, which
       # needs bats >= 1.5.0, and the distro package version is whatever the

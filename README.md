@@ -71,7 +71,7 @@ dotfiles/
 │   ├── macos-gpu-monitor.sh       Metal GPU residency/power trace around any command (macOS)
 │   ├── launchd-user-path.sh       Check (or --apply) the launchd user PATH against config/launchd/ (macOS)
 │   ├── fseventsd-check.sh         Warn when fseventsd outgrows its launchd memory budget (macOS, run at Claude Code session start)
-│   ├── lint-shell, lint-workflows, run-tests   CI gate dispatchers, shared by CI and the git hooks
+│   ├── lint-shell, lint-workflows, lint-markdown, run-tests   CI gate dispatchers, shared by CI and the git hooks
 │   ├── core-env-guard.sh  Fails a test that resets HOME or another core env var (allowlist beside it)
 │   ├── generate-changelog.py      Release changelog extraction from merged PR bodies
 │   ├── sync-dev-after-release.sh  Backport a release's CHANGELOG.md and release-branch edits to dev by PR
@@ -80,7 +80,7 @@ dotfiles/
 │   └── sync/              iCloud and Box sync
 ├── .githooks/             Repo-local git hooks (core.hooksPath)
 ├── .github/
-│   ├── workflows/         CI: release, shellcheck (+ actionlint), bats, and three main-PR guards
+│   ├── workflows/         CI: release, shellcheck (+ actionlint, markdownlint), bats, and three main-PR guards
 │   └── rulesets/          Branch protection rules (protect-dev, protect-main)
 ├── tests/                 bats-core test suites
 └── docs/
@@ -402,33 +402,33 @@ encrypted files cannot be recovered.
 
 Activated via `core.hooksPath` (set automatically by `stow-deploy`):
 
-| Hook            | Purpose                                                                 |
-| --------------- | ----------------------------------------------------------------------- |
-| `pre-commit`    | Blocks commits on `main`, verifies `commit.gpgsign`, gates staged paths |
-| `post-checkout` | Auto-unlocks git-crypt, restows changed packages, chains Git LFS        |
-| `post-merge`    | Auto-unlocks git-crypt, restows changed packages, chains Git LFS        |
-| `pre-push`      | Mirrors CI (shellcheck, actionlint, bats, core-env), chains Git LFS     |
+| Hook            | Purpose                                                                           |
+| --------------- | --------------------------------------------------------------------------------- |
+| `pre-commit`    | Blocks commits on `main`, verifies `commit.gpgsign`, gates staged paths           |
+| `post-checkout` | Auto-unlocks git-crypt, restows changed packages, chains Git LFS                  |
+| `post-merge`    | Auto-unlocks git-crypt, restows changed packages, chains Git LFS                  |
+| `pre-push`      | Mirrors CI (shellcheck, actionlint, markdownlint, bats, core-env), chains Git LFS |
 
-Both gates call the same dispatchers CI calls — `scripts/lint-shell`, `scripts/lint-workflows`, `scripts/run-tests`,
-`scripts/core-env-guard.sh` — so the three cannot drift. `pre-push` runs them over the whole repo; `pre-commit` runs
-them over staged paths only, and bats over the suites `scripts/run-tests --affected-by` names for those paths. See
-[AGENTS.md § Local gates mirror CI](AGENTS.md#local-gates-mirror-ci).
+Both gates call the same dispatchers CI calls (`scripts/lint-shell`, `scripts/lint-workflows`, `scripts/lint-markdown`,
+`scripts/run-tests`, `scripts/core-env-guard.sh`), so the three cannot drift. `pre-push` runs them over the whole repo;
+`pre-commit` runs them over staged paths only, and bats over the suites `scripts/run-tests --affected-by` names for
+those paths. See [AGENTS.md § Local gates mirror CI](AGENTS.md#local-gates-mirror-ci).
 
 ## CI and Testing
 
-| Workflow                    | Trigger                | Purpose                                                       |
-| --------------------------- | ---------------------- | ------------------------------------------------------------- |
-| `release.yml`               | Push to `main`         | CalVer tag + GitHub Release, notes read from `CHANGELOG.md`   |
-| `shellcheck.yml`            | Pull request           | Lints shell scripts and hooks, then workflows with actionlint |
-| `bats.yml`                  | Pull request           | Runs the bats-core test suites, split across parallel shards  |
-| `cache-seed.yml`            | Push to `dev`          | Saves the bats tools' caches on `dev` for pull requests       |
-| `guard-main-docs.yml`       | Pull request to `main` | Blocks engineering docs from reaching `main`                  |
-| `guard-main-provenance.yml` | Pull request to `main` | Requires every commit to carry a PR reference                 |
-| `guard-release-branch.yml`  | Pull request to `main` | Rejects any head branch that is not `release/*`               |
+| Workflow                    | Trigger                | Purpose                                                      |
+| --------------------------- | ---------------------- | ------------------------------------------------------------ |
+| `release.yml`               | Push to `main`         | CalVer tag + GitHub Release, notes read from `CHANGELOG.md`  |
+| `shellcheck.yml`            | Pull request           | Lints shell and hooks, workflows (actionlint), and markdown  |
+| `bats.yml`                  | Pull request           | Runs the bats-core test suites, split across parallel shards |
+| `cache-seed.yml`            | Push to `dev`          | Saves the bats tools' caches on `dev` for pull requests      |
+| `guard-main-docs.yml`       | Pull request to `main` | Blocks engineering docs from reaching `main`                 |
+| `guard-main-provenance.yml` | Pull request to `main` | Requires every commit to carry a PR reference                |
+| `guard-release-branch.yml`  | Pull request to `main` | Rejects any head branch that is not `release/*`              |
 
 `shellcheck.yml` and `bats.yml` are required status checks on both `dev` and `main`; `main` additionally requires the
 three guard callers. They run on every pull request with no path filter so the required context is always reported. The
-`pre-push` hook runs the same checks locally and skips them for markdown-only pushes.
+`pre-push` hook runs the same checks locally. A markdown-only push skips all of them but the markdown lint.
 
 `release.yml` does not generate the changelog. `CHANGELOG.md` is generated on the release branch by
 `scripts/generate-changelog.py` and committed through the release PR; the workflow only extracts its topmost section as

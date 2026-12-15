@@ -12,7 +12,7 @@
 bats_require_minimum_version 1.5.0
 
 REPO="$BATS_TEST_DIRNAME/.."
-GATES='lint-shell lint-workflows run-tests core-env-guard.sh'
+GATES='lint-shell lint-workflows lint-markdown run-tests core-env-guard.sh'
 
 # The origin, the main clone and its linked worktree are built once and copied
 # per test. The copy's origin URL and the two worktree links are the only paths
@@ -27,7 +27,7 @@ setup_file() {
   local main="$fix/main" wt="$fix/wt"
   mkdir -p "$bin"
 
-  for t in shellcheck actionlint bats git-lfs; do
+  for t in shellcheck actionlint markdownlint-cli2 bats git-lfs; do
     printf '#!/bin/sh\nexit 0\n' >"$bin/$t"
   done
   # The pre-commit gate refuses unsigned commits, so commits sign through a
