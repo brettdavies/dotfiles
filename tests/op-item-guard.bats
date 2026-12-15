@@ -250,7 +250,7 @@ EOF'
   assert_allowed "rg 'op.item' docs"
   assert_allowed "rg 'op\\sitem' docs"
   assert_allowed 'echo "list items with op"'
-  assert_allowed 'echo "op items"'
+  assert_allowed 'echo op itemsx'
 }
 
 @test "a name that holds op-item as one word is not op item → ALLOW" {
@@ -281,6 +281,27 @@ EOF'
   assert_allowed 'c=op; $c item get x'
   assert_allowed '"$BIN" item get x'
   assert_allowed 'eval "$(echo b3AgaXRlbSBnZXQgeA== | base64 -d)"'
+}
+
+@test "op items is read as op item, plain or wrapped → DENY" {
+  assert_denied 'op items get x'
+  assert_denied 'op items list --vault v'
+  assert_denied 'OP items get x'
+  assert_denied 'op --account a items get x'
+  assert_denied "bash -c 'op items get x'"
+  assert_denied "ssh host 'op items list'"
+  assert_denied 'echo "op items"'
+  assert_denied 'op --account="$A" items get x'
+}
+
+@test "a deny for op items tells the agent to spell it op item, and a deny for op item does not" {
+  local reason
+  reason=$(deny_reason 'op items get x')
+  echo "$reason"
+  [[ $reason == *$'\noffending: op items\n'* ]]
+  [[ $reason == *'`op items` is read as `op item` here: the ask rule matches `op item *` only, so spell the subcommand `item`.'* ]]
+  [[ $(deny_reason 'op --account a items get x') == *$'\noffending: op ... items\n'* ]]
+  [[ $(deny_reason "bash -c 'op item get x'") != *'is read as'* ]]
 }
 
 @test "a skill script called with op item in its text is denied as mention-only text → DENY" {

@@ -10,7 +10,7 @@
 #
 # The whole command text is searched, quoted strings and nested scripts
 # included. A match is a word op, in any case and with or without a directory
-# or a NAME= before it, then the word item. A flag may stand between the two,
+# or a NAME= before it, then the word item or items. A flag may stand between the two,
 # and its value may be a quoted string, a ${VAR}, a $( ) body or backticks, which
 # hold separators of their own that this reading cannot tell from the command's,
 # so after a flag the first later item on the same line counts. A match is denied
@@ -18,6 +18,9 @@
 # ; & | $ ` ( ) < > or newline stands anywhere in it. Text that only mentions op
 # item (an rg pattern, an echo) is denied too, and costs one rewrite; `op.item`
 # is one word to this guard.
+#
+# items is read as item: the ask rule matches `op item *` only, and whether op
+# accepts items as an alias is unconfirmed, so a deny costs at most one rewrite.
 #
 # A command that only runs a script that calls op item inside, such as the
 # 1password skill's scripts, holds no `op item` text, so it passes.
@@ -102,7 +105,7 @@ index_words() {
     NEXT_ITEM[j]=${NEXT_ITEM[j + 1]}
     NEXT_LINE[j]=${NEXT_LINE[j + 1]}
     case ${T[j]} in
-      [Ii][Tt][Ee][Mm]) NEXT_ITEM[j]=$j ;;
+      [Ii][Tt][Ee][Mm] | [Ii][Tt][Ee][Mm][Ss]) NEXT_ITEM[j]=$j ;;
       \;) NEXT_LINE[j]=$j ;;
     esac
   done
@@ -114,7 +117,7 @@ reaches_item() {
   local j=$(($1 + 1))
   ((j < N)) || return 1
   case ${T[j]} in
-    [Ii][Tt][Ee][Mm]) ITEM_AT=$j ;;
+    [Ii][Tt][Ee][Mm] | [Ii][Tt][Ee][Mm][Ss]) ITEM_AT=$j ;;
     -*)
       ((NEXT_ITEM[j] < NEXT_LINE[j])) || return 1
       ITEM_AT=${NEXT_ITEM[j]}
@@ -132,20 +135,26 @@ for ((i = 0; i < N; i++)); do
   w=${T[i]##*=}
   w=${w##*/}
   if [[ $w == [Oo][Pp] ]] && reaches_item "$i"; then
-    offending="op item"
-    ((ITEM_AT == i + 1)) || offending="op ... item"
+    offending="op ${T[ITEM_AT]}"
+    ((ITEM_AT == i + 1)) || offending="op ... ${T[ITEM_AT]}"
     break
   fi
 done
 [[ -n $offending ]] || exit 0
 ! plain_op || exit 0
 
+items_note=""
+if [[ ${T[ITEM_AT]} == [Ii][Tt][Ee][Mm][Ss] ]]; then
+  items_note="
+\`op items\` is read as \`op item\` here: the ask rule matches \`op item *\` only, so spell the subcommand \`item\`."
+fi
+
 why="this command names \`op item\` and is not one plain call that opens with it, so the ask rule for \`op item *\` cannot be relied on to see it"
 
 text="$GUARD denied [$CODE]: $why. The ask rule matches the first words of a command.
 offending: $offending
 next_step [rerun-as-plain-op]: run it as a command of its own that opens with \`op item\`, with none of ; & | \$ \` ( ) < > or a newline anywhere in it; put --account and --vault after the verb:
-  op item get <item> --vault <vault> --format json
+  op item get <item> --vault <vault> --format json${items_note}
 A plain call asks the user first, and an agent slot denies every ask. When a 1password skill script fits (get_item.sh or list_items.sh under ~/.claude/skills/1password/scripts/), run that instead: a call to it that holds no \`op item\` text is not denied here and runs without an ask.
 Text that only mentions op item (an rg pattern, an echo, a commit message) is denied too; a wrong deny costs one rewrite of the search, so keep the two words apart in it, such as op.item in an rg pattern.
 docs: $DOCS"
