@@ -3,7 +3,8 @@
   "autoCompactWindow": 400000,
   "attribution": {
     "commit": "",
-    "pr": ""
+    "pr": "",
+    "sessionUrl": false
   },
   "skillListingBudgetFraction": 0.03,
   "env": {
@@ -648,6 +649,12 @@
           {
             "type": "command",
             "command": "~/.claude/gh-stack-link-guard.sh",
+            "timeout": 5,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/op-item-guard.sh",
             "timeout": 5,
             "onFailure": "block"
           },
