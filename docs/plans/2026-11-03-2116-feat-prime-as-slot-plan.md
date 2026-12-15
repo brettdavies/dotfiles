@@ -734,8 +734,8 @@ this PR does not edit it. It needs an edit before it runs, because these parts o
   4. `reconcile_open_tab` opens by kind: a slot, a slot-server prime with the layout, or an old-style prime with one
      pane, the last two moved to index 1. The start-up step (U7) calls this same function.
   5. The ps stub in `tests/lib/agent-slot-rex.bash` answers `-A -o pid= -o tty=`.
-- **Patterns to follow:** `reconcile_plan`, `reconcile_open_tab`, and the slot tab tests under "reconcile: restore and sweep" in
-  `tests/agent-slot-rex.bats`, which these mirror.
+- **Patterns to follow:** `reconcile_plan`, `reconcile_open_tab`, and the slot tab tests under "reconcile: restore and
+  sweep" in `tests/agent-slot-rex.bats`, which these mirror.
 - **Execution note:** test-first, as the slot tab tests are, against the `rex` stub's plan and call log.
 - **Test scenarios:**
   - `list` reports `repoa/prime` with `server: slots` for a running `repoa-prime`, and `slots[]` keeps its shape.
@@ -989,35 +989,36 @@ AE10 as what to look for.
 
 ### Inventory: default-server sessions, read 2026-11-03
 
-A session that holds a Claude is used as its repo's prime until Brett closes it. A session with no Claude stays running and is not a prime (R8), so that repo's prime is built on the slot server. Claude is as read on this date.
+A session that holds a Claude is used as its repo's prime until Brett closes it. A session with no Claude stays running
+and is not a prime (R8), so that repo's prime is built on the slot server. Claude is as read on this date.
 
-| Session                | Repo                                                                 | Becomes                                               |
-| ---------------------- | -------------------------------------------------------------------- | ----------------------------------------------------- |
-| ANC CLI                | agentnative-cli                                                      | already a prime                                       |
-| ANC Website            | agentnative-site                                                     | already a prime                                       |
-| Agent Skills           | agent-skills                                                         | already a prime                                       |
-| Bird CLI               | bird                                                                 | on-demand prime; old session holds no Claude |
-| Brett GBrain Skillpack | none; pane at `~`                                                    | stays hand-started |
-| Compounded Solutions   | solutions-docs                                                       | on-demand prime; old session holds no Claude |
-| Coordinator            | none; pane at `~`, its Claude `skills-prime` in `~/dev/agent-skills` | stays hand-started |
-| Crawl4AI Skill         | crawl4ai-skill                                                       | on-demand prime; old session holds no Claude |
-| GBrain                 | gbrain, through the extra-primes default | on-demand prime; old session holds no Claude |
-| Home Media Server      | home-media-server                                                    | on-demand prime; old session holds no Claude |
-| Meum API               | meum-api                                                             | already a prime                                       |
-| Meum Control           | meum-control                                                         | already a prime                                       |
-| Meum GitHub            | meum-id-dot-github                                                   | already a prime                                       |
-| Meum SDK               | meum-sdk                                                             | already a prime                                       |
-| Meum Sites             | meum-sites                                                           | already a prime                                       |
-| Meum iOS               | meum-ios                                                             | already a prime                                       |
-| Paxel                  | paxel-main                                                           | on-demand prime; old session holds no Claude |
-| Streams Control        | streams-control, through the extra-primes default | on-demand prime; old session holds no Claude |
-| Streams Website        | streamsgrp                                                           | on-demand prime; old session holds no Claude |
-| Vault                  | obsidian-vault                                                       | old-style prime until closed; holds a Claude |
-| XR CLI                 | xurl-rs                                                              | already a prime                                       |
-| _github                | dot-github                                                           | on-demand prime; old session holds no Claude |
-| dotfiles               | dotfiles                                                             | already a prime                                       |
-| ingest-lab-prime       | ingest-lab                                                           | already a prime; in the map, not running at this read |
-| last30days Skill       | last30days-skill                                                     | on-demand prime; old session holds no Claude |
+| Session                | Repo                                                                 | Becomes                                                    |
+| ---------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------- |
+| ANC CLI                | agentnative-cli                                                      | already a prime                                            |
+| ANC Website            | agentnative-site                                                     | already a prime                                            |
+| Agent Skills           | agent-skills                                                         | already a prime                                            |
+| Bird CLI               | bird                                                                 | on-demand prime; old session holds no Claude               |
+| Brett GBrain Skillpack | none; pane at `~`                                                    | stays hand-started                                         |
+| Compounded Solutions   | solutions-docs                                                       | on-demand prime; old session holds no Claude               |
+| Coordinator            | none; pane at `~`, its Claude `skills-prime` in `~/dev/agent-skills` | stays hand-started                                         |
+| Crawl4AI Skill         | crawl4ai-skill                                                       | on-demand prime; old session holds no Claude               |
+| GBrain                 | gbrain, through the extra-primes default                             | on-demand prime; old session holds no Claude               |
+| Home Media Server      | home-media-server                                                    | on-demand prime; old session holds no Claude               |
+| Meum API               | meum-api                                                             | already a prime                                            |
+| Meum Control           | meum-control                                                         | already a prime                                            |
+| Meum GitHub            | meum-id-dot-github                                                   | already a prime                                            |
+| Meum SDK               | meum-sdk                                                             | already a prime                                            |
+| Meum Sites             | meum-sites                                                           | already a prime                                            |
+| Meum iOS               | meum-ios                                                             | already a prime                                            |
+| Paxel                  | paxel-main                                                           | on-demand prime; old session holds no Claude               |
+| Streams Control        | streams-control, through the extra-primes default                    | on-demand prime; old session holds no Claude               |
+| Streams Website        | streamsgrp                                                           | on-demand prime; old session holds no Claude               |
+| Vault                  | obsidian-vault                                                       | old-style prime until closed; holds a Claude               |
+| XR CLI                 | xurl-rs                                                              | already a prime                                            |
+| _github                | dot-github                                                           | on-demand prime; old session holds no Claude               |
+| dotfiles               | dotfiles                                                             | already a prime                                            |
+| ingest-lab-prime       | ingest-lab                                                           | already a prime; in the map, not running at this read      |
+| last30days Skill       | last30days-skill                                                     | on-demand prime; old session holds no Claude               |
 | qmd                    | qmd                                                                  | on-demand prime, default name; old session holds no Claude |
 
 ### Sources
@@ -1111,8 +1112,8 @@ Findings:
   to end" is the rule for a helper's bound. The first draft's 60 s on the key's call to the verb does not outlast 30 s
   of lock plus 90 s of session calls.
 - [INFORMATIONAL] (confidence: 9/10) `scripts/agent-slot-rex/lib/reconcile.sh:85` —
-  `reconcile_plan <tabs-json> <slots-json>` read no prime when this review ran, so U3's first draft had no reason to order the
-  prime start before the push. Brett's later decision on tabs gives it one (KTD7, KTD16).
+  `reconcile_plan <tabs-json> <slots-json>` read no prime when this review ran, so U3's first draft had no reason to
+  order the prime start before the push. Brett's later decision on tabs gives it one (KTD7, KTD16).
 
 Dispositions: all four accepted and applied (KTD7, KTD6, U5, U3).
 
@@ -1206,16 +1207,16 @@ are the restored-tab checks. `agent_slot_layout` needs no behavior change. Not i
 
 ### Failure modes
 
-| Path                       | Realistic failure        | Test                     | Handling                                                      | User sees                                                         |
-| -------------------------- | ------------------------ | ------------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Key starts a prime         | The verb fails           | U5                       | `launch_call` shows the error and offers retry                | Clear error in the tab                                            |
-| Slot launch starts a prime | Slot server hung         | U3                       | `prime.error` in the output; the slot's own start fails first | Error in the launch output                                        |
-| Old-session lookup         | Default server hung      | U2                       | `tmux-unresponsive`, nothing built                            | Clear error                                                       |
-| Conversation rule          | Title format changes     | U2, for each match shape | Mode `fresh` in the output and the ledger                     | A fresh conversation in the tab, recoverable with `/resume`       |
-| Conversation rule          | Scan fails               | U2                       | `script-error`                                                | Clear error                                                       |
-| Untrusted path             | Dialog before Brett looks | U2                       | `trust_prompt_expected`; the slot's tab says `· trust needed` | Dialog in the tab the next pass opens (R21) |
-| Partial start              | `send-keys` fails        | none                     | Not built; see Scope Boundaries                               | A shell prompt where Claude should be, visible on opening the tab |
-| Restored tab               | `agent-slot prime` fails | U7                       | Tab left in place, reason journaled                           | Plain shells, reason in `restore.log`                             |
+| Path                       | Realistic failure         | Test                     | Handling                                                      | User sees                                                         |
+| -------------------------- | ------------------------- | ------------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Key starts a prime         | The verb fails            | U5                       | `launch_call` shows the error and offers retry                | Clear error in the tab                                            |
+| Slot launch starts a prime | Slot server hung          | U3                       | `prime.error` in the output; the slot's own start fails first | Error in the launch output                                        |
+| Old-session lookup         | Default server hung       | U2                       | `tmux-unresponsive`, nothing built                            | Clear error                                                       |
+| Conversation rule          | Title format changes      | U2, for each match shape | Mode `fresh` in the output and the ledger                     | A fresh conversation in the tab, recoverable with `/resume`       |
+| Conversation rule          | Scan fails                | U2                       | `script-error`                                                | Clear error                                                       |
+| Untrusted path             | Dialog before Brett looks | U2                       | `trust_prompt_expected`; the slot's tab says `· trust needed` | Dialog in the tab the next pass opens (R21)                       |
+| Partial start              | `send-keys` fails         | none                     | Not built; see Scope Boundaries                               | A shell prompt where Claude should be, visible on opening the tab |
+| Restored tab               | `agent-slot prime` fails  | U7                       | Tab left in place, reason journaled                           | Plain shells, reason in `restore.log`                             |
 
 Critical gaps: 0. The one untested path is visible as soon as the tab opens.
 
@@ -1578,7 +1579,7 @@ None.
 - **OUTSIDE COVERAGE:** codex, plan-review, disabled by `codex_reviews`, for both the Eng and DX reviews. No outside
   reviewer ran.
 - **CROSS-MODEL:** none; only native reviews ran.
-- **VERDICT:** Eng, DX, and document reviews have run with every finding applied or recorded as not built, so implementation can
-  start. The review log's other rows on this branch belong to other plans.
+- **VERDICT:** Eng, DX, and document reviews have run with every finding applied or recorded as not built, so
+  implementation can start. The review log's other rows on this branch belong to other plans.
 
 NO UNRESOLVED DECISIONS
