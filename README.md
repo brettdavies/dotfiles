@@ -234,16 +234,16 @@ slot hooks into `~/.claude/`, the Rex Lua into `~/.config/rex/`, `slots.conf` in
 
 This repo keeps the operator's own settings and the lines that hook agent-slot into Claude, Rex, tmux, and systemd:
 
-| Path                                                       | What it holds                                                                                       |
-| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `stow/agent-slot-config/` → `~/.config/agent-slot/`        | `trusted-owners`, `primes.tsv` (each repo's display name), and the `seo` skill set for `--skills`   |
-| `stow/claude/dot-claude/settings.json`                     | The five slot hooks' entries, `skipDangerousModePermissionPrompt: true`, and the teardown ask rules |
-| `stow/claude/dot-claude/agent-slot-hook.sh`                | Runs each slot hook where `~/.local/bin/agent-slot` exists, and exits 0 elsewhere                   |
-| `stow/claude/dot-claude/statusline.sh`, `session-title.sh` | Name a prime's task and a generic session with agent-slot's libraries, from `AGENT_SLOT_HOME`       |
-| `stow/rex/dot-config/rex/init.lua`                         | `require("agent-slots")` and `require("slot-startup")` where the install linked them                |
-| `stow/tmux/dot-config/tmux/base.conf`                      | The settings `slots.conf` sources from beside itself, shared with the default server's `tmux.conf`  |
-| `config/shell/supply-chain.sh`                             | The age gate a slot's npm or pnpm install runs under, which agent-slot reads in place               |
-| `stow/local/` systemd user units (Linux)                   | `rexurrect-save.timer` and `rex-server.service`, below                                              |
+| Path                                                       | What it holds                                                                                           |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `stow/agent-slot-config/` → `~/.config/agent-slot/`        | `trusted-owners`, `primes.tsv` (each repo's display name), and the `seo` skill set for `--skills`       |
+| `stow/claude/dot-claude/settings.json`                     | The five slot hooks' entries, `skipDangerousModePermissionPrompt: true`, and the agent-slot allow rules |
+| `stow/claude/dot-claude/agent-slot-hook.sh`                | Runs each slot hook where `~/.local/bin/agent-slot` exists, and exits 0 elsewhere                       |
+| `stow/claude/dot-claude/statusline.sh`, `session-title.sh` | Name a prime's task and a generic session with agent-slot's libraries, from `AGENT_SLOT_HOME`           |
+| `stow/rex/dot-config/rex/init.lua`                         | `require("agent-slots")` and `require("slot-startup")` where the install linked them                    |
+| `stow/tmux/dot-config/tmux/base.conf`                      | The settings `slots.conf` sources from beside itself, shared with the default server's `tmux.conf`      |
+| `config/shell/supply-chain.sh`                             | The age gate a slot's npm or pnpm install runs under, which agent-slot reads in place                   |
+| `stow/local/` systemd user units (Linux)                   | `rexurrect-save.timer` and `rex-server.service`, below                                                  |
 
 `AGENT_SLOT_HOME` defaults to `~/dev/agent-slot`, and `AGENT_SLOT_SOLUTIONS` to `~/dev/solutions-docs`, so this repo
 sets neither.

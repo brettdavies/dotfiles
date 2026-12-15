@@ -177,47 +177,28 @@ REPO="$BATS_TEST_DIRNAME/.."
   [ "$status" -eq 0 ]
 }
 
-# agent-slot takes its verb as the first argument, so `agent-slot sweep *`
-# catches every flag order after it, and the bare verb too. An ask rule still
-# prompts in bypass permissions mode, which every slot's Claude starts in, so
-# these rules are what stop a slot's agent from deleting slots, or reopening a
-# torn-down slot's conversation, unasked.
-@test "agent-slot sweep, finish, and reopen ask first" {
+# Every agent-slot verb runs unprompted. The verb is the first argument, so `agent-slot *` covers each verb in any flag
+# order, and agent-slot-rex needs its own rule because the word boundary before the `*` keeps the first from matching it.
+# grant-scope and grant-review refuse a call from inside a slot on their own (scope-grant-from-slot,
+# review-grant-from-slot), so neither needs a rule to keep a slot's agent from granting itself.
+@test "every agent-slot and agent-slot-rex command is allowed" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -r '.permissions.ask // [] | .[]' "$SETTINGS"
+  run jaq -r '.permissions.allow // [] | .[]' "$SETTINGS"
   [ "$status" -eq 0 ]
-  grep -qxF 'Bash(agent-slot sweep *)' <<<"$output"
-  grep -qxF 'Bash(agent-slot finish *)' <<<"$output"
-  grep -qxF 'Bash(agent-slot reopen *)' <<<"$output"
+  grep -qxF 'Bash(agent-slot *)' <<<"$output"
+  grep -qxF 'Bash(agent-slot-rex *)' <<<"$output"
 }
 
-# grant-review runs without asking, so a coordinating prime can grant a slot a review round. The verb itself refuses a
-# slot's own request, from its directory or any slot pane on the slot tmux server.
-@test "agent-slot grant-review runs without asking, so a prime can grant" {
+# An ask rule prompts even in bypass permissions mode, which every slot's Claude starts in, and a deny rule stops the
+# call outright. A finish or sweep teardown deletes only a clone that agent-slot check passes, with nothing missing from
+# origin, so no rule on any agent-slot or agent-slot-rex verb is needed to guard it.
+@test "no ask or deny rule names agent-slot" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -r '.permissions.ask // [] | .[]' "$SETTINGS"
+  run jaq -r '[.permissions.ask // [], .permissions.deny // []] | add | .[] | select(test("agent-slot"))' "$SETTINGS"
+  echo "ask and deny rules naming agent-slot:"
+  echo "$output"
   [ "$status" -eq 0 ]
-  [[ $output != *'agent-slot grant-review'* ]]
-}
-
-# grant-scope asks first too, so a slot's agent cannot grant its own PR a path outside its brief; the verb also needs a
-# person at a terminal, which no agent's Bash tool has.
-@test "agent-slot grant-scope asks first" {
-  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -r '.permissions.ask // [] | .[]' "$SETTINGS"
-  [ "$status" -eq 0 ]
-  grep -qxF 'Bash(agent-slot grant-scope *)' <<<"$output"
-}
-
-# agent-slot-rex runs on the same host as the slots, so its finish and sweep run
-# agent-slot finish --yes and sweep --yes here. They ask first for the same
-# reason agent-slot's own verbs do.
-@test "agent-slot-rex finish and sweep ask first" {
-  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -r '.permissions.ask // [] | .[]' "$SETTINGS"
-  [ "$status" -eq 0 ]
-  grep -qxF 'Bash(agent-slot-rex finish *)' <<<"$output"
-  grep -qxF 'Bash(agent-slot-rex sweep *)' <<<"$output"
+  [ -z "$output" ]
 }
 
 # agent-slot starts every slot's Claude with --dangerously-skip-permissions.
@@ -237,26 +218,6 @@ REPO="$BATS_TEST_DIRNAME/.."
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
   run jaq -e '.crossSessionInbound == "accept"' "$SETTINGS"
   [ "$status" -eq 0 ]
-}
-
-@test "agent-slot's read-only verbs run without a prompt" {
-  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -r '.permissions.allow // [] | .[]' "$SETTINGS"
-  [ "$status" -eq 0 ]
-  local verb
-  for verb in repos list whoami check doctor schema; do
-    grep -qxF "Bash(agent-slot $verb *)" <<<"$output" || { echo "missing allow rule: $verb"; false; }
-  done
-}
-
-# adopt changes only a slot's record and its Claude session's name, so it runs
-# without a prompt; an ask rule on it would prompt even in bypass mode.
-@test "agent-slot adopt runs without a prompt, and nothing asks first" {
-  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -r '.permissions.allow // [] | .[]' "$SETTINGS"
-  grep -qxF 'Bash(agent-slot adopt *)' <<<"$output"
-  run jaq -r '.permissions.ask // [] | .[]' "$SETTINGS"
-  [[ $output != *'agent-slot adopt'* ]]
 }
 
 # A slot closes its own probes through agent-slot close-probe, whose checks stand in for the prompt. Raw gh pr close keeps
