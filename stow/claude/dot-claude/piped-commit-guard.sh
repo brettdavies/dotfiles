@@ -183,8 +183,38 @@ words_of() {
   done
 }
 
+# Prints the index of the duration word of the timeout at WD[$1], past its
+# options. -s and -k take their value from the next word unless it is attached.
+timeout_duration() {
+  local k=$(($1 + 1)) w rest c
+  while ((k < ${#WD[@]})); do
+    w=${WD[k]}
+    case $w in
+      --)
+        k=$((k + 1))
+        break
+        ;;
+      --signal | --kill-after) k=$((k + 1)) ;;
+      --*) ;;
+      -?*)
+        rest=${w#-}
+        while [[ -n $rest ]]; do
+          c=${rest:0:1} rest=${rest:1}
+          if [[ $c == [sk] ]]; then
+            [[ -n $rest ]] || k=$((k + 1))
+            break
+          fi
+        done
+        ;;
+      *) break ;;
+    esac
+    k=$((k + 1))
+  done
+  echo "$k"
+}
+
 # Sets NAME to the command's name and NI to its index in WD, past assignments,
-# reserved words, and wrappers that run the next word as the command.
+# reserved words, and wrappers that run a later word as the command.
 resolve() {
   local i=0 wrapped=0 w
   NAME="" NI=${#WD[@]}
@@ -192,6 +222,10 @@ resolve() {
     w=${WD[i]}
     case $w in
       if | then | elif | else | do | while | until | '!' | time | command | builtin | exec | nohup | sudo | env) wrapped=1 ;;
+      timeout | gtimeout)
+        wrapped=1
+        i=$(timeout_duration "$i")
+        ;;
       -*) ((wrapped)) || break ;;
       *)
         [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || break
