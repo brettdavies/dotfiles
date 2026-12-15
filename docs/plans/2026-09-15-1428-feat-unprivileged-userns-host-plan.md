@@ -81,12 +81,12 @@ persists across reboots with no custom unit, unlike the AppArmor path.
 
 ### Key Decisions
 
-- **Open unprivileged user namespaces host-wide with the sysctl.** (session-settled: user-approved — chosen over leaving
+- **Open unprivileged user namespaces host-wide with the sysctl.** (session-settled: user-approved, chosen over leaving
   the restriction in place, an unconfined-mode AppArmor profile for `systemd-executor`, and per-unit `LogLevelMax=`
   suppression: the restriction already protects nothing for this account while blocking every sandbox that matters, an
   executor profile widens exposure to every unprofiled service without being narrower in practice, and log suppression
   hides the only visible symptom of decorative hardening.) Governs R1, R2, R3, R8, R9, R10, R11, R12.
-- **Claude Code's sandbox is in scope, not a follow-up.** (session-settled: user-approved — chosen over deferring it: it
+- **Claude Code's sandbox is in scope, not a follow-up.** (session-settled: user-approved, chosen over deferring it: it
   is the main practical payoff of opening user namespaces, and the memory note that blocks installing `bubblewrap`
   becomes wrong the moment the sysctl lands.) Governs R13, R14, R15, R16.
 
@@ -264,7 +264,7 @@ persists across reboots with no custom unit, unlike the AppArmor path.
 ### Key Technical Decisions
 
 - KTD1. **Copy-deploy via a new single-concern `scripts/sysctl-deploy.sh`, mirroring `scripts/nas-deploy.sh` and
-  `scripts/sshd-locale-deploy.sh`.** (session-settled: user-approved — chosen over `sudo stow -t /etc` as used by the
+  `scripts/sshd-locale-deploy.sh`.** (session-settled: user-approved, chosen over `sudo stow -t /etc` as used by the
   `ollama` package: root applying a file that lives in a user-writable tree is the wrong shape for a kernel setting,
   `systemd-sysctl` reads drop-ins at sysinit before `$HOME` is guaranteed mounted, and the NAS eng review already
   rejected `stow --target=/` on the same grounds.) Copy is the house rule for `/etc` from here on; `CONCEPTS.md` §

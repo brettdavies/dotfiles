@@ -17,7 +17,7 @@ superseded in practice:
   `solutions-docs`, and the agent-skills repo, which covers the highest-value pull-target the original plan was chasing.
 - Per-repo `CLAUDE.md` / `AGENTS.md` configs are reviewed in-place during normal repo work rather than batch-pulled.
 
-If a remote-sync need re-emerges, this plan is the design starting point — but for now it's parked, not active.
+If a remote-sync need re-emerges, this plan is the design starting point. For now it's parked, not active.
 
 # feat: Sync Claude Code config files from remote servers
 
