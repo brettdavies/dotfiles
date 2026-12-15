@@ -137,3 +137,77 @@ MD
   grep -qF 'short- and' "$BATS_TEST_TMPDIR/once.md"
   diff -u "$BATS_TEST_TMPDIR/once.md" "$BATS_TEST_TMPDIR/twice.md"
 }
+
+# --lines limits wrapping to the blocks that hold a listed line. Lines are
+# 1-based; every other line stays byte for byte.
+write_three_paragraphs() {
+  cat > "$BATS_TEST_TMPDIR/in.md" <<'MD'
+First paragraph wrapped by hand
+and left short of the width.
+
+Second paragraph wrapped by hand
+and also left short of the width.
+
+Third paragraph wrapped by hand
+and again left short of the width.
+MD
+}
+
+@test "md-wrap --lines rewraps only the paragraph holding a listed line" {
+  write_three_paragraphs
+  run python3 -B "$MD_WRAP" -w 120 --lines 5 < "$BATS_TEST_TMPDIR/in.md"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'First paragraph wrapped by hand\nand left short of the width.\n\nSecond paragraph wrapped by hand and also left short of the width.\n\nThird paragraph wrapped by hand\nand again left short of the width.' ]
+}
+
+@test "md-wrap --lines takes a comma list and a repeated option alike" {
+  write_three_paragraphs
+  want=$'First paragraph wrapped by hand and left short of the width.\n\nSecond paragraph wrapped by hand\nand also left short of the width.\n\nThird paragraph wrapped by hand and again left short of the width.'
+  run python3 -B "$MD_WRAP" -w 120 --lines 1-2,7 < "$BATS_TEST_TMPDIR/in.md"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  run python3 -B "$MD_WRAP" -w 120 --lines 1 --lines 8 < "$BATS_TEST_TMPDIR/in.md"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+}
+
+@test "md-wrap --lines expands a listed line to its whole list item and no further" {
+  printf '%s\n' '- first item wrapped by hand' '  and left short of the width' '- second item wrapped by hand' '  and also left short' > "$BATS_TEST_TMPDIR/in.md"
+  run python3 -B "$MD_WRAP" -w 120 --lines 2 < "$BATS_TEST_TMPDIR/in.md"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'- first item wrapped by hand and left short of the width\n- second item wrapped by hand\n  and also left short' ]
+}
+
+@test "md-wrap --lines leaves a hyphen-split line in an unlisted paragraph as written" {
+  printf '%s\n' 'Untouched paragraph ending in language-' 'confusion stays split.' '' 'Listed paragraph wrapped' 'by hand.' > "$BATS_TEST_TMPDIR/in.md"
+  run python3 -B "$MD_WRAP" -w 120 --lines 4 < "$BATS_TEST_TMPDIR/in.md"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Untouched paragraph ending in language-\nconfusion stays split.\n\nListed paragraph wrapped by hand.' ]
+}
+
+@test "md-wrap --lines on a line outside every paragraph changes nothing" {
+  printf '%s\n' '# Heading' '' 'Paragraph wrapped' 'by hand.' > "$BATS_TEST_TMPDIR/in.md"
+  run python3 -B "$MD_WRAP" -w 120 --lines 1-2 < "$BATS_TEST_TMPDIR/in.md"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'# Heading\n\nParagraph wrapped\nby hand.' ]
+}
+
+@test "md-wrap --lines edits a file in place and --check reports only the listed blocks" {
+  write_three_paragraphs
+  run python3 -B "$MD_WRAP" -w 120 --check --lines 3 "$BATS_TEST_TMPDIR/in.md"
+  [ "$status" -eq 0 ]
+  run python3 -B "$MD_WRAP" -w 120 --check --lines 4 "$BATS_TEST_TMPDIR/in.md"
+  [ "$status" -eq 1 ]
+  python3 -B "$MD_WRAP" -w 120 -i --lines 4 "$BATS_TEST_TMPDIR/in.md"
+  [ "$(sed -n 4p "$BATS_TEST_TMPDIR/in.md")" = 'Second paragraph wrapped by hand and also left short of the width.' ]
+  [ "$(wc -l < "$BATS_TEST_TMPDIR/in.md")" -eq 7 ]
+}
+
+@test "md-wrap --lines refuses a range it cannot read" {
+  run python3 -B "$MD_WRAP" -w 120 --lines 1 <<< 'text'
+  [ "$status" -eq 0 ]
+  for spec in 0 5-3 abc 1- -2 '' '1,,2'; do
+    run python3 -B "$MD_WRAP" -w 120 --lines "$spec" <<< 'text'
+    [ "$status" -eq 2 ] || { echo "spec '$spec' exited $status"; return 1; }
+  done
+}
