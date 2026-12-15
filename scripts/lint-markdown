@@ -23,6 +23,10 @@
 # It reads the working tree, as the other gates do, and not the index: the root
 # config is a symlink, whose blob is the link's text.
 #
+# A file whose `filter` attribute is git-crypt is skipped and counted. A checkout
+# that is not unlocked, as in CI, holds its ciphertext, so linting it would pass
+# on an unlocked machine and fail in CI.
+#
 # Exit 0 when everything passes, 1 on any finding, 2 on usage error,
 # 3 when markdownlint-cli2 is not installed.
 
@@ -72,8 +76,29 @@ for f in "${candidates[@]}"; do
   esac
 done
 
+encrypted=0
+if [ "${#targets[@]}" -gt 0 ]; then
+  mapfile -d '' -t attrs < <(printf '%s\0' "${targets[@]}" | git check-attr -z --stdin filter 2>/dev/null || true)
+  if [ "${#attrs[@]}" -ne $((3 * ${#targets[@]})) ]; then
+    echo "lint-markdown: cannot read the git attributes of the paths given; is each one inside the repo?" >&2
+    exit "$EXIT_USAGE"
+  fi
+  kept=()
+  for ((i = 0; i < ${#attrs[@]}; i += 3)); do
+    if [ "${attrs[i + 2]}" = git-crypt ]; then
+      encrypted=$((encrypted + 1))
+    else
+      kept+=("${attrs[i]}")
+    fi
+  done
+  targets=("${kept[@]}")
+fi
+
+skipped=""
+[ "$encrypted" -eq 0 ] || skipped=" ($encrypted git-crypt file(s) skipped)"
+
 if [ "${#targets[@]}" -eq 0 ]; then
-  echo "lint-markdown: 0 markdown file(s) to check"
+  echo "lint-markdown: 0 markdown file(s) to check$skipped"
   exit 0
 fi
 
@@ -105,7 +130,7 @@ rc=0
 (cd "$scratch" && markdownlint-cli2 "${targets[@]/#/:}") >"$scratch/.out" 2>&1 || rc=$?
 
 if [ "$rc" -eq 0 ]; then
-  echo "lint-markdown: ${#targets[@]} file(s) clean"
+  echo "lint-markdown: ${#targets[@]} file(s) clean$skipped"
   exit 0
 fi
 

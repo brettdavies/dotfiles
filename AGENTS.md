@@ -593,10 +593,11 @@ tools, so it is what checks an edit made through Bash. The repo's markdownlint c
 markdownlint-cli2 rewrite every file it reads and report only what it cannot fix, so the script lints copies in a
 scratch tree whose configs have `fix` turned off: it never writes the checkout, and a fixable finding still fails. It
 reads the working tree, as the other gates do, since the index holds the root config as link text. The config's
-`ignores` (`docs/solutions/**`, `CHANGELOG.md`) decide what is skipped. A push that delivers only markdown skips every
-other `pre-push` check and still runs it. CI installs markdownlint-cli2 through
-`.github/actions/setup-markdownlint-cli2`, whose lockfile pins the release and every dependency; bump it with the
-Homebrew formula.
+`ignores` (`docs/solutions/**`, `CHANGELOG.md`) decide what is skipped, and so does the `filter=git-crypt` attribute: CI
+checks out ciphertext for those files while an unlocked machine holds plaintext, so a lint of them would pass on one and
+fail on the other. A push that delivers only markdown skips every other `pre-push` check and still runs it. CI installs
+markdownlint-cli2 through `.github/actions/setup-markdownlint-cli2`, whose lockfile pins the release and every
+dependency; bump it with the Homebrew formula.
 
 **Adding a CI job means adding a step to `pre-push` that calls the same script.** Put the target list and per-tool flags
 in the script, never in a hook or a workflow, so the three cannot drift. `tests/lint-shell.bats`,

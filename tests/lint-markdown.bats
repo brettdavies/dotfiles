@@ -186,3 +186,30 @@ _path_without_markdownlint() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"untracked.md:3:1 error MD004"* ]]
 }
+
+@test "a file the repo encrypts with git-crypt is skipped and counted" {
+  _require_markdownlint
+  _doc ok.md "$CLEAN"
+  _doc secret/notes.md "$SPLIT_ROW"
+  printf 'secret/*.md filter=git-crypt diff=git-crypt\n' >"$ROOT/.gitattributes"
+  git -C "$ROOT" add ok.md secret/notes.md .gitattributes
+  run "$LINT" --all
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"lint-markdown: 1 file(s) clean (1 git-crypt file(s) skipped)"* ]]
+  run "$LINT" secret/notes.md
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"0 markdown file(s) to check (1 git-crypt file(s) skipped)"* ]]
+  : >"$ROOT/.gitattributes"
+  run "$LINT" secret/notes.md
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"secret/notes.md:5:"*"MD056"* ]]
+}
+
+@test "a path outside the repo is an error and never a pass" {
+  _require_markdownlint
+  _doc ok.md "$CLEAN"
+  printf '%s\n' "$FIXABLE" >"$BATS_TEST_TMPDIR/outside.md"
+  run "$LINT" ok.md "$BATS_TEST_TMPDIR/outside.md"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"cannot read the git attributes"* ]]
+}
