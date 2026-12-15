@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Single source of truth for which markdown files get linted and how.
+#
+# Consumed by three callers that must not drift apart:
+#   .github/workflows/shellcheck.yml  --all      (CI)
+#   .githooks/pre-push                --all      (mirrors CI)
+#   .githooks/pre-commit              <file>...  (staged markdown files only)
+#
+# Usage:
+#   scripts/lint-markdown --all        lint every tracked .md file
+#   scripts/lint-markdown FILE...      lint the .md files among FILE...
+#
+# The repo's markdownlint config decides what is ignored (docs/solutions/**,
+# CHANGELOG.md) and which rules apply, so this script holds no list of either.
+#
+# That config sets `fix: true`, which makes markdownlint-cli2 rewrite every file
+# it reads, with or without --fix, and a --config base cannot turn it off because
+# a config on the file's path wins. So the files are linted as copies in a
+# scratch tree that holds every tracked markdownlint config with `fix` turned
+# off: the ignores and any nested config apply as they do in the editor hook, and
+# nothing in the checkout is written.
+#
+# It reads the working tree, as the other gates do, and not the index: the root
+# config is a symlink, whose blob is the link's text.
+#
+# Exit 0 when everything passes, 1 on any finding, 2 on usage error,
+# 3 when markdownlint-cli2 is not installed.
+
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do
+    [ -x "$b" ] && exec "$b" "$0" "$@"
+  done
+  echo "ERROR: needs bash >= 4.4 (running $BASH_VERSION); install it with: brew install bash" >&2
+  exit 1
+fi
+
+set -euo pipefail
+
+EXIT_FINDINGS=1
+EXIT_USAGE=2
+EXIT_DEPENDENCY=3
+
+if [ "$#" -eq 0 ]; then
+  echo "usage: $0 --all | $0 FILE..." >&2
+  exit "$EXIT_USAGE"
+fi
+
+if ! command -v markdownlint-cli2 >/dev/null 2>&1; then
+  echo "lint-markdown: markdownlint-cli2 not installed" >&2
+  echo "               install with: brew install markdownlint-cli2" >&2
+  exit "$EXIT_DEPENDENCY"
+fi
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+if [ "$1" = "--all" ]; then
+  [ "$#" -eq 1 ] || {
+    echo "lint-markdown: --all takes no other arguments" >&2
+    exit "$EXIT_USAGE"
+  }
+  mapfile -d '' -t candidates < <(git ls-files -z -- '*.md')
+else
+  candidates=("$@")
+fi
+
+targets=()
+for f in "${candidates[@]}"; do
+  [ -f "$f" ] || continue
+  case "$f" in
+    *.md) targets+=("$f") ;;
+  esac
+done
+
+if [ "${#targets[@]}" -eq 0 ]; then
+  echo "lint-markdown: 0 markdown file(s) to check"
+  exit 0
+fi
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+# dest <path>: the path's copy in the scratch tree, with its folder made.
+dest() {
+  local dir=${1%/*}
+  [ "$dir" = "$1" ] || [ -d "$scratch/$dir" ] || mkdir -p "$scratch/$dir"
+  printf '%s/%s' "$scratch" "$1"
+}
+
+# Same pattern as the hook library's check_markdown in github-repo-setup's
+# hooks-lib.sh, which covers the YAML and JSON forms of the flag.
+mapfile -d '' -t configs < <(git ls-files -z -- ':(glob)**/.markdownlint*')
+for f in "${configs[@]}"; do
+  sed -E 's/^([[:space:]]*"?fix"?[[:space:]]*:[[:space:]]*)true/\1false/' "$f" >"$(dest "$f")"
+done
+for f in "${targets[@]}"; do
+  cp -- "$f" "$(dest "$f")"
+done
+
+# A leading `:` makes markdownlint-cli2 take the argument as a file path, where
+# it would otherwise read `[`, `{`, or `*` in a name as a glob. Its "Linting: N
+# files" count includes files the config ignores, so a clean run reports this
+# script's own count; its "Finding:" line repeats every path and is dropped.
+rc=0
+(cd "$scratch" && markdownlint-cli2 "${targets[@]/#/:}") >"$scratch/.out" 2>&1 || rc=$?
+
+if [ "$rc" -eq 0 ]; then
+  echo "lint-markdown: ${#targets[@]} file(s) clean"
+  exit 0
+fi
+
+grep -v '^Finding: ' "$scratch/.out" || true
+echo "lint-markdown: fix the findings above; this run changed no file" >&2
+exit "$EXIT_FINDINGS"
