@@ -450,3 +450,69 @@ bats_test_function --description "agent Bash tool shape: local-paths.sh puts ~/.
   -- _assert_local_paths_restores_local_bin bash -c
 bats_test_function --description "agent Bash tool shape: local-paths.sh puts ~/.local/bin back ahead of Homebrew under zsh" \
   -- _assert_local_paths_restores_local_bin zsh -fc
+
+# ---------------------------------------------------------------------------
+# A caller-set OP_SERVICE_ACCOUNT_TOKEN survives startup
+# ---------------------------------------------------------------------------
+#
+# ~/.secrets exports the token unconditionally, so a launcher that hands a
+# headless process a dummy or empty value would get the real one back from the
+# first shell that reads dot-profile. dot-profile keeps a value the caller set,
+# empty included, and loads the file's value only when the caller set none.
+#
+# The sandbox ~/.secrets holds fake values, and the child reports a label, never
+# a value, so a miswired test cannot print a real token.
+
+OP_TOKEN_SHAPES=("zsh -c" "bash -lc" "sh -lc")
+OP_TOKEN_DUMMY=review-sandbox-no-token
+OP_TOKEN_FROM_FILE=fake-token-from-sandbox-secrets
+
+# A child of the shell under test, so a variable the shell did not export reads
+# as unset.
+_write_op_token_reporter() {
+  cat >"$1" <<'REPORTER'
+#!/bin/sh
+if [ -z "${OP_SERVICE_ACCOUNT_TOKEN+x}" ]; then label=unset
+elif [ -z "$OP_SERVICE_ACCOUNT_TOKEN" ]; then label=empty
+elif [ "$OP_SERVICE_ACCOUNT_TOKEN" = "$WANT_DUMMY" ]; then label=dummy
+elif [ "$OP_SERVICE_ACCOUNT_TOKEN" = "$WANT_FROM_FILE" ]; then label=from-file
+else label=other
+fi
+printf '%s %s\n' "$label" "${OP_TEST_OTHER_SECRET:+other-loaded}" >"$MATRIX_OUT"
+REPORTER
+  chmod +x "$1"
+}
+
+# <shell> <flags> <caller's value: dummy, empty, or unset> <label the child sees>
+_assert_op_token_startup() {
+  local shell="$1" flags="$2" given="$3" want="$4" home got
+  local -a caller=()
+  _skip_unless_installed "$shell"
+  home=$(_scratch_home)
+  printf 'export OP_SERVICE_ACCOUNT_TOKEN=%s\nexport OP_TEST_OTHER_SECRET=x\n' "$OP_TOKEN_FROM_FILE" >"$home/.secrets"
+  _write_op_token_reporter "$home/report-op-token"
+  case "$given" in
+    dummy) caller=(OP_SERVICE_ACCOUNT_TOKEN="$OP_TOKEN_DUMMY") ;;
+    empty) caller=(OP_SERVICE_ACCOUNT_TOKEN=) ;;
+  esac
+  _inherited_shape "$home" "$BARE_PATH" "$shell" "$flags" '"$HOME/report-op-token"' \
+    WANT_DUMMY="$OP_TOKEN_DUMMY" WANT_FROM_FILE="$OP_TOKEN_FROM_FILE" "${caller[@]}"
+  got=$(_report_line 1) || return 1
+  [ "$got" = "$want other-loaded" ] || {
+    echo "$shell $flags, caller value $given: the child saw '$got', expected '$want other-loaded'"
+    false
+  }
+}
+
+for _shape in "${OP_TOKEN_SHAPES[@]}"; do
+  # shellcheck disable=SC2086
+  bats_test_function --description "$_shape keeps a dummy OP_SERVICE_ACCOUNT_TOKEN the caller set" \
+    -- _assert_op_token_startup $_shape dummy dummy
+  # shellcheck disable=SC2086
+  bats_test_function --description "$_shape keeps an empty OP_SERVICE_ACCOUNT_TOKEN the caller set" \
+    -- _assert_op_token_startup $_shape empty empty
+  # shellcheck disable=SC2086
+  bats_test_function --description "$_shape loads OP_SERVICE_ACCOUNT_TOKEN from ~/.secrets when the caller set none" \
+    -- _assert_op_token_startup $_shape unset from-file
+done
+unset _shape
