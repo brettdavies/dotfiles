@@ -27,8 +27,9 @@
 # that is not unlocked, as in CI, holds its ciphertext, so linting it would pass
 # on an unlocked machine and fail in CI.
 #
-# Exit 0 when everything passes, 1 on any finding, 2 on a usage error or a path or
-# work tree git cannot read, 3 when markdownlint-cli2 is not installed.
+# Exit 0 when everything passes, 1 on any finding, 2 on a usage error, a path outside
+# the repo, or a work tree or file list git cannot read, 3 when markdownlint-cli2 is
+# not installed.
 
 if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
   for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do
@@ -55,8 +56,8 @@ if ! command -v markdownlint-cli2 >/dev/null 2>&1; then
   exit "$EXIT_DEPENDENCY"
 fi
 
-CALLER_DIR=$PWD
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CALLER_DIR=$(pwd -P)
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$REPO_ROOT"
 
 git rev-parse --git-dir >/dev/null 2>&1 || {
@@ -64,23 +65,39 @@ git rev-parse --git-dir >/dev/null 2>&1 || {
   exit "$EXIT_USAGE"
 }
 
+# tracked <array> <pathspec>...: fills the array from git ls-files. mapfile reads
+# a process substitution, whose exit status `set -e` never sees, so the status is
+# waited for: a failed listing must not pass as an empty one.
+tracked() {
+  mapfile -d '' -t "$1" < <(git ls-files -z -- "${@:2}")
+  wait $! || {
+    echo "lint-markdown: git ls-files failed; no file was checked" >&2
+    exit "$EXIT_USAGE"
+  }
+}
+
 if [ "$1" = "--all" ]; then
   [ "$#" -eq 1 ] || {
     echo "lint-markdown: --all takes no other arguments" >&2
     exit "$EXIT_USAGE"
   }
-  mapfile -d '' -t candidates < <(git ls-files -z -- '*.md')
+  tracked candidates '*.md'
 else
-  # An argument names a path from the caller's directory. Made relative to the
-  # repo root, it lands in the scratch tree: markdownlint-cli2 would otherwise
-  # read an absolute path in place under the checkout's own `fix: true` config
-  # and rewrite the file.
+  # An argument names a path from the caller's directory. Its folder is resolved
+  # physically, so a symlinked spelling of the repo root matches REPO_ROOT, and
+  # the path is made relative to it. A relative path lands in the scratch tree;
+  # an absolute one would be read in place by markdownlint-cli2 under the
+  # checkout's own `fix: true` config, and the file rewritten.
   candidates=()
   for f in "$@"; do
     case $f in
       /*) ;;
       *) f=$CALLER_DIR/$f ;;
     esac
+    dir=${f%/*}
+    if [ -d "$dir" ]; then
+      f=$(cd "$dir" && pwd -P)/${f##*/}
+    fi
     candidates+=("${f#"$REPO_ROOT"/}")
   done
 fi
@@ -89,6 +106,10 @@ targets=()
 for f in "${candidates[@]}"; do
   [ -f "$f" ] || continue
   case "$f" in
+    /*)
+      echo "lint-markdown: $f is outside $REPO_ROOT; no file was checked" >&2
+      exit "$EXIT_USAGE"
+      ;;
     *.md) targets+=("$f") ;;
   esac
 done
@@ -129,10 +150,11 @@ dest() {
   printf '%s/%s' "$scratch" "$1"
 }
 
+configs=()
+tracked configs ':(glob)**/.markdownlint*'
 # The pattern matches the flag in both its YAML (`fix: true`) and JSON
 # (`"fix": true`) spellings when it starts its line, so a nested config in either
 # format is covered.
-mapfile -d '' -t configs < <(git ls-files -z -- ':(glob)**/.markdownlint*')
 for f in "${configs[@]}"; do
   sed -E 's/^([[:space:]]*"?fix"?[[:space:]]*:[[:space:]]*)true/\1false/' "$f" >"$(dest "$f")"
 done

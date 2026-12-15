@@ -225,7 +225,7 @@ _path_without_markdownlint() {
   printf '%s\n' "$FIXABLE" >"$BATS_TEST_TMPDIR/outside.md"
   run "$LINT" ok.md "$BATS_TEST_TMPDIR/outside.md"
   [ "$status" -eq 2 ]
-  [[ "$output" == *"cannot read the git attributes"* ]]
+  [[ "$output" == *"outside"* ]]
 }
 
 @test "an absolute path into the repo is linted as its copy and the file is not rewritten" {
@@ -256,4 +256,31 @@ _path_without_markdownlint() {
   run "$BATS_TEST_TMPDIR/norepo/scripts/lint-markdown" --all
   [ "$status" -eq 2 ]
   [[ "$output" == *"git cannot read the work tree"* ]]
+}
+
+@test "a symlinked spelling of the repo is linted as its copy and the file is not rewritten" {
+  _require_markdownlint
+  _doc sub/bad.md "$FIXABLE"
+  cp "$ROOT/sub/bad.md" "$BATS_TEST_TMPDIR/before.md"
+  ln -s "$ROOT" "$BATS_TEST_TMPDIR/link"
+  run "$LINT" "$BATS_TEST_TMPDIR/link/sub/bad.md"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sub/bad.md:3:1 error MD004"* ]]
+  cmp "$ROOT/sub/bad.md" "$BATS_TEST_TMPDIR/before.md"
+  run "$BATS_TEST_TMPDIR/link/scripts/lint-markdown" "$ROOT/sub/bad.md"
+  [ "$status" -eq 1 ]
+  cmp "$ROOT/sub/bad.md" "$BATS_TEST_TMPDIR/before.md"
+  cd "$BATS_TEST_TMPDIR/link/sub"
+  run "$LINT" bad.md
+  [ "$status" -eq 1 ]
+  cmp "$ROOT/sub/bad.md" "$BATS_TEST_TMPDIR/before.md"
+}
+
+@test "--all exits 2 when git cannot list the files, and never passes on an empty list" {
+  _require_markdownlint
+  _doc ok.md "$CLEAN"
+  printf 'not an index\n' >"$ROOT/.git/index"
+  run "$LINT" --all
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"git ls-files failed"* ]]
 }
