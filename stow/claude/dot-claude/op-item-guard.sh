@@ -155,7 +155,7 @@ text="$GUARD denied [$CODE]: $why. The ask rule matches the first words of a com
 offending: $offending
 next_step [rerun-as-plain-op]: run it as a command of its own that opens with \`op item\`, with none of ; & | \$ \` ( ) < > or a newline anywhere in it; put --account and --vault after the verb:
   op item get <item> --vault <vault> --format json
-A plain call asks the user first, and an agent slot denies every ask. When a 1password skill script fits (get_item.sh, list_items.sh, read_field.sh, create_item.sh, edit_item.sh under ~/.claude/skills/1password/scripts/), run that instead: a call to it that holds no \`op item\` text is not denied here and runs without an ask.
+A plain call asks the user first, and an agent slot denies every ask. When a 1password skill script fits (get_item.sh or list_items.sh under ~/.claude/skills/1password/scripts/), run that instead: a call to it that holds no \`op item\` text is not denied here and runs without an ask.
 Text that only mentions op item (an rg pattern, an echo, a commit message) is denied too; a wrong deny costs one rewrite of the search, so keep the two words apart in it, such as op.item in an rg pattern.
 docs: $DOCS"
 
