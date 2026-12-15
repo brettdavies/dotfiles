@@ -356,5 +356,78 @@ class WikilinkTest(unittest.TestCase):
                 first = mod.wrap_markdown(src, width)
                 self.assertEqual(first, mod.wrap_markdown(first, width), msg=f"{name} width {width} not idempotent")
 
+RANGED = """\
+# Heading
+
+First paragraph wrapped by hand
+and left short of the width.
+
+- item one wrapped by hand
+  and left short
+- item two wrapped by hand
+  and left short
+
+Last paragraph wrapped by hand
+and left short of the width.
+"""
+
+
+class RangedWrapTest(unittest.TestCase):
+    def test_no_ranges_wraps_every_block(self):
+        self.assertEqual(mod.wrap_markdown(RANGED, 120), mod.wrap_markdown(RANGED, 120, None))
+        self.assertNotEqual(RANGED, mod.wrap_markdown(RANGED, 120))
+
+    def test_a_range_on_one_line_rewraps_its_whole_block_only(self):
+        out = mod.wrap_markdown(RANGED, 120, [(4, 4)])
+        want = RANGED.replace(
+            "First paragraph wrapped by hand\nand left short of the width.",
+            "First paragraph wrapped by hand and left short of the width.",
+        )
+        self.assertEqual(want, out)
+
+    def test_a_range_reaches_the_list_item_not_its_siblings(self):
+        out = mod.wrap_markdown(RANGED, 120, [(8, 8)])
+        want = RANGED.replace("- item two wrapped by hand\n  and left short", "- item two wrapped by hand and left short")
+        self.assertEqual(want, out)
+
+    def test_a_range_spanning_blocks_rewraps_each_and_spares_the_rest(self):
+        out = mod.wrap_markdown(RANGED, 120, [(7, 11)])
+        want = mod.wrap_markdown(RANGED, 120).replace(
+            "First paragraph wrapped by hand and left short of the width.",
+            "First paragraph wrapped by hand\nand left short of the width.",
+        )
+        self.assertEqual(want, out)
+
+    def test_ranges_off_every_block_leave_the_text_unchanged(self):
+        for ranges in ([(1, 2)], [(5, 5)], [(10, 10)], [(40, 50)]):
+            self.assertEqual(RANGED, mod.wrap_markdown(RANGED, 120, ranges), msg=str(ranges))
+
+    def test_untouched_blocks_keep_a_line_that_ends_in_a_hyphen(self):
+        src = "Untouched paragraph ending in language-\nconfusion stays split.\n\nListed one\nwrapped by hand.\n"
+        out = mod.wrap_markdown(src, 120, [(4, 4)])
+        self.assertEqual(
+            "Untouched paragraph ending in language-\nconfusion stays split.\n\nListed one wrapped by hand.\n",
+            out,
+        )
+
+    def test_a_canonical_block_stays_verbatim_inside_a_range(self):
+        src = (
+            "<!-- canonical:begin demo -->\n"
+            "Block line one\nblock line two stays split.\n"
+            "<!-- canonical:end demo -->\n"
+            "\n"
+            "Outside line one\noutside line two joins.\n"
+        )
+        out = mod.wrap_markdown(src, 120, [(1, 7)])
+        self.assertEqual(
+            src.replace("Outside line one\noutside line two joins.", "Outside line one outside line two joins."),
+            out,
+        )
+
+    def test_a_ranged_wrap_is_idempotent(self):
+        once = mod.wrap_markdown(RANGED, 120, [(4, 4), (8, 8)])
+        self.assertEqual(once, mod.wrap_markdown(once, 120, [(4, 4), (8, 8)]))
+
+
 if __name__ == "__main__":
     unittest.main()
