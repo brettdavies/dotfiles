@@ -439,6 +439,30 @@ perf_ran() { grep -qx 'run-tests --perf-only' "$FIX/calls"; }
   grep -qx 'lint-markdown --all' "$FIX/calls"
 }
 
+# path_without_markdownlint <path>: the directories of <path> that hold no markdownlint-cli2.
+path_without_markdownlint() {
+  local dir out=''
+  while IFS= read -r dir; do
+    [ -x "$dir/markdownlint-cli2" ] || out+="${out:+:}$dir"
+  done < <(tr ':' '\n' <<<"$1")
+  printf '%s' "$out"
+}
+
+@test "hook: a markdown-only push without markdownlint-cli2 runs nothing and does not say all checks passed" {
+  install_hook_with_stubs
+  new=$(commit_file README.md 'hello')
+  local bin="$BATS_TEST_TMPDIR/bin-without-markdownlint"
+  mkdir -p "$bin"
+  cp "$STUB_BIN"/* "$bin"/
+  rm "$bin/markdownlint-cli2"
+  run env PATH="$bin:$(path_without_markdownlint "$PATH")" bash -c 'cd "$1"; url=$2; shift 2; printf "%s\n" "$@" | .githooks/pre-push origin "$url"' _ "$WORK" "$FIX/origin.git" "refs/heads/dev $new refs/heads/dev $DEV_SHA"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"markdownlint (install via"* ]]
+  [[ "$output" != *"All checks passed"* ]]
+  [ ! -e "$FIX/ran-lint-shell" ]
+  [ ! -e "$FIX/calls" ] || ! grep -q '^lint-markdown' "$FIX/calls"
+}
+
 @test "hook: a failing markdown lint fails a push of markdown alone" {
   install_hook_with_stubs
   replace_gate lint-markdown $'#!/bin/sh\nexit 1\n'

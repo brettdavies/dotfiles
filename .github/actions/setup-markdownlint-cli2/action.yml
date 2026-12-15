@@ -44,4 +44,5 @@ runs:
           exit 1
         }
         echo "$bin" >>"$GITHUB_PATH"
-        "$bin/markdownlint-cli2" --version
+        pkg="$HOME/.cache/markdownlint-cli2/node_modules/markdownlint-cli2/package.json"
+        echo "markdownlint-cli2 $(node -p 'require(process.argv[1]).version' "$pkg")"

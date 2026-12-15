@@ -157,6 +157,10 @@ if command -v markdownlint-cli2 >/dev/null 2>&1; then
   gate_collect markdownlint "markdownlint" "lint-markdown --all"
 else
   gate_skip "markdownlint (install via \`brew install markdownlint-cli2\`)"
+  if [ "$code_gates" -eq 0 ]; then
+    chain_lfs "$@"
+    exit 0
+  fi
 fi
 
 gate_done "All checks passed."
