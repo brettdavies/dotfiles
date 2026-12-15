@@ -16,13 +16,8 @@
     "allow": [
       "Bash(./.githooks/pre-push)",
       "Bash(actionlint *)",
-      "Bash(agent-slot adopt *)",
-      "Bash(agent-slot check *)",
-      "Bash(agent-slot doctor *)",
-      "Bash(agent-slot list *)",
-      "Bash(agent-slot repos *)",
-      "Bash(agent-slot schema *)",
-      "Bash(agent-slot whoami *)",
+      "Bash(agent-slot *)",
+      "Bash(agent-slot-rex *)",
       "Bash(alias:*)",
       "Bash(anc:*)",
       "Bash(ast-grep:*)",
@@ -354,12 +349,6 @@
       "Skill(security-review)"
     ],
     "ask": [
-      "Bash(agent-slot finish *)",
-      "Bash(agent-slot grant-scope *)",
-      "Bash(agent-slot reopen *)",
-      "Bash(agent-slot sweep *)",
-      "Bash(agent-slot-rex finish *)",
-      "Bash(agent-slot-rex sweep *)",
       "Bash(apt:*)",
       "Bash(docker:*)",
       "Bash(gh pr close *)",
