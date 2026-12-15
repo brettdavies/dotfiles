@@ -532,15 +532,16 @@ three gates call:
 | actionlint | `scripts/lint-workflows`    | `.github/workflows/shellcheck.yml` | `--all`     | staged workflow files |
 | Bats       | `scripts/run-tests`         | `.github/workflows/bats.yml`       | `--no-perf` | affected suites       |
 | Core env   | `scripts/core-env-guard.sh` | `.github/workflows/shellcheck.yml` | sweep       | staged test files     |
+| Markdown   | `scripts/lint-markdown`     | `.github/workflows/shellcheck.yml` | `--all`     | staged markdown files |
 
-actionlint and the core-env guard share the ShellCheck job rather than getting their own. The job id `shellcheck` is a
-required status check in both rulesets under `.github/rulesets/`, so a separate job would need a new required context
-registered before it could block anything. It also runs after ShellCheck is on PATH deliberately: actionlint delegates
-`run:` bodies to shellcheck, and without it those checks are skipped silently rather than failing. The core-env guard
-fails a test that resets `HOME`, `TMPDIR`, an `XDG_*` directory, a tool home, or the whole value of `PATH`;
-`scripts/core-env-allowlist.tsv` holds each exception with its reason, and a sweep fails on an entry that matches
-nothing. The script is a verbatim copy of the github-repo-setup skill's `templates/core-env-guard.sh`, whose own suite
-covers it. `scripts/lint-workflows` also runs `scripts/check-workflow-concurrency.sh`, a verbatim copy of the same
+actionlint, the core-env guard, and the markdown lint share the ShellCheck job rather than getting their own. The job id
+`shellcheck` is a required status check in both rulesets under `.github/rulesets/`, so a separate job would need a new
+required context registered before it could block anything. It also runs after ShellCheck is on PATH deliberately:
+actionlint delegates `run:` bodies to shellcheck, and without it those checks are skipped silently rather than failing.
+The core-env guard fails a test that resets `HOME`, `TMPDIR`, an `XDG_*` directory, a tool home, or the whole value of
+`PATH`; `scripts/core-env-allowlist.tsv` holds each exception with its reason, and a sweep fails on an entry that
+matches nothing. The script is a verbatim copy of the github-repo-setup skill's `templates/core-env-guard.sh`, whose own
+suite covers it. `scripts/lint-workflows` also runs `scripts/check-workflow-concurrency.sh`, a verbatim copy of the same
 skill's `templates/check-workflow-concurrency.sh`, whenever a workflow is in scope. It fails a `concurrency.group` that
 starts with an expression rather than a literal token naming its workflow: inside a called workflow `github.workflow` is
 the caller's name, so an unprefixed group collides with the caller's own and cancels it.
@@ -587,9 +588,19 @@ staged path no suite names runs no bats there, and `pre-push` still runs every s
 `pre-commit` (protected branch, signing) have no CI equivalent because they govern how a commit is made rather than what
 is in it.
 
+`scripts/lint-markdown` is the one gate that reads markdown, and the markdown hooks run only on Claude Code's file-edit
+tools, so it is what checks an edit made through Bash. The repo's markdownlint config sets `fix: true`, which makes
+markdownlint-cli2 rewrite every file it reads and report only what it cannot fix, so the script lints copies in a
+scratch tree whose configs have `fix` turned off: it never writes the checkout, and a fixable finding still fails. It
+reads the working tree, as the other gates do, since the index holds the root config as link text. The config's
+`ignores` (`docs/solutions/**`, `CHANGELOG.md`) decide what is skipped. A push that delivers only markdown skips every
+other `pre-push` check and still runs it. CI installs markdownlint-cli2 through
+`.github/actions/setup-markdownlint-cli2`, whose lockfile pins the release and every dependency; bump it with the
+Homebrew formula.
+
 **Adding a CI job means adding a step to `pre-push` that calls the same script.** Put the target list and per-tool flags
 in the script, never in a hook or a workflow, so the three cannot drift. `tests/lint-shell.bats`,
-`tests/run-tests.bats`, and `tests/lint-workflows.bats` cover the dispatchers themselves.
+`tests/run-tests.bats`, `tests/lint-workflows.bats`, and `tests/lint-markdown.bats` cover the dispatchers themselves.
 
 A missing tool skips its step with an install hint instead of failing, so a machine without the full toolchain can still
 commit and push; CI stays the backstop. `.githooks/lib/report.sh` holds the shared pass/skip/fail output helpers.

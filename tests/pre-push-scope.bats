@@ -37,13 +37,13 @@ setup_file() {
   # stream; a perf-skip file in $STUB_FIX makes every test in it skip.
   GATE_STUBS="$BATS_FILE_TMPDIR/gate-stubs" STUB_BIN="$BATS_FILE_TMPDIR/bin"
   mkdir -p "$GATE_STUBS" "$STUB_BIN"
-  for s in lint-shell lint-workflows run-tests core-env-guard.sh; do
+  for s in lint-shell lint-workflows lint-markdown run-tests core-env-guard.sh; do
     # shellcheck disable=SC2016 # expanded by the stub, from the test's STUB_FIX
     printf '#!/bin/sh\ntouch "$STUB_FIX/ran-%s"\nprintf "%%s %%s\\n" "%s" "$*" >>"$STUB_FIX/calls"\n' "$s" "$s" >"$GATE_STUBS/$s"
     # shellcheck disable=SC2016
     printf 'case "$*" in --perf-only) if [ -e "$STUB_FIX/perf-skip" ]; then echo "ok 1 probe # skip not deployed"; else echo "ok 1 probe"; fi ;; esac\n' >>"$GATE_STUBS/$s"
   done
-  for t in shellcheck actionlint bats git-lfs; do printf '#!/bin/sh\nexit 0\n' >"$STUB_BIN/$t"; done
+  for t in shellcheck actionlint markdownlint-cli2 bats git-lfs; do printf '#!/bin/sh\nexit 0\n' >"$STUB_BIN/$t"; done
   chmod 555 "$GATE_STUBS"/* "$STUB_BIN"/*
   export DEV_SHA GATE_STUBS STUB_BIN
 }
@@ -427,12 +427,15 @@ perf_ran() { grep -qx 'run-tests --perf-only' "$FIX/calls"; }
   run ! gate_ran
 }
 
-@test "hook: a markdown-only push skips the gate" {
+@test "hook: a markdown-only push skips every check but the markdown lint" {
   install_hook_with_stubs
   new=$(commit_file README.md 'hello')
   hook "refs/heads/dev $new refs/heads/dev $DEV_SHA"
   [ "$status" -eq 0 ]
   run ! gate_ran
+  [ ! -e "$FIX/ran-lint-workflows" ]
+  [ ! -e "$FIX/ran-core-env-guard.sh" ]
+  grep -qx 'lint-markdown --all' "$FIX/calls"
 }
 
 @test "hook: a ref list larger than the pipe buffer still exits clean" {
@@ -458,6 +461,14 @@ perf_ran() { grep -qx 'run-tests --perf-only' "$FIX/calls"; }
   hook "refs/heads/dev $new refs/heads/dev $DEV_SHA"
   [ "$status" -eq 0 ]
   gate_ran
+}
+
+@test "hook: a shell change runs the markdown lint as well" {
+  install_hook_with_stubs
+  new=$(commit_file b.sh 'echo b')
+  hook "refs/heads/dev $new refs/heads/dev $DEV_SHA"
+  [ "$status" -eq 0 ]
+  grep -qx 'lint-markdown --all' "$FIX/calls"
 }
 
 @test "hook: an unknown scope runs the gate" {

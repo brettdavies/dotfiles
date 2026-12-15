@@ -12,6 +12,7 @@
 #                            CI skips every perf test, so a push runs the suite
 #                            only when it changes a file shell startup reads
 #   4. core-env-guard.sh     .github/workflows/shellcheck.yml (same job)
+#   5. lint-markdown --all   .github/workflows/shellcheck.yml (same job)
 #
 # Each command owns its own target list, and .githooks/pre-commit calls the
 # same scripts over staged paths through the same shared scheduler, so
@@ -57,10 +58,12 @@ chain_lfs() {
   fi
 }
 
-# The gate has nothing to read when the push delivers nothing, and nothing to
-# read when it delivers only files no check looks at. A scope that cannot be
-# resolved runs everything: a mirror errs toward running.
+# The gate has nothing to read when the push delivers nothing. A push that
+# delivers only markdown skips every check but the markdown lint, the one check
+# that reads it. A scope that cannot be resolved runs everything: a mirror errs
+# toward running.
 scope_known=0
+code_gates=1
 if delivered=$(push_delivered_files <<<"$PUSH_REFS"); then
   scope_known=1
   if [ -z "$delivered" ]; then
@@ -69,13 +72,14 @@ if delivered=$(push_delivered_files <<<"$PUSH_REFS"); then
     exit 0
   fi
   if ! push_files_gate_relevant <<<"$delivered"; then
-    gate_skip "markdown-only push, skipping shellcheck + bats"
-    chain_lfs "$@"
-    exit 0
+    code_gates=0
   fi
 fi
 
 gate_header "Running local CI checks..."
+if [ "$code_gates" -eq 0 ]; then
+  gate_skip "markdown-only push, skipping shellcheck, actionlint, bats, and core-env"
+fi
 
 # The perf suite asserts on shell-startup wall-clock, so it runs alone before
 # anything else touches the machine. Overlapping it with the lint gates fails
@@ -83,7 +87,9 @@ gate_header "Running local CI checks..."
 # shells read from this checkout, so a push that changes none of them leaves it
 # nothing to measure; an unknown scope runs it.
 run_perf=1
-if [ "$scope_known" -eq 1 ]; then
+if [ "$code_gates" -eq 0 ]; then
+  run_perf=0
+elif [ "$scope_known" -eq 1 ]; then
   if startup_hit=$(paths_read_by_shell_startup <<<"$delivered"); then
     gate_note "shell-startup timing: $startup_hit is on SHELL_STARTUP_PATHS"
   else
@@ -110,34 +116,48 @@ gate_begin
 #    blocks, which is a read-only dependency and safe to overlap.
 # 3. Bats — .github/workflows/bats.yml, perf suite already done above.
 # 4. Core env guard — same CI job as ShellCheck; reads the test files only.
-if command -v shellcheck >/dev/null 2>&1; then
-  gate_spawn shellcheck ./scripts/lint-shell --all
+# 5. markdownlint: same CI job as ShellCheck. The script lints copies, so no
+#    tracked file is rewritten.
+if [ "$code_gates" -eq 1 ]; then
+  if command -v shellcheck >/dev/null 2>&1; then
+    gate_spawn shellcheck ./scripts/lint-shell --all
+  fi
+  if command -v actionlint >/dev/null 2>&1; then
+    gate_spawn actionlint ./scripts/lint-workflows --all
+  fi
+  if command -v bats >/dev/null 2>&1; then
+    gate_spawn bats ./scripts/run-tests --no-perf
+  fi
+  gate_spawn core-env ./scripts/core-env-guard.sh
 fi
-if command -v actionlint >/dev/null 2>&1; then
-  gate_spawn actionlint ./scripts/lint-workflows --all
+if command -v markdownlint-cli2 >/dev/null 2>&1; then
+  gate_spawn markdownlint ./scripts/lint-markdown --all
 fi
-if command -v bats >/dev/null 2>&1; then
-  gate_spawn bats ./scripts/run-tests --no-perf
-fi
-gate_spawn core-env ./scripts/core-env-guard.sh
 wait
 
-if command -v shellcheck >/dev/null 2>&1; then
-  gate_collect shellcheck "shellcheck" "lint-shell --all"
-else
-  gate_skip "shellcheck (install via \`brew install shellcheck\`)"
+if [ "$code_gates" -eq 1 ]; then
+  if command -v shellcheck >/dev/null 2>&1; then
+    gate_collect shellcheck "shellcheck" "lint-shell --all"
+  else
+    gate_skip "shellcheck (install via \`brew install shellcheck\`)"
+  fi
+  if command -v actionlint >/dev/null 2>&1; then
+    gate_collect actionlint "actionlint" "lint-workflows --all"
+  else
+    gate_skip "actionlint (install via \`brew install actionlint\`)"
+  fi
+  if command -v bats >/dev/null 2>&1; then
+    gate_collect bats "bats" "run-tests --no-perf"
+  else
+    gate_skip "bats (install via \`brew install bats-core\`)"
+  fi
+  gate_collect core-env "core-env guard" "core-env-guard.sh"
 fi
-if command -v actionlint >/dev/null 2>&1; then
-  gate_collect actionlint "actionlint" "lint-workflows --all"
+if command -v markdownlint-cli2 >/dev/null 2>&1; then
+  gate_collect markdownlint "markdownlint" "lint-markdown --all"
 else
-  gate_skip "actionlint (install via \`brew install actionlint\`)"
+  gate_skip "markdownlint (install via \`brew install markdownlint-cli2\`)"
 fi
-if command -v bats >/dev/null 2>&1; then
-  gate_collect bats "bats" "run-tests --no-perf"
-else
-  gate_skip "bats (install via \`brew install bats-core\`)"
-fi
-gate_collect core-env "core-env guard" "core-env-guard.sh"
 
 gate_done "All checks passed."
 

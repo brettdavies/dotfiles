@@ -1,0 +1,47 @@
+name: Setup markdownlint-cli2
+description: Install the pinned markdownlint-cli2, so CI and the local gates judge the same file the same way.
+
+# Same reasoning as .github/actions/setup-shellcheck: a version that drifts
+# between CI and the developer machine means a file passes the local gate and
+# fails here, or the reverse. markdownlint gains and changes rules between
+# releases, so the skew shows up as findings that exist on one side only.
+#
+# The release has no standalone binary, so it comes from npm. package.json names
+# the one version and package-lock.json pins every dependency of it by integrity
+# hash, so `npm ci` installs exactly what the lockfile holds and runs no install
+# script. The runner image's Node (22 or newer) meets the release's engine range.
+#
+# Not cached: `npm ci` of the 88 locked packages took 0.9-4.5 s, while restoring
+# the same 2.9 MB tree from the Actions cache took 0.5-2.4 s, and the first run
+# of the tool after a restore took up to 4.6 s on slower runners. Warm and cold
+# runs overlap, so a cache saves nothing a run can count on.
+#
+# Keep the version in package.json in step with the Homebrew formula; bumping is a
+# reviewed change that regenerates the lockfile with
+# `npm install --package-lock-only --ignore-scripts`.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned packages
+      shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        dest="$HOME/.cache/markdownlint-cli2"
+        mkdir -p "$dest"
+        cp "$ACTION_DIR/package.json" "$ACTION_DIR/package-lock.json" "$dest/"
+        npm ci --prefix "$dest" --ignore-scripts --no-audit --no-fund
+
+    - name: Put markdownlint-cli2 on PATH
+      shell: bash
+      run: |
+        set -euo pipefail
+        bin="$HOME/.cache/markdownlint-cli2/node_modules/.bin"
+        [ -x "$bin/markdownlint-cli2" ] || {
+          echo "setup-markdownlint-cli2: $bin/markdownlint-cli2 missing after install" >&2
+          exit 1
+        }
+        echo "$bin" >>"$GITHUB_PATH"
+        "$bin/markdownlint-cli2" --version
