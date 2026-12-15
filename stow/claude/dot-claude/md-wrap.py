@@ -8,6 +8,10 @@ preserving:
 - Tables, headings, blockquotes
 - HTML blocks, horizontal rules
 - Blank lines (paragraph boundaries)
+- Canonical blocks, every line from `<!-- canonical:begin NAME -->` through
+  `<!-- canonical:end NAME -->`: other repos copy them byte for byte and check
+  them for drift. A begin marker with no matching end marker passes the rest
+  of the file through unchanged, as an unclosed code fence does
 - Inline code spans, kept whole on one line with their bytes unchanged; a
   line break already inside a span joins as the one space CommonMark renders
 """
@@ -28,6 +32,7 @@ COMMENT_RE = re.compile(r"^\s*<!--")
 FENCE_OPEN_RE = re.compile(r"^(\s*)(```+|~~~+)")
 LINK_DEF_RE = re.compile(r"^\[.+\]:\s")
 HYPHEN_END_RE = re.compile(r"\w-$")
+CANONICAL_BEGIN_RE = re.compile(r"^\s*<!--\s*canonical:begin\s+(\S+)\s*-->\s*$")
 
 
 def list_indent(line: str) -> str | None:
@@ -75,8 +80,9 @@ def wrap_markdown(content: str, width: int = 120) -> str:
     out: list[str] = []
     buf: list[str] = []
     buf_indent = ""  # continuation indent for current buffer
-    state = "normal"  # normal | frontmatter | code
+    state = "normal"  # normal | frontmatter | code | canonical
     fence_re: re.Pattern | None = None
+    canonical_end_re: re.Pattern | None = None
     at_start = True
 
     def drain():
@@ -96,6 +102,14 @@ def wrap_markdown(content: str, width: int = 120) -> str:
                 at_start = False
             continue
 
+        # --- canonical block ---
+        if state == "canonical":
+            out.append(line)
+            if canonical_end_re and canonical_end_re.match(line):
+                state = "normal"
+                canonical_end_re = None
+            continue
+
         # --- fenced code block ---
         if state == "code":
             out.append(line)
@@ -112,6 +126,17 @@ def wrap_markdown(content: str, width: int = 120) -> str:
             continue
 
         at_start = False
+
+        # canonical block opener
+        m = CANONICAL_BEGIN_RE.match(line)
+        if m:
+            drain()
+            state = "canonical"
+            canonical_end_re = re.compile(
+                rf"^\s*<!--\s*canonical:end\s+{re.escape(m.group(1))}\s*-->\s*$"
+            )
+            out.append(line)
+            continue
 
         # code fence opener
         m = FENCE_OPEN_RE.match(line)
