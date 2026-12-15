@@ -277,10 +277,11 @@ REPO="$BATS_TEST_DIRNAME/.."
 }
 
 # Left unset, Claude Code tells every session to end commits with a Co-Authored-By trailer and PR bodies with a
-# "Generated with Claude Code" line; empty strings switch both off at the source.
+# "Generated with Claude Code" line; empty strings switch both off at the source. In cloud and Remote Control sessions
+# it also asks for a Claude-Session trailer and a session link, which only sessionUrl false switches off.
 @test "Claude Code adds no attribution to commits or pull requests" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -e '.attribution == {"commit": "", "pr": ""}' "$SETTINGS"
+  run jaq -e '.attribution == {"commit": "", "pr": "", "sessionUrl": false}' "$SETTINGS"
   [ "$status" -eq 0 ]
 }
 

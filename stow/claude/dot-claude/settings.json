@@ -3,7 +3,8 @@
   "autoCompactWindow": 400000,
   "attribution": {
     "commit": "",
-    "pr": ""
+    "pr": "",
+    "sessionUrl": false
   },
   "skillListingBudgetFraction": 0.03,
   "env": {
