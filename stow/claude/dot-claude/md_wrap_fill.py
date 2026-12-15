@@ -33,6 +33,10 @@ LINE_START_HAZARD_RE = re.compile(
     re.VERBOSE,
 )
 
+# A wrapped line ending in a token like this reads back as a hyphenated word
+# split across lines, and md-wrap joins the two halves with no space.
+LINE_END_HYPHEN_RE = re.compile(r"\w-$")
+
 # Each rebind pass glues one token pair, so the token count strictly decreases
 # and a paragraph converges well inside this bound.
 _MAX_REBIND_PASSES = 64
@@ -63,12 +67,16 @@ def _fill_unpromoted(
         # single spaces, so its output words map one-to-one onto `text` words.
         promoted_at: int | None = None
         consumed = 0
-        for i, line in enumerate(wrapped.split("\n")):
+        wrapped_lines = wrapped.split("\n")
+        for i, line in enumerate(wrapped_lines):
             stripped = line.strip()
             if i and LINE_START_HAZARD_RE.match(stripped):
                 promoted_at = consumed
                 break
             consumed += len(stripped.split())
+            if i < len(wrapped_lines) - 1 and LINE_END_HYPHEN_RE.search(stripped):
+                promoted_at = consumed
+                break
 
         words = text.split(" ")
         if not promoted_at or promoted_at >= len(words):
