@@ -105,6 +105,8 @@ line_count() {
 BAD=$'Untouched paragraph that someone wrapped by hand\nwell short of the width, so a greedy fill\nwould join it into one line.'
 BAD_JOINED='Untouched paragraph that someone wrapped by hand well short of the width, so a greedy fill would join it into one line.'
 PHRASE='is a replacement phrase long enough to push the paragraph holding it past the width of one hundred and twenty'
+ALPHA="Alpha $PHRASE here."
+BETA="Beta $PHRASE too, in the second block."
 
 # doc_setup BODY...: README.md holding each BODY as a paragraph under a heading,
 # and a markdownlint stub so the hook's last step leaves the file as wrapped.
@@ -157,14 +159,13 @@ max_line_length() {
 }
 
 @test "an Edit with replace_all wraps every block holding the new text and no other" {
-  doc_setup "Alpha $PHRASE here." "$BAD" "Beta $PHRASE too."
+  doc_setup "$ALPHA" "$BAD" "$BETA"
   edit_payload "$PHRASE" true | run_edit_hook
   [ "$(max_line_length)" -le 120 ]
-  grep -qxF "$(sed -n 3p <<<"$BAD")" "$DOC"
+  [ "$(grep -cxF "$ALPHA" "$DOC")" -eq 0 ]
+  [ "$(grep -cxF "$BETA" "$DOC")" -eq 0 ]
+  [ "$(grep -cxF 'would join it into one line.' "$DOC")" -eq 1 ]
   [ "$(grep -cF "$BAD_JOINED" "$DOC")" -eq 0 ]
-  [ "$(grep -c 'Alpha' "$DOC")" -eq 1 ]
-  [ "$(grep -c 'Beta' "$DOC")" -eq 1 ]
-  [ "$(wc -l <"$DOC")" -gt "$(wc -l <"$TMP/before.md")" ]
 }
 
 @test "a MultiEdit wraps the blocks each of its edits wrote and no other" {
@@ -198,18 +199,31 @@ max_line_length() {
 }
 
 @test "an Edit whose new text the file holds twice wraps nothing unless replace_all is set" {
-  doc_setup "Alpha $PHRASE here." "$BAD" "Beta $PHRASE too."
+  doc_setup "$ALPHA" "$BAD" "$BETA"
   edit_payload "$PHRASE" | run_edit_hook
   diff -u "$TMP/before.md" "$DOC"
 }
 
-@test "a MultiEdit wraps the edit it can place and skips the one it cannot" {
-  doc_setup "First $PHRASE here." "$BAD"
-  jq -n --arg f "$DOC" --arg a "First $PHRASE here." --arg b 'Text that is not in the file.' \
+@test "a MultiEdit wraps the entry it can place and skips one the file holds twice and one it lacks" {
+  doc_setup "$ALPHA" "$BAD" "$BETA"
+  jq -n --arg f "$DOC" --arg a "$ALPHA" --arg b "$PHRASE" --arg c 'Text that is not in the file.' \
     '{tool_name: "MultiEdit", tool_input: {file_path: $f, edits: [
-      {old_string: "one", new_string: $a}, {old_string: "two", new_string: $b}]}}' | run_edit_hook
-  [ "$(max_line_length)" -le 120 ]
-  [ "$(tail -n 3 "$DOC")" = "$BAD" ]
+      {old_string: "one", new_string: $a}, {old_string: "two", new_string: $b},
+      {old_string: "three", new_string: $c}]}}' | run_edit_hook
+  [ "$(grep -cxF "$ALPHA" "$DOC")" -eq 0 ]
+  [ "$(grep -cxF "$BETA" "$DOC")" -eq 1 ]
+  [ "$(grep -cxF "$BAD_JOINED" "$DOC")" -eq 0 ]
+  [ "$(grep -cxF 'would join it into one line.' "$DOC")" -eq 1 ]
+}
+
+@test "a MultiEdit entry with its own replace_all wraps every copy of its new text" {
+  doc_setup "$ALPHA" "$BAD" "$BETA"
+  jq -n --arg f "$DOC" --arg a "$PHRASE" \
+    '{tool_name: "MultiEdit", tool_input: {file_path: $f, edits: [
+      {old_string: "one", new_string: $a, replace_all: true}]}}' | run_edit_hook
+  [ "$(grep -cxF "$ALPHA" "$DOC")" -eq 0 ]
+  [ "$(grep -cxF "$BETA" "$DOC")" -eq 0 ]
+  [ "$(grep -cxF 'would join it into one line.' "$DOC")" -eq 1 ]
 }
 
 @test "a replace_all Edit over thousands of copies still wraps the block it wrote" {
