@@ -123,12 +123,35 @@ EOF'
   assert_allowed 'op --format json whoami'
   assert_allowed 'op --version'
   assert_allowed 'op --account a read op://v/Title/field'
-  assert_allowed 'op --version && echo item'
-  assert_allowed 'op --debug whoami | grep -c item'
+  assert_allowed 'op --version
+echo item'
 }
 
-@test "known false positive: a flag before another subcommand, then the word item in the same command → DENY" {
+@test "known false positive: a flag before another subcommand, then the word item on the same line → DENY" {
   assert_denied 'op --account a document get item'
+  assert_denied 'op --version && echo item'
+  assert_denied 'op --debug whoami | grep -c item'
+}
+
+@test "op item behind a flag whose value holds a separator or a redirect is denied → DENY" {
+  assert_denied 'op --account "$(op account list --format json | jq -r ".[0].user_uuid")" item get x'
+  assert_denied 'op --session "$(op signin --raw; true)" item get x'
+  assert_denied 'op --session "$(op signin --raw || true)" item get x'
+  assert_denied 'op --session "$(cat ~/.s 2>&1)" item get x'
+  assert_denied 'op --session `cat f | head -1` item get x'
+  assert_denied 'op --account "Family & Co" item get x'
+  assert_denied 'op --config "/tmp/x|y" item get x'
+  assert_denied 'op --account a\;b item get x'
+  assert_denied 'op --account a 2>&1 item get x'
+}
+
+@test "a command with many flagged op words and no item on their line is checked in linear time → ALLOW" {
+  local cmd='' i start
+  for ((i = 0; i < 2000; i++)); do cmd+='op -x '; done
+  cmd+=$'\nitem'
+  start=$SECONDS
+  assert_allowed "$cmd"
+  [ $((SECONDS - start)) -le 4 ]
 }
 
 @test "op item as an argument list in an interpreter's code → DENY" {
@@ -260,6 +283,20 @@ EOF'
   assert_allowed 'eval "$(echo b3AgaXRlbSBnZXQgeA== | base64 -d)"'
 }
 
+@test "a skill script called with op item in its text is denied as mention-only text → DENY" {
+  # shellcheck disable=SC2088  # the hook is handed the typed text, where the tilde is not expanded
+  assert_denied '~/.claude/skills/1password/scripts/read_field.sh "op item demo" credential'
+}
+
+@test "known residual: a redirect, or a newline inside a quoted flag value, between op and item is not read" {
+  assert_allowed 'op 2>/dev/null item get x'
+  assert_allowed 'op >/dev/null item get x'
+  assert_allowed 'op </dev/null item get x'
+  assert_allowed 'op 2>&1 item get x'
+  assert_allowed 'op --account "a
+b" item get x'
+}
+
 @test "known residual: a script or file whose body holds op item is not read" {
   assert_allowed 'bash ./my-script.sh'
   assert_allowed 'bash < body.sh'
@@ -276,7 +313,7 @@ EOF'
   reason=$(jaq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out")
   echo "$reason"
   [[ $reason == "op-item-guard denied [op-item-text-not-plain-op]: this command names \`op item\` and is not one plain call that opens with it"* ]]
-  [[ $reason == *'reads the first words of a command only'* ]]
+  [[ $reason == *'The ask rule matches the first words of a command.'* ]]
   [[ $reason == *$'\noffending: op item\n'* ]]
   [[ $reason == *'next_step [rerun-as-plain-op]: run it as a command of its own that opens with `op item`'* ]]
   [[ $reason == *'none of ; & | $ ` ( ) < > or a newline'* ]]
@@ -284,7 +321,7 @@ EOF'
   [[ $reason == *'Text that only mentions op item'*'is denied too'*'one rewrite'* ]]
   [[ $reason == *'op.item'* ]]
   [[ $reason == *'A plain call asks the user first, and an agent slot denies every ask.'* ]]
-  [[ $reason == *'When a 1password skill script fits ('*'get_item.sh'*'read_field.sh'*'), run that instead: it is not denied here and runs without an ask.'* ]]
+  [[ $reason == *'When a 1password skill script fits ('*'get_item.sh'*'read_field.sh'*'), run that instead: a call to it that holds no `op item` text is not denied here and runs without an ask.'* ]]
   [[ $reason == *$'\ndocs: ~/.claude/skills/1password/SKILL.md' ]]
   [ "$(jaq -r '.hookSpecificOutput.hookEventName' <<<"$out")" = PreToolUse ]
   [ "$(jaq -r '.systemMessage' <<<"$out")" = "op-item-guard denied [op-item-text-not-plain-op]: this command names \`op item\` and is not one plain call that opens with it, so the ask rule for \`op item *\` cannot be relied on to see it" ]
@@ -296,6 +333,16 @@ EOF'
   [[ $(deny_reason '/usr/bin/op --debug item list') == *$'\noffending: op --debug item\n'* ]]
   [[ $(deny_reason 'op --debug --account "My Family" item list') == *$'\noffending: op --debug --account ... item\n'* ]]
   [[ $(deny_reason "rg 'op item' docs") == *$'\noffending: op item\n'* ]]
+}
+
+@test "a flag value that starts with a dash is left out of the offending words too" {
+  local reason
+  reason=$(deny_reason 'op --session -sekret item get x')
+  echo "$reason"
+  [[ $reason == *$'\noffending: op --session ... item\n'* ]]
+  [[ $reason != *sekret* ]]
+  reason=$(deny_reason 'op --account "My -x Family" item get x')
+  [[ $reason == *$'\noffending: op --account ... item\n'* ]]
 }
 
 @test "a deny does not repeat the rest of the command, which may carry a secret value" {

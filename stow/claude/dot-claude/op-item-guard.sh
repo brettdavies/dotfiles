@@ -11,13 +11,13 @@
 # The whole command text is searched, quoted strings and nested scripts
 # included. A match is a word op, in any case and with or without a directory
 # or a NAME= before it, then the word item. A flag may stand between the two,
-# and its value may be a quoted string, a ${VAR} or a $( ) body, which this
-# reading cannot tell from the subcommand, so after a flag the first later item
-# before the next ; & | or newline counts. A match is denied unless the command
-# is one plain call: its first two words are `op item`, and no ; & | $ ` ( ) < >
-# or newline stands anywhere in it. Text that only mentions op item (an rg
-# pattern, an echo) is denied too, and costs one rewrite; `op.item` is one word
-# to this guard.
+# and its value may be a quoted string, a ${VAR}, a $( ) body or backticks, which
+# hold separators of their own that this reading cannot tell from the command's,
+# so after a flag the first later item on the same line counts. A match is denied
+# unless the command is one plain call: its first two words are `op item`, and no
+# ; & | $ ` ( ) < > or newline stands anywhere in it. Text that only mentions op
+# item (an rg pattern, an echo) is denied too, and costs one rewrite; `op.item`
+# is one word to this guard.
 #
 # A command that only runs a script that calls op item inside, such as the
 # 1password skill's scripts, holds no `op item` text, so it passes.
@@ -78,43 +78,52 @@ plain_op() {
   [[ $s =~ $PLAIN_RE ]]
 }
 
-# Splits $1 into T, one word per token; a separator becomes a lone `;`, and what
-# no word is made of, a comma, a quote, a bracket and a $ included, becomes a
-# space.
+# Splits $1 into T, one word per token; a newline becomes a lone `;`, and what no
+# word is made of, a ; & | comma, quote, bracket and $ included, becomes a space.
 split_words() {
-  local words=${1//[';&|'$'\n']/ ; }
+  local words=${1//;/ }
+  words=${words//$'\n'/ ; }
   words=${words//[^[:alnum:]_.\/=@:~+%;-]/ }
   read -ra T <<<"$words"
   N=${#T[@]}
 }
 
+# Sets NEXT_ITEM[j] and NEXT_LINE[j] to the index of the first item word and the
+# first line break at or after word j, or to N when there is none.
+index_words() {
+  local j
+  NEXT_ITEM=()
+  NEXT_LINE=()
+  NEXT_ITEM[N]=$N
+  NEXT_LINE[N]=$N
+  for ((j = N - 1; j >= 0; j--)); do
+    NEXT_ITEM[j]=${NEXT_ITEM[j + 1]}
+    NEXT_LINE[j]=${NEXT_LINE[j + 1]}
+    case ${T[j]} in
+      [Ii][Tt][Ee][Mm]) NEXT_ITEM[j]=$j ;;
+      \;) NEXT_LINE[j]=$j ;;
+    esac
+  done
+}
+
 # True when `item` follows T[$1] as the next word, or, when the next word is a
-# flag, as any later word before the next separator. Sets ITEM_AT.
+# flag, as any later word on the same line. Sets ITEM_AT.
 reaches_item() {
   local j=$(($1 + 1))
   ((j < N)) || return 1
   case ${T[j]} in
-    [Ii][Tt][Ee][Mm])
-      ITEM_AT=$j
-      return 0
+    [Ii][Tt][Ee][Mm]) ITEM_AT=$j ;;
+    -*)
+      ((NEXT_ITEM[j] < NEXT_LINE[j])) || return 1
+      ITEM_AT=${NEXT_ITEM[j]}
       ;;
-    -*) ;;
     *) return 1 ;;
   esac
-  for ((j++; j < N; j++)); do
-    case ${T[j]} in
-      \;) return 1 ;;
-      [Ii][Tt][Ee][Mm])
-        ITEM_AT=$j
-        return 0
-        ;;
-    esac
-  done
-  return 1
 }
 
 # A backslash-newline is a line continuation the shell removes.
 split_words "${CMD//\\$'\n'/}"
+index_words
 offending=""
 ITEM_AT=0
 for ((i = 0; i < N; i++)); do
@@ -124,14 +133,13 @@ for ((i = 0; i < N; i++)); do
     offending=op
     valued=0
     for ((k = i + 1; k < ITEM_AT; k++)); do
-      case ${T[k]} in
-        -*=*)
-          offending+=" ${T[k]%%=*}"
-          valued=1
-          ;;
-        -*) offending+=" ${T[k]}" ;;
-        *) valued=1 ;;
-      esac
+      name=${T[k]%%=*}
+      if [[ $name == --[a-z]* ]]; then
+        offending+=" $name"
+        [[ $name == "${T[k]}" ]] || valued=1
+      else
+        valued=1
+      fi
     done
     if ((valued)); then offending+=" ..."; fi
     offending+=" item"
@@ -143,11 +151,11 @@ done
 
 why="this command names \`op item\` and is not one plain call that opens with it, so the ask rule for \`op item *\` cannot be relied on to see it"
 
-text="$GUARD denied [$CODE]: $why. Claude Code reads the first words of a command only.
+text="$GUARD denied [$CODE]: $why. The ask rule matches the first words of a command.
 offending: $offending
 next_step [rerun-as-plain-op]: run it as a command of its own that opens with \`op item\`, with none of ; & | \$ \` ( ) < > or a newline anywhere in it; put --account and --vault after the verb:
   op item get <item> --vault <vault> --format json
-A plain call asks the user first, and an agent slot denies every ask. When a 1password skill script fits (get_item.sh, list_items.sh, read_field.sh, create_item.sh, edit_item.sh under ~/.claude/skills/1password/scripts/), run that instead: it is not denied here and runs without an ask.
+A plain call asks the user first, and an agent slot denies every ask. When a 1password skill script fits (get_item.sh, list_items.sh, read_field.sh, create_item.sh, edit_item.sh under ~/.claude/skills/1password/scripts/), run that instead: a call to it that holds no \`op item\` text is not denied here and runs without an ask.
 Text that only mentions op item (an rg pattern, an echo, a commit message) is denied too; a wrong deny costs one rewrite of the search, so keep the two words apart in it, such as op.item in an rg pattern.
 docs: $DOCS"
 
