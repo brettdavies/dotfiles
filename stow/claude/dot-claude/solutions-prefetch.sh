@@ -23,6 +23,11 @@ input=$(cat)
 prompt=$(printf '%s' "$input" | jaq -r '.prompt // ""' 2>/dev/null || true)
 [ -z "$prompt" ] && exit 0
 
+# A peer session's message and a background-task notice arrive as prompts, and their bodies quote failures. The element
+# opens a line whatever text introduces it, so the opening tag is the marker rather than the wording around it.
+HARNESS='^<(task-notification|cross-session-message)[ >]'
+grep -qE "$HARNESS" <<<"$prompt" && exit 0
+
 # A) Debug intent + failure state + "it worked before" (case-insensitive).
 #    `.?` stands in for an apostrophe (avoids single-quote escaping).
 CONV='used to work|was working|worked (before|yesterday|fine|earlier|until)|stopped working|no longer work|why .{0,40}(broke|broken|fail|crash|hang|wrong|not work)|root cause|debug this|investigate this|\brepro\b|reproduce|\bregression\b|stack ?trace|traceback|\bbroken\b|not working|doesn.?t work|won.?t work|isn.?t working|won.?t (start|build|launch|connect|load|run|compile|boot)|fails? to (start|build|launch|connect|load|run|compile|parse|boot)|crash(ed|es|ing)?|\bhang(s|ing|ed)?\b|\bstuck\b|freez(e|es|ing)|\bfrozen\b|deadlock|\bflaky\b|intermittent|timed out|times out|\btimeout\b|getting an error|throw(s|ing)? an (error|exception)|can.?t (connect|find|reach|load|start)|connection refused|\bfailed\b|\bfailing\b'
