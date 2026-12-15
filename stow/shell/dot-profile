@@ -73,9 +73,18 @@ fi
 
 # Secrets symlinked via stow (stow/secrets/dot-secrets -> ~/.secrets)
 # Requires Homebrew PATH above for `op` CLI (1Password service account)
+# The file exports OP_SERVICE_ACCOUNT_TOKEN unconditionally. A value the caller
+# set, even an empty one, is put back after it, so a launcher can hand a
+# headless child a dummy that no startup file overwrites.
 if [ -f ~/.secrets ]; then
+    _PROFILE_OP_TOKEN_SET=${OP_SERVICE_ACCOUNT_TOKEN+x}
+    _PROFILE_OP_TOKEN=${OP_SERVICE_ACCOUNT_TOKEN-}
     # shellcheck disable=SC1090
     . ~/.secrets
+    if [ -n "$_PROFILE_OP_TOKEN_SET" ]; then
+        OP_SERVICE_ACCOUNT_TOKEN=$_PROFILE_OP_TOKEN
+    fi
+    unset _PROFILE_OP_TOKEN_SET _PROFILE_OP_TOKEN
 fi
 
 # Moves a directory to the front of PATH, dropping every copy already on it.

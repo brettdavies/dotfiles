@@ -1,6 +1,11 @@
 {
   "cleanupPeriodDays": 365,
   "autoCompactWindow": 400000,
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
   "skillListingBudgetFraction": 0.03,
   "env": {
     "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING": "1",
@@ -644,6 +649,12 @@
           {
             "type": "command",
             "command": "~/.claude/gh-stack-link-guard.sh",
+            "timeout": 5,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/op-item-guard.sh",
             "timeout": 5,
             "onFailure": "block"
           },
