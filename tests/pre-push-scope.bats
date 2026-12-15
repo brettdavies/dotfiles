@@ -432,10 +432,19 @@ perf_ran() { grep -qx 'run-tests --perf-only' "$FIX/calls"; }
   new=$(commit_file README.md 'hello')
   hook "refs/heads/dev $new refs/heads/dev $DEV_SHA"
   [ "$status" -eq 0 ]
-  run ! gate_ran
+  [ ! -e "$FIX/ran-lint-shell" ]
+  [ ! -e "$FIX/ran-run-tests" ]
   [ ! -e "$FIX/ran-lint-workflows" ]
   [ ! -e "$FIX/ran-core-env-guard.sh" ]
   grep -qx 'lint-markdown --all' "$FIX/calls"
+}
+
+@test "hook: a failing markdown lint fails a push of markdown alone" {
+  install_hook_with_stubs
+  replace_gate lint-markdown $'#!/bin/sh\nexit 1\n'
+  new=$(commit_file README.md 'hello')
+  hook "refs/heads/dev $new refs/heads/dev $DEV_SHA"
+  [ "$status" -eq 1 ]
 }
 
 @test "hook: a ref list larger than the pipe buffer still exits clean" {

@@ -8,7 +8,7 @@
 #
 # Usage:
 #   scripts/lint-markdown --all        lint every tracked .md file
-#   scripts/lint-markdown FILE...      lint the .md files among FILE...
+#   scripts/lint-markdown FILE...      lint the .md files among FILE..., named from the current directory
 #
 # The repo's markdownlint config decides what is ignored (docs/solutions/**,
 # CHANGELOG.md) and which rules apply, so this script holds no list of either.
@@ -27,8 +27,8 @@
 # that is not unlocked, as in CI, holds its ciphertext, so linting it would pass
 # on an unlocked machine and fail in CI.
 #
-# Exit 0 when everything passes, 1 on any finding, 2 on usage error,
-# 3 when markdownlint-cli2 is not installed.
+# Exit 0 when everything passes, 1 on any finding, 2 on a usage error or a path or
+# work tree git cannot read, 3 when markdownlint-cli2 is not installed.
 
 if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
   for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do
@@ -55,8 +55,14 @@ if ! command -v markdownlint-cli2 >/dev/null 2>&1; then
   exit "$EXIT_DEPENDENCY"
 fi
 
+CALLER_DIR=$PWD
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
+
+git rev-parse --git-dir >/dev/null 2>&1 || {
+  echo "lint-markdown: git cannot read the work tree at $REPO_ROOT; no file was checked" >&2
+  exit "$EXIT_USAGE"
+}
 
 if [ "$1" = "--all" ]; then
   [ "$#" -eq 1 ] || {
@@ -65,7 +71,18 @@ if [ "$1" = "--all" ]; then
   }
   mapfile -d '' -t candidates < <(git ls-files -z -- '*.md')
 else
-  candidates=("$@")
+  # An argument names a path from the caller's directory. Made relative to the
+  # repo root, it lands in the scratch tree: markdownlint-cli2 would otherwise
+  # read an absolute path in place under the checkout's own `fix: true` config
+  # and rewrite the file.
+  candidates=()
+  for f in "$@"; do
+    case $f in
+      /*) ;;
+      *) f=$CALLER_DIR/$f ;;
+    esac
+    candidates+=("${f#"$REPO_ROOT"/}")
+  done
 fi
 
 targets=()
@@ -113,7 +130,8 @@ dest() {
 }
 
 # The pattern matches the flag in both its YAML (`fix: true`) and JSON
-# (`"fix": true`) spellings, so a nested config in either format is covered.
+# (`"fix": true`) spellings when it starts its line, so a nested config in either
+# format is covered.
 mapfile -d '' -t configs < <(git ls-files -z -- ':(glob)**/.markdownlint*')
 for f in "${configs[@]}"; do
   sed -E 's/^([[:space:]]*"?fix"?[[:space:]]*:[[:space:]]*)true/\1false/' "$f" >"$(dest "$f")"
@@ -123,9 +141,9 @@ for f in "${targets[@]}"; do
 done
 
 # A leading `:` makes markdownlint-cli2 take the argument as a file path, where
-# it would otherwise read `[`, `{`, or `*` in a name as a glob. Its "Linting: N
-# files" count includes files the config ignores, so a clean run reports this
-# script's own count; its "Finding:" line repeats every path and is dropped.
+# it would otherwise read `[`, `{`, or `*` in a name as a glob. A clean run
+# reports the count of files given, ignored ones included, and drops the
+# "Finding:" line, which repeats every path.
 rc=0
 (cd "$scratch" && markdownlint-cli2 "${targets[@]/#/:}") >"$scratch/.out" 2>&1 || rc=$?
 

@@ -36,6 +36,7 @@ setup() {
   ROOT="$BATS_TEST_TMPDIR/repo"
   cp -R "$BATS_FILE_TMPDIR/template" "$ROOT"
   LINT="$ROOT/scripts/lint-markdown"
+  cd "$ROOT"
 }
 
 _require_markdownlint() {
@@ -102,6 +103,8 @@ _path_without_markdownlint() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"bad.md:3:1 error MD004"* ]]
   cmp "$ROOT/bad.md" "$BATS_TEST_TMPDIR/before.md"
+  [ -L "$ROOT/.markdownlint-cli2.yaml" ]
+  git -C "$ROOT" diff --exit-code --quiet
 }
 
 @test "a split table row fails the gate" {
@@ -146,6 +149,17 @@ _path_without_markdownlint() {
   printf 'config:\n  MD013: false\nfix: true\n' >"$ROOT/sub/.markdownlint-cli2.yaml"
   _doc sub/bad.md "$FIXABLE"
   git -C "$ROOT" add sub/.markdownlint-cli2.yaml
+  run "$LINT" sub/bad.md
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sub/bad.md:3:1 error MD004"* ]]
+}
+
+@test "a nested JSON config's own fix: true does not hide a finding" {
+  _require_markdownlint
+  mkdir -p "$ROOT/sub"
+  printf '{\n  "config": { "MD013": false },\n  "fix": true\n}\n' >"$ROOT/sub/.markdownlint-cli2.jsonc"
+  _doc sub/bad.md "$FIXABLE"
+  git -C "$ROOT" add sub/.markdownlint-cli2.jsonc
   run "$LINT" sub/bad.md
   [ "$status" -eq 1 ]
   [[ "$output" == *"sub/bad.md:3:1 error MD004"* ]]
@@ -212,4 +226,34 @@ _path_without_markdownlint() {
   run "$LINT" ok.md "$BATS_TEST_TMPDIR/outside.md"
   [ "$status" -eq 2 ]
   [[ "$output" == *"cannot read the git attributes"* ]]
+}
+
+@test "an absolute path into the repo is linted as its copy and the file is not rewritten" {
+  _require_markdownlint
+  _doc bad.md "$FIXABLE"
+  cp "$ROOT/bad.md" "$BATS_TEST_TMPDIR/before.md"
+  run "$LINT" "$ROOT/bad.md"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"bad.md:3:1 error MD004"* ]]
+  cmp "$ROOT/bad.md" "$BATS_TEST_TMPDIR/before.md"
+}
+
+@test "a relative path from a subdirectory is linted, not dropped" {
+  _require_markdownlint
+  _doc sub/bad.md "$FIXABLE"
+  cp "$ROOT/sub/bad.md" "$BATS_TEST_TMPDIR/before.md"
+  cd "$ROOT/sub"
+  run "$LINT" bad.md
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sub/bad.md:3:1 error MD004"* ]]
+  cmp "$ROOT/sub/bad.md" "$BATS_TEST_TMPDIR/before.md"
+}
+
+@test "a copy of the script outside any repo checks nothing and says so" {
+  _require_markdownlint
+  mkdir -p "$BATS_TEST_TMPDIR/norepo/scripts"
+  cp "$SCRIPT" "$BATS_TEST_TMPDIR/norepo/scripts/"
+  run "$BATS_TEST_TMPDIR/norepo/scripts/lint-markdown" --all
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"git cannot read the work tree"* ]]
 }

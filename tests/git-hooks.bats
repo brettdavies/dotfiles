@@ -296,6 +296,14 @@ _called() { grep -qx -- "$1" "$FIX/calls"; }
   [ ! -e "$FIX/calls" ] || ! grep -q '^lint-markdown' "$FIX/calls"
 }
 
+@test "pre-commit: a failing markdown lint fails the commit" {
+  _commit_fixture
+  printf '#!/bin/sh\nexit 1\n' >"$WORK/scripts/lint-markdown"
+  _touch README.md
+  _precommit
+  [ "$status" -eq 1 ]
+}
+
 @test "pre-commit: a staged path no suite names runs no bats, and says pre-push runs them all" {
   _commit_fixture
   : >"$FIX/affected"
