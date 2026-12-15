@@ -182,10 +182,11 @@ it.
 
 ### Before the first `--host nas` verb
 
-1. `ssh pool 'test -x /usr/local/emhttp/plugins/compose.manager/scripts/compose.sh && docker version && curl --version && tailscale version'`
-   answers from the Linux server without a prompt. Every `--host nas` verb, `render` included, starts by running its
-   share of it, and stops with [nas-unreachable](#nas-unreachable) when it fails. Only `up` and `down` need the plugin's
-   `compose.sh`, so only they test for it; `status` runs no docker, so its check leaves `docker version` out.
+1. `ssh pool 'test -x /usr/local/emhttp/plugins/compose.manager/scripts/compose.sh && docker version && curl --version
+   && tailscale version'` answers from the Linux server without a prompt. Every `--host nas` verb, `render` included,
+   starts by running its share of it, and stops with [nas-unreachable](#nas-unreachable) when it fails. Only `up` and
+   `down` need the plugin's `compose.sh`, so only they test for it; `status` runs no docker, so its check leaves
+   `docker version` out.
 2. `svc:openseo` is defined, granted, and approved for the NAS. Follow [Tailnet policy](#tailnet-policy) with the NAS's
    tag from `ts-api.sh devices --verbose` as the `autoApprovers` entry, unless a tag-keyed entry already covers the
    service tag. Keep the Linux server's tag in the grant, so `status` reaches the address from there.
@@ -215,12 +216,12 @@ The stack folder is `openseo` under `PROJECTS_FOLDER`, which `up` reads from
   (`true`), `icon_url` (the OpenSEO app icon, a PNG at a pinned commit of upstream's repository), and `webui_url` (the
   address from `nas.env`'s `BETTER_AUTH_URL`, with a trailing slash) in that same call. An open dashboard writes `name`
   and `project_name` into any folder it finds, so they cannot wait for a second call.
-- Every `up` replaces `compose.yaml` (upstream's file, as committed),
-  `compose.override.yaml` (`config/openseo/compose.override.yaml`: the label `net.unraid.docker.managed: composeman` and an
-  empty icon, webui, and shell on each of the five services, except that `web`'s `net.unraid.docker.webui` is
-  `nas.env`'s `BETTER_AUTH_URL` with a trailing slash), and `.env` (a copy of `nas.env`). The tracked override holds
-  `@WEBUI_URL@` for that address, because no tracked file holds the tailnet's name; `up` fills it in from `nas.env` as
-  it writes the file, so a `web` label edited in the dashboard is replaced by the next `up`.
+- Every `up` replaces `compose.yaml` (upstream's file, as committed), `compose.override.yaml`
+  (`config/openseo/compose.override.yaml`: the label `net.unraid.docker.managed: composeman` and an empty icon, webui,
+  and shell on each of the five services, except that `web`'s `net.unraid.docker.webui` is `nas.env`'s `BETTER_AUTH_URL`
+  with a trailing slash), and `.env` (a copy of `nas.env`). The tracked override holds `@WEBUI_URL@` for that address,
+  because no tracked file holds the tailnet's name; `up` fills it in from `nas.env` as it writes the file, so a `web`
+  label edited in the dashboard is replaced by the next `up`.
 - Each of the three is written under a new name and moved into place, so an `.env` that already exists ends up mode 600
   on a filesystem that keeps modes, and a dropped connection leaves the old file whole.
 - It never rewrites `name`, `project_name`, `description`, `autostart`, `icon_url`, `webui_url`, or a file the dashboard
@@ -258,10 +259,9 @@ binds, tunnel the NAS's loopback: `ssh -L 8946:127.0.0.1:8946 pool`.
 ### Start, stop, and change settings
 
 - The dashboard's Compose Manager tab starts and stops the stack with the same `compose.sh`, and `autostart` starts it
-  with the array. The script does the same: `up --host nas` starts it and `down --host nas` runs
-  `compose.sh -cstop`, which stops the containers and keeps them, the volumes, the generated secrets, `nas.env`, and the
-  stack folder. A start from the dashboard leaves the `svc:openseo` binding as it was; `status --host nas` shows whether it
-  stands.
+  with the array. The script does the same: `up --host nas` starts it and `down --host nas` runs `compose.sh -cstop`,
+  which stops the containers and keeps them, the volumes, the generated secrets, `nas.env`, and the stack folder. A
+  start from the dashboard leaves the `svc:openseo` binding as it was; `status --host nas` shows whether it stands.
 - An env change reaches the NAS in two steps. `render --host nas` rewrites `nas.env` here and touches nothing on the
   NAS; `up --host nas` then copies it to the stack's `.env` and recreates every service.
 - The address moves between hosts with `tailscale serve drain svc:openseo` on the host that has it. `--https=443 off`
@@ -533,11 +533,11 @@ granted, or approved. Follow [Tailnet policy](#tailnet-policy), then `scripts/op
 
 A `--host nas` verb could not run `ssh pool 'docker version && curl --version && tailscale version'` (or the alias in
 `OPENSEO_NAS_SSH`; `status` leaves out `docker version`, and `up` and `down` start with
-`test -x /usr/local/emhttp/plugins/compose.manager/scripts/compose.sh`) from this host, so it changed nothing, read nothing from
-1Password, and started nothing. The `cause:` lines hold what ssh or the NAS's shell said. Run the command by hand to see
-the failure: the key is not loaded, the alias is missing from `~/.ssh/config`, the NAS is off, its Docker service is
-stopped, the Compose Manager plugin is not installed (the `cause:` line then says so), or `docker`, `curl`, or `tailscale`
-is not on root's `PATH` there. Every verb is safe to rerun once it answers.
+`test -x /usr/local/emhttp/plugins/compose.manager/scripts/compose.sh`) from this host, so it changed nothing, read
+nothing from 1Password, and started nothing. The `cause:` lines hold what ssh or the NAS's shell said. Run the command
+by hand to see the failure: the key is not loaded, the alias is missing from `~/.ssh/config`, the NAS is off, its Docker
+service is stopped, the Compose Manager plugin is not installed (the `cause:` line then says so), or `docker`, `curl`,
+or `tailscale` is not on root's `PATH` there. Every verb is safe to rerun once it answers.
 
 ### stack-write-failed
 

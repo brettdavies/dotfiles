@@ -432,9 +432,9 @@ scripts/key-save-1p.sh --help
   fingerprint of the line it derives compared with the one derived from stdin. For a type the local `ssh -Q key` does
   not list, this `ssh-keygen` cannot read the key, so the stored copy's SHA-256 is compared with stdin's instead, each
   with its trailing newlines ignored; stdin must then be a whole unencrypted `openssh-key-v1` block that holds the
-  `--pubkey` blob, as the `--pubkey` bullet says, so a key cut short fails as `not-a-private-key` before `op` runs. `--public` reads back the
-  `public key` field, and `--gpg` pipes the `private key` field into `gpg --show-keys`. The key read back passes only
-  through pipes, never an argv, an environment variable, a file, or any output.
+  `--pubkey` blob, as the `--pubkey` bullet says, so a key cut short fails as `not-a-private-key` before `op` runs.
+  `--public` reads back the `public key` field, and `--gpg` pipes the `private key` field into `gpg --show-keys`. The
+  key read back passes only through pipes, never an argv, an environment variable, a file, or any output.
 - Success prints `saved: <fingerprint> <item id> <title>` on stdout and exits 0. `--dry-run` passes `--dry-run` to
   `op item create`, prints the JSON with the private key replaced by `<redacted>` and `dry-run: <fingerprint> <title>`,
   and reads nothing back. `--help` prints the usage, the modes, and the reasons on stdout and exits 0.
@@ -490,7 +490,8 @@ that it runs on Linux, and the RETIRED convention.
 ### U2. `scripts/hostkey-rotate.sh`: rotate one host's sshd key
 
 **Touches:** `scripts/hostkey-rotate.sh` (new, executable: flags, transport, and `stage`'s saves),
-`scripts/hostkey-rotate/client.sh` (new: `pin` and `prune`, which the controller sources), `scripts/hostkey-rotate/host.sh` (new: the host side's state, `check`, and `stage`), `scripts/hostkey-rotate/swap.sh`
+`scripts/hostkey-rotate/client.sh` (new: `pin` and `prune`, which the controller sources),
+`scripts/hostkey-rotate/host.sh` (new: the host side's state, `check`, and `stage`), `scripts/hostkey-rotate/swap.sh`
 (new: `swap` and `empty`), `scripts/hostkey-rotate/platform.sh` (new: the per-platform code and tailscaled),
 `tests/hostkey-rotate.bats` (new), `AGENTS.md` (one section). Nothing under `config/`: the drop-in is one line that
 `platform.sh` writes (E6).
@@ -498,13 +499,13 @@ that it runs on Linux, and the RETIRED convention.
 **Goal:** the script S7 asks for, plus the client-side steps that keep `known_hosts` in step (KTD2, KTD11).
 
 **Shape (E6).** The controller runs as Brett wherever it is invoked. Every root action lives in
-`scripts/hostkey-rotate/`, whose three files the controller streams together to `bash -s` as root on the target: `sudo bash -s -- <verb> …` for `--host local`,
-`ssh <alias> bash -s -- …` when the remote login is root, and `ssh <alias> sudo -n bash -s -- …` otherwise; `client.sh`
-runs in the controller's own shell. The root side
-owns every file under `/etc/ssh` and `/boot/config/ssh`, the marker, the record, and root's trash; the controller owns
-1Password (through U1), `known_hosts`, and the pin cache. On the Mac `sudo`'s `secure_path` resolves `bash` to
-`/bin/bash` 3.2, so those files use no bash 4 construct; `tests/bash-version-guard.bats` already fails a script that
-uses one without the guard block. Each file is held to the 200-line review trigger.
+`scripts/hostkey-rotate/`, whose three files the controller streams together to `bash -s` as root on the target:
+`sudo bash -s -- <verb> …` for `--host local`, `ssh <alias> bash -s -- …` when the remote login is root, and
+`ssh <alias> sudo -n bash -s -- …` otherwise; `client.sh` runs in the controller's own shell. The root side owns every
+file under `/etc/ssh` and `/boot/config/ssh`, the marker, the record, and root's trash; the controller owns 1Password
+(through U1), `known_hosts`, and the pin cache. On the Mac `sudo`'s `secure_path` resolves `bash` to `/bin/bash` 3.2, so
+those files use no bash 4 construct; `tests/bash-version-guard.bats` already fails a script that uses one without the
+guard block. Each file is held to the 200-line review trigger.
 
 **Interface:**
 
