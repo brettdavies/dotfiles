@@ -276,6 +276,14 @@ REPO="$BATS_TEST_DIRNAME/.."
   [ "$status" -eq 0 ]
 }
 
+# Left unset, Claude Code tells every session to end commits with a Co-Authored-By trailer and PR bodies with a
+# "Generated with Claude Code" line; empty strings switch both off at the source.
+@test "Claude Code adds no attribution to commits or pull requests" {
+  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
+  run jaq -e '.attribution == {"commit": "", "pr": ""}' "$SETTINGS"
+  [ "$status" -eq 0 ]
+}
+
 # Without onFailure "block", a guard that crashes, hangs, or is missing lets
 # the call through. Hooks that only advise or report must not stop a call
 # when they fail, so they are the exemptions.
