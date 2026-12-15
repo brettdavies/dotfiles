@@ -27,6 +27,7 @@ HTML_RE = re.compile(r"^</?[a-zA-Z]")
 COMMENT_RE = re.compile(r"^\s*<!--")
 FENCE_OPEN_RE = re.compile(r"^(\s*)(```+|~~~+)")
 LINK_DEF_RE = re.compile(r"^\[.+\]:\s")
+HYPHEN_END_RE = re.compile(r"\w-$")
 
 
 def list_indent(line: str) -> str | None:
@@ -37,6 +38,18 @@ def list_indent(line: str) -> str | None:
             return " " * len(m.group(1))
     return None
 
+
+
+def add_line(buf: list[str], line: str) -> None:
+    """Append `line` to the paragraph buffer.
+
+    A line that ends inside a hyphenated word (`language-`) takes its next line
+    with no space, which the paragraph join would otherwise put after the hyphen.
+    """
+    if buf and HYPHEN_END_RE.search(buf[-1]):
+        buf[-1] += line.lstrip()
+    else:
+        buf.append(line)
 
 
 def is_structure(line: str) -> bool:
@@ -133,7 +146,7 @@ def wrap_markdown(content: str, width: int = 120) -> str:
 
         # indented line while accumulating a list item — continuation
         if buf and buf_indent and line[0] == " ":
-            buf.append(line)
+            add_line(buf, line)
             continue
 
         # indented line with no active list buffer — pass through
@@ -146,7 +159,7 @@ def wrap_markdown(content: str, width: int = 120) -> str:
         if buf and buf_indent:
             drain()
             buf_indent = ""
-        buf.append(line)
+        add_line(buf, line)
 
     drain()
     return "\n".join(out)
