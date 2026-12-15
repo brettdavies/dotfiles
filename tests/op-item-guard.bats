@@ -105,6 +105,32 @@ EOF'
   assert_denied 'op --account a --debug item get x'
 }
 
+@test "op item behind a flag whose value is quoted, braced, or several words is denied → DENY" {
+  assert_denied 'op --account="$OP_ACCOUNT" item get x --reveal'
+  assert_denied "op --account='my' item get x"
+  assert_denied 'op --format="json" item get x'
+  assert_denied 'op --account "My Family" item get x'
+  assert_denied 'op --account "${OP_ACCOUNT}" item get x'
+  assert_denied 'op --account ${OP_ACCOUNT} item get x'
+  assert_denied 'op --session "$(op signin --raw)" item get x'
+  assert_denied "bash -c 'op --account=\"\$A\" item get x'"
+}
+
+@test "a flag before another op subcommand, with no item after it, is not op item → ALLOW" {
+  assert_allowed 'op --account a vault list'
+  assert_allowed 'op --account "My Family" vault list'
+  assert_allowed 'op --account="$OP_ACCOUNT" vault list'
+  assert_allowed 'op --format json whoami'
+  assert_allowed 'op --version'
+  assert_allowed 'op --account a read op://v/Title/field'
+  assert_allowed 'op --version && echo item'
+  assert_allowed 'op --debug whoami | grep -c item'
+}
+
+@test "known false positive: a flag before another subcommand, then the word item in the same command → DENY" {
+  assert_denied 'op --account a document get item'
+}
+
 @test "op item as an argument list in an interpreter's code → DENY" {
   assert_denied "python3 -c \"import subprocess; subprocess.run(['op', 'item', 'get', 'x'])\""
   assert_denied "node -e \"require('child_process').execFileSync('op', ['item', 'get', 'x'])\""
@@ -249,7 +275,7 @@ EOF'
   out=$(bash_payload "bash -c 'op item get x --vault v'" | "$HOOK")
   reason=$(jaq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out")
   echo "$reason"
-  [[ $reason == "op-item-guard denied [op-item-text-not-plain-op]: this command names \`op item\` and does not open with it"* ]]
+  [[ $reason == "op-item-guard denied [op-item-text-not-plain-op]: this command names \`op item\` and is not one plain call that opens with it"* ]]
   [[ $reason == *'reads the first words of a command only'* ]]
   [[ $reason == *$'\noffending: op item\n'* ]]
   [[ $reason == *'next_step [rerun-as-plain-op]: run it as a command of its own that opens with `op item`'* ]]
@@ -257,15 +283,18 @@ EOF'
   [[ $reason == *$'\n  op item get <item> --vault <vault> --format json\n'* ]]
   [[ $reason == *'Text that only mentions op item'*'is denied too'*'one rewrite'* ]]
   [[ $reason == *'op.item'* ]]
-  [[ $reason == *'1password skill'*'scripts'*'not denied'* ]]
+  [[ $reason == *'A plain call asks the user first, and an agent slot denies every ask.'* ]]
+  [[ $reason == *'When a 1password skill script fits ('*'get_item.sh'*'read_field.sh'*'), run that instead: it is not denied here and runs without an ask.'* ]]
   [[ $reason == *$'\ndocs: ~/.claude/skills/1password/SKILL.md' ]]
   [ "$(jaq -r '.hookSpecificOutput.hookEventName' <<<"$out")" = PreToolUse ]
-  [ "$(jaq -r '.systemMessage' <<<"$out")" = "op-item-guard denied [op-item-text-not-plain-op]: this command names \`op item\` and does not open with it, so the ask rule for \`op item *\` never sees it" ]
+  [ "$(jaq -r '.systemMessage' <<<"$out")" = "op-item-guard denied [op-item-text-not-plain-op]: this command names \`op item\` and is not one plain call that opens with it, so the ask rule for \`op item *\` cannot be relied on to see it" ]
 }
 
-@test "the offending words run from op through any global flags to item" {
-  [[ $(deny_reason 'op --account a item get x') == *$'\noffending: op --account a item\n'* ]]
-  [[ $(deny_reason '/usr/bin/op --debug item list') == *$'\noffending: /usr/bin/op --debug item\n'* ]]
+@test "the offending words are op, each flag name, and item, with a flag's value left out" {
+  [[ $(deny_reason 'op --account a item get x') == *$'\noffending: op --account ... item\n'* ]]
+  [[ $(deny_reason 'op --account="$A" item get x') == *$'\noffending: op --account ... item\n'* ]]
+  [[ $(deny_reason '/usr/bin/op --debug item list') == *$'\noffending: op --debug item\n'* ]]
+  [[ $(deny_reason 'op --debug --account "My Family" item list') == *$'\noffending: op --debug --account ... item\n'* ]]
   [[ $(deny_reason "rg 'op item' docs") == *$'\noffending: op item\n'* ]]
 }
 
@@ -277,6 +306,20 @@ EOF'
   [[ $reason != *hunter2* ]]
   reason=$(bash_payload "bash -c 'op item create --title t password=hunter2'" | "$HOOK" | jaq -r '.systemMessage')
   [[ $reason != *hunter2* ]]
+}
+
+@test "a deny does not repeat a flag's value or a NAME=value before op, which may be a session token" {
+  local reason
+  reason=$(deny_reason 'op --session abc123secret item get x')
+  echo "$reason"
+  [[ $reason == *$'\noffending: op --session ... item\n'* ]]
+  [[ $reason != *abc123secret* ]]
+  reason=$(deny_reason 'op --session=abc123secret item get x')
+  [[ $reason != *abc123secret* ]]
+  reason=$(deny_reason 'OP_SESSION_my=tok123/op item get x')
+  echo "$reason"
+  [[ $reason == *$'\noffending: op item\n'* ]]
+  [[ $reason != *tok123* ]]
 }
 
 # ---------------------------------------------------------------------------

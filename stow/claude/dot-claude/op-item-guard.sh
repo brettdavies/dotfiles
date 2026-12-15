@@ -10,11 +10,14 @@
 #
 # The whole command text is searched, quoted strings and nested scripts
 # included. A match is a word op, in any case and with or without a directory
-# or a NAME= before it, then the word item, with only flags and their values
-# between the two. A match is denied unless the command has exactly this shape:
-# the first two words are `op item`, and no ; & | $ ` ( ) < > or newline stands
-# anywhere in it. Text that only mentions op item (an rg pattern, an echo) is
-# denied too, and costs one rewrite; `op.item` is one word to this guard.
+# or a NAME= before it, then the word item. A flag may stand between the two,
+# and its value may be a quoted string, a ${VAR} or a $( ) body, which this
+# reading cannot tell from the subcommand, so after a flag the first later item
+# before the next ; & | or newline counts. A match is denied unless the command
+# is one plain call: its first two words are `op item`, and no ; & | $ ` ( ) < >
+# or newline stands anywhere in it. Text that only mentions op item (an rg
+# pattern, an echo) is denied too, and costs one rewrite; `op.item` is one word
+# to this guard.
 #
 # A command that only runs a script that calls op item inside, such as the
 # 1password skill's scripts, holds no `op item` text, so it passes.
@@ -24,8 +27,9 @@
 # file body. tests/op-item-guard.bats lists each as a known residual.
 #
 # Each deny names one reason, op-item-text-not-plain-op, the matched words from
-# op through item, and a next_step. The rest of the command is never repeated,
-# since it may carry a secret on its way into an item.
+# op through item with each flag's value left out, and a next_step. The rest of
+# the command is never repeated, since it may carry a secret on its way into an
+# item.
 #
 # Protocol: exit 0 + JSON deny on stdout to block. Exit 0 + no output to allow.
 # Exit 2 + JSON deny when the call cannot be checked: no JSON parser on PATH,
@@ -74,32 +78,35 @@ plain_op() {
   [[ $s =~ $PLAIN_RE ]]
 }
 
-# Splits $1 into T, one word per token; separators and the characters that open
-# a command become a lone `;`, and what no word is made of, a comma included,
-# becomes a space.
+# Splits $1 into T, one word per token; a separator becomes a lone `;`, and what
+# no word is made of, a comma, a quote, a bracket and a $ included, becomes a
+# space.
 split_words() {
-  local words=${1//[';&|(){}`'$'\n']/ ; }
+  local words=${1//[';&|'$'\n']/ ; }
   words=${words//[^[:alnum:]_.\/=@:~+%;-]/ }
   read -ra T <<<"$words"
   N=${#T[@]}
 }
 
-# True when the words after T[$1] reach `item` through flags and their values: a
-# flag with no = may take the next word, so that word is skipped. Sets ITEM_AT.
+# True when `item` follows T[$1] as the next word, or, when the next word is a
+# flag, as any later word before the next separator. Sets ITEM_AT.
 reaches_item() {
-  local j value=0
-  for ((j = $1 + 1; j < N; j++)); do
+  local j=$(($1 + 1))
+  ((j < N)) || return 1
+  case ${T[j]} in
+    [Ii][Tt][Ee][Mm])
+      ITEM_AT=$j
+      return 0
+      ;;
+    -*) ;;
+    *) return 1 ;;
+  esac
+  for ((j++; j < N; j++)); do
     case ${T[j]} in
+      \;) return 1 ;;
       [Ii][Tt][Ee][Mm])
         ITEM_AT=$j
         return 0
-        ;;
-      \;) return 1 ;;
-      -*=*) value=0 ;;
-      -*) value=1 ;;
-      *)
-        ((value)) || return 1
-        value=0
         ;;
     esac
   done
@@ -114,21 +121,34 @@ for ((i = 0; i < N; i++)); do
   w=${T[i]##*=}
   w=${w##*/}
   if [[ $w == [Oo][Pp] ]] && reaches_item "$i"; then
-    offending="${T[*]:i:ITEM_AT-i+1}"
+    offending=op
+    valued=0
+    for ((k = i + 1; k < ITEM_AT; k++)); do
+      case ${T[k]} in
+        -*=*)
+          offending+=" ${T[k]%%=*}"
+          valued=1
+          ;;
+        -*) offending+=" ${T[k]}" ;;
+        *) valued=1 ;;
+      esac
+    done
+    if ((valued)); then offending+=" ..."; fi
+    offending+=" item"
     break
   fi
 done
 [[ -n $offending ]] || exit 0
 ! plain_op || exit 0
 
-why="this command names \`op item\` and does not open with it, so the ask rule for \`op item *\` never sees it"
+why="this command names \`op item\` and is not one plain call that opens with it, so the ask rule for \`op item *\` cannot be relied on to see it"
 
 text="$GUARD denied [$CODE]: $why. Claude Code reads the first words of a command only.
 offending: $offending
 next_step [rerun-as-plain-op]: run it as a command of its own that opens with \`op item\`, with none of ; & | \$ \` ( ) < > or a newline anywhere in it; put --account and --vault after the verb:
   op item get <item> --vault <vault> --format json
+A plain call asks the user first, and an agent slot denies every ask. When a 1password skill script fits (get_item.sh, list_items.sh, read_field.sh, create_item.sh, edit_item.sh under ~/.claude/skills/1password/scripts/), run that instead: it is not denied here and runs without an ask.
 Text that only mentions op item (an rg pattern, an echo, a commit message) is denied too; a wrong deny costs one rewrite of the search, so keep the two words apart in it, such as op.item in an rg pattern.
-The 1password skill's scripts (~/.claude/skills/1password/scripts/*.sh) run op item inside the script and are not denied.
 docs: $DOCS"
 
 # shellcheck disable=SC2016  # jaq filter syntax; $text and friends are jaq variables
