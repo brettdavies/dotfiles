@@ -269,16 +269,22 @@ case "$ext" in
       exit 0
     fi
 
-    # Read the configured line width from the config the walk above selected,
-    # falling back to the global one when that tree declares none.
+    # Read the configured line width and table style from the config the walk
+    # above selected, falling back to the global one when that tree declares none.
     max_len=$md013_default
+    md060_style=""
     if command -v yq &>/dev/null; then
+      md_config=""
       if [[ -f .markdownlint-cli2.yaml ]]; then
-        max_len=$(yq ".config.MD013.line_length // $md013_default" .markdownlint-cli2.yaml)
+        md_config=.markdownlint-cli2.yaml
       elif [[ -f .markdownlint.yaml ]]; then
-        max_len=$(yq ".config.MD013.line_length // $md013_default" .markdownlint.yaml)
+        md_config=.markdownlint.yaml
       elif [[ -f "$global_config" ]]; then
-        max_len=$(yq ".config.MD013.line_length // $md013_default" "$global_config")
+        md_config=$global_config
+      fi
+      if [[ -n "$md_config" ]]; then
+        max_len=$(yq ".config.MD013.line_length // $md013_default" "$md_config")
+        md060_style=$(yq '.config.MD060.style // ""' "$md_config")
       fi
     fi
 
@@ -312,7 +318,9 @@ case "$ext" in
     # --- Step 2: align GFM tables (MD060 autofix; upstream gap tracked at
     # DavidAnson/markdownlint#1980). Script uses a `uv run --script` shebang so
     # PEP 723 inline metadata drives its own interpreter resolution. ---
-    if [[ -x "$md_align" ]] && command -v uv &>/dev/null; then
+    # Under a compact or tight MD060 style the lint step re-compacts the cell rows but keeps the delimiter row's
+    # dashes, so aligning there leaves every table with a padded divider.
+    if [[ "$md060_style" != compact && "$md060_style" != tight ]] && [[ -x "$md_align" ]] && command -v uv &>/dev/null; then
       "$md_align" "$file" 2>/dev/null || true
     fi
 
