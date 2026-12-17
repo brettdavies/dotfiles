@@ -137,8 +137,10 @@ REPO="$BATS_TEST_DIRNAME/.."
 }
 
 # slot-review-cap.sh counts a slot's ce-code-review calls, made as a Skill call or as `claude -p` from a Bash call, so it
-# sits on those two tools alone. It is synchronous, since its answer is its output, and sets no onFailure: a hook that
-# fails leaves the call allowed rather than denying every Skill and Bash call on the host.
+# sits on those two tools alone. The PreToolUse entry denies a review call past the cap. The two post-call entries charge
+# a round only once a review call has run, and a Bash call that exits non-zero fires only PostToolUseFailure, so both are
+# registered. Each entry is synchronous, since the hook's answer is its output, and sets no onFailure: a hook that fails
+# leaves the call allowed rather than denying every Skill and Bash call on the host.
 @test "slot-review-cap.sh runs on the Skill and Bash tools only and lets the call through when it fails" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
   run jaq -c '[.hooks | to_entries[] | .key as $event | .value[]
@@ -146,7 +148,9 @@ REPO="$BATS_TEST_DIRNAME/.."
        hook: (.hooks[] | select(.command == "~/.claude/agent-slot-hook.sh slot-review-cap.sh"))}
     | {event, matcher, async: (.hook.async // false), onFailure: (.hook.onFailure // "unset")}]' "$SETTINGS"
   echo "slot-review-cap.sh registrations: $output"
-  [ "$output" = '[{"event":"PreToolUse","matcher":"Skill|Bash","async":false,"onFailure":"unset"}]' ]
+  [ "$output" = '[{"event":"PreToolUse","matcher":"Skill|Bash","async":false,"onFailure":"unset"},'\
+'{"event":"PostToolUse","matcher":"Skill|Bash","async":false,"onFailure":"unset"},'\
+'{"event":"PostToolUseFailure","matcher":"Skill|Bash","async":false,"onFailure":"unset"}]' ]
 }
 
 # slot-scope-guard.sh judges a slot's `git push`, so it sits on the Bash tool alone. It is synchronous, since its answer

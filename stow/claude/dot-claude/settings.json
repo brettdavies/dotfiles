@@ -769,6 +769,28 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "Skill|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/agent-slot-hook.sh slot-review-cap.sh",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Skill|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/agent-slot-hook.sh slot-review-cap.sh",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "PreCompact": [
