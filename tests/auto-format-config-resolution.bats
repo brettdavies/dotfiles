@@ -78,6 +78,18 @@ line_count() {
   wc -l <"$1" | tr -d ' '
 }
 
+# install_aligner: put the table aligner where the hook looks for it.
+install_aligner() {
+  command -v uv >/dev/null 2>&1 || skip "uv not installed; the table aligner runs through it"
+  cp "$REPO_SRC/stow/claude/dot-claude/md-align-tables.py" "$HOME/.claude/"
+  chmod +x "$HOME/.claude/md-align-tables.py"
+}
+
+# write_table_style DIR STYLE: a local config that sets MD060's style.
+write_table_style() {
+  printf 'config:\n  MD060:\n    style: %s\n' "$2" >"$1/.markdownlint-cli2.yaml"
+}
+
 @test "the target repo's 9999 opt-out is honored from a session rooted elsewhere" {
   write_config "$OTHER" 9999
   write_md "$OTHER/README.md"
@@ -143,4 +155,30 @@ line_count() {
   write_md "$OTHER/README.md"
   run_hook "$OTHER/README.md"
   [ "$(line_count "$OTHER/README.md")" -gt 3 ]
+}
+
+@test "a repo whose MD060 style is compact keeps its compact table as written" {
+  install_aligner
+  write_table_style "$OTHER" compact
+  printf '# Heading\n\n| Name | Purpose |\n| --- | --- |\n| feat | New feature |\n' >"$OTHER/README.md"
+  cp "$OTHER/README.md" "$TMP/before.md"
+  run_hook "$OTHER/README.md"
+  diff -u "$TMP/before.md" "$OTHER/README.md"
+}
+
+@test "a repo whose MD060 style is tight keeps its tight table as written" {
+  install_aligner
+  write_table_style "$OTHER" tight
+  printf '# Heading\n\n|Name|Purpose|\n|---|---|\n|feat|New feature|\n' >"$OTHER/README.md"
+  cp "$OTHER/README.md" "$TMP/before.md"
+  run_hook "$OTHER/README.md"
+  diff -u "$TMP/before.md" "$OTHER/README.md"
+}
+
+@test "a repo with no MD060 setting gets aligned tables" {
+  install_aligner
+  write_config "$OTHER" 120
+  printf '# Heading\n\n| Name | Purpose |\n| --- | --- |\n| feat | New feature |\n' >"$OTHER/README.md"
+  run_hook "$OTHER/README.md"
+  grep -qxF '| ---- | ----------- |' "$OTHER/README.md"
 }
