@@ -146,11 +146,12 @@ REPO="$BATS_TEST_DIRNAME/.."
   run jaq -c '[.hooks | to_entries[] | .key as $event | .value[]
     | {event: $event, matcher: (.matcher // ""),
        hook: (.hooks[] | select(.command == "~/.claude/agent-slot-hook.sh slot-review-cap.sh"))}
-    | {event, matcher, async: (.hook.async // false), onFailure: (.hook.onFailure // "unset")}]' "$SETTINGS"
+    | {event, matcher, async: (.hook.async // false), onFailure: (.hook.onFailure // "unset")}] | sort_by(.event)' \
+    "$SETTINGS"
   echo "slot-review-cap.sh registrations: $output"
-  [ "$output" = '[{"event":"PreToolUse","matcher":"Skill|Bash","async":false,"onFailure":"unset"},'\
-'{"event":"PostToolUse","matcher":"Skill|Bash","async":false,"onFailure":"unset"},'\
-'{"event":"PostToolUseFailure","matcher":"Skill|Bash","async":false,"onFailure":"unset"}]' ]
+  [ "$output" = '[{"event":"PostToolUse","matcher":"Skill|Bash","async":false,"onFailure":"unset"},'\
+'{"event":"PostToolUseFailure","matcher":"Skill|Bash","async":false,"onFailure":"unset"},'\
+'{"event":"PreToolUse","matcher":"Skill|Bash","async":false,"onFailure":"unset"}]' ]
 }
 
 # slot-scope-guard.sh judges a slot's `git push`, so it sits on the Bash tool alone. It is synchronous, since its answer
