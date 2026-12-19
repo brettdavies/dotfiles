@@ -1,3 +1,4 @@
 [install]
-# Supply-chain safety: only install packages published at least 7 days ago
-minimumReleaseAge = 604800
+# Supply-chain safety: only install packages published at least 3 days ago, the
+# window config/shell/supply-chain.sh sets for the other tools.
+minimumReleaseAge = 259200

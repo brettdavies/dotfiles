@@ -22,7 +22,7 @@
 
 REPO_ROOT="$BATS_TEST_DIRNAME/.."
 SUPPLY_CHAIN_SH="$REPO_ROOT/config/shell/supply-chain.sh"
-COOLDOWN_DAYS=7
+COOLDOWN_DAYS=3
 MAX_CANDIDATE_PROBES=20
 
 # ----------------------------------------------------------------------------
@@ -105,7 +105,7 @@ _require_version() {
   _require_version "$(uv --version 2>/dev/null | awk '{print $2}')" "0.9.17" "uv" "brew upgrade uv"
 }
 
-@test "uv: supply-chain.sh exports UV_EXCLUDE_NEWER='7 days'" {
+@test "uv: supply-chain.sh exports UV_EXCLUDE_NEWER='3 days'" {
   command -v uv >/dev/null 2>&1 || skip "uv not installed"
   _require_version "$(uv --version 2>/dev/null | awk '{print $2}')" "0.9.17" "uv" "brew upgrade uv"
   local v
@@ -176,7 +176,7 @@ _require_version() {
   _require_version "$(npm --version 2>/dev/null)" "11.10.0" "npm" "brew upgrade node"
 }
 
-@test "npm: supply-chain.sh exports npm_config_min_release_age=7" {
+@test "npm: supply-chain.sh exports npm_config_min_release_age=3" {
   command -v npm >/dev/null 2>&1 || skip "npm not installed"
   _require_version "$(npm --version 2>/dev/null)" "11.10.0" "npm" "brew upgrade node"
   local v
@@ -339,7 +339,7 @@ _require_version() {
   _require_version "$(bundle --version 2>/dev/null | awk '{print $NF}')" "4.0.13" "Bundler" "gem update --system && gem install bundler -v '>= 4.0.13'"
 }
 
-@test "bundler: supply-chain.sh exports BUNDLE_COOLDOWN=7" {
+@test "bundler: supply-chain.sh exports BUNDLE_COOLDOWN=3" {
   command -v bundle >/dev/null 2>&1 || skip "bundler not installed"
   _require_version "$(bundle --version 2>/dev/null | awk '{print $NF}')" "4.0.13" "Bundler" "gem update --system && gem install bundler -v '>= 4.0.13'"
   local v
@@ -350,7 +350,7 @@ _require_version() {
   }
 }
 
-@test "bundler: global config (~/.bundle/config) carries cooldown=7" {
+@test "bundler: global config (~/.bundle/config) carries cooldown=3" {
   command -v bundle >/dev/null 2>&1 || skip "bundler not installed"
   _require_version "$(bundle --version 2>/dev/null | awk '{print $NF}')" "4.0.13" "Bundler" "gem update --system && gem install bundler -v '>= 4.0.13'"
   # Trigger the writer if it hasn't run yet in this process.
@@ -366,4 +366,19 @@ _require_version() {
       cat "$cfg"
       return 1
     }
+}
+
+# ----------------------------------------------------------------------------
+# bun
+# ----------------------------------------------------------------------------
+
+# Bun reads no environment variable for its cooldown, so stow/bun/dot-bunfig.toml
+# repeats the window as a literal in seconds and must keep step with the others.
+@test "bun: bunfig.toml's minimumReleaseAge is the same cooldown, in seconds" {
+  local v
+  v=$(sed -n 's/^minimumReleaseAge = \([0-9][0-9]*\)$/\1/p' "$REPO_ROOT/stow/bun/dot-bunfig.toml")
+  [ "$v" = "$((COOLDOWN_DAYS * 86400))" ] || {
+    echo "got: ${v:-no minimumReleaseAge line}"
+    return 1
+  }
 }
