@@ -1,5 +1,5 @@
 [Unit]
-Description=Pool NAS SMB Automount (openclaw share)
+Description=Pool NAS SMB Automount (bigdaddy_data share)
 # Automount creates /mnt/nas as an automount point. When any process accesses
 # /mnt/nas, systemd triggers mnt-nas.mount on demand. This solves the WiFi boot
 # race: the mount only happens when something actually needs the NAS, by which

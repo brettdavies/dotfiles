@@ -1,12 +1,11 @@
 #!/usr/bin/env bats
-# The Linux server's scheduled jobs: the vault agent-workspace sync and its health check, the GitHub stars sync, the
-# daily brew and uv tool upgrades, the save of the operator's own Rex tabs, the daily NVIDIA check, the daily watch for
-# the 620-server NVIDIA driver, and the weekly and post-release runs of the search presence monitor. They run as systemd
-# user timers shipped in shared stow packages, so every unit carries ConditionHost=bigdaddy and does nothing on any
-# other host that deploys them. stow-deploy restarts only the timers a host has enabled.
-# scripts/host-jobs-enable.sh enables them on that host, all but the search presence monitor's two, and retires the
-# crontab lines they replace. The same script enables the host's long-running user services: the Rex server that keeps
-# the account's tabs up with no client connected.
+# The Linux server's scheduled jobs: the GitHub stars sync, the daily brew and uv tool upgrades, the save of the
+# operator's own Rex tabs, the daily NVIDIA check, the daily watch for the 620-server NVIDIA driver, and the weekly and
+# post-release runs of the search presence monitor. They run as systemd user timers shipped in shared stow packages, so
+# every unit carries ConditionHost=bigdaddy and does nothing on any other host that deploys them. stow-deploy restarts
+# only the timers a host has enabled. scripts/host-jobs-enable.sh enables them on that host, all but the search presence
+# monitor's two, and retires the crontab lines they replace. The same script enables the host's long-running user
+# services: the Rex server that keeps the account's tabs up with no client connected.
 #
 # Run: bats tests/host-scheduled-jobs.bats
 
@@ -17,8 +16,6 @@ ENABLE="$REPO_ROOT/scripts/host-jobs-enable.sh"
 REX_SERVER="$LOCAL_UNITS/rex-server.service"
 
 HOST_JOBS=(
-  "$OBS_UNITS/vault-agent-sync"
-  "$OBS_UNITS/vault-agent-sync-check"
   "$LOCAL_UNITS/github-stars"
   "$LOCAL_UNITS/github-stars-clone"
   "$LOCAL_UNITS/brew-upgrade"
@@ -127,19 +124,6 @@ EOF
     grep -qx 'Persistent=true' "$job.timer"
     grep -qx 'WantedBy=timers.target' "$job.timer"
   done
-}
-
-@test "vault sync mirrors the agent workspace from the vault's scripts hourly" {
-  grep -qx 'ExecStart=%h/obsidian-vault/scripts/sync-to-pool.sh' "$OBS_UNITS/vault-agent-sync.service"
-  grep -qx 'OnCalendar=\*-\*-\* \*:00:00' "$OBS_UNITS/vault-agent-sync.timer"
-}
-
-@test "vault sync check runs the repo's check at five past, appending to its log and alerting through the journal" {
-  grep -qx 'ExecStart=%h/dotfiles/scripts/vault-agent-sync-check.sh' "$OBS_UNITS/vault-agent-sync-check.service"
-  grep -qx 'StandardOutput=append:%h/.openclaw/logs/pool-sync-check.log' "$OBS_UNITS/vault-agent-sync-check.service"
-  grep -qx 'StandardError=journal' "$OBS_UNITS/vault-agent-sync-check.service"
-  grep -qx 'SyslogLevel=err' "$OBS_UNITS/vault-agent-sync-check.service"
-  grep -qx 'OnCalendar=\*-\*-\* \*:05:00' "$OBS_UNITS/vault-agent-sync-check.timer"
 }
 
 @test "stars sync runs hourly and the clone pass at quarter hours, both randomized" {
