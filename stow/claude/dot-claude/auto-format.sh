@@ -320,8 +320,12 @@ case "$ext" in
     # PEP 723 inline metadata drives its own interpreter resolution. ---
     # Under a compact or tight MD060 style the lint step re-compacts the cell rows but keeps the delimiter row's
     # dashes, so aligning there leaves every table with a padded divider.
+    # MD060's default style, any, already accepts a table that is consistently compact or tight, so outside a repo
+    # that sets aligned the aligner leaves such tables as written.
+    align_style=any
+    [[ "$md060_style" == aligned ]] && align_style=aligned
     if [[ "$md060_style" != compact && "$md060_style" != tight ]] && [[ -x "$md_align" ]] && command -v uv &>/dev/null; then
-      "$md_align" "$file" 2>/dev/null || true
+      "$md_align" --style "$align_style" "$file" 2>/dev/null || true
     fi
 
     # --- Step 3: run markdownlint ---

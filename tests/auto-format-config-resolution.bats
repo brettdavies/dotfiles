@@ -175,9 +175,26 @@ write_table_style() {
   diff -u "$TMP/before.md" "$OTHER/README.md"
 }
 
-@test "a repo with no MD060 setting gets aligned tables" {
+@test "a repo with no MD060 setting keeps its compact table as written" {
   install_aligner
   write_config "$OTHER" 120
+  printf '# Heading\n\n| Name | Purpose |\n| --- | --- |\n| feat | New feature |\n' >"$OTHER/README.md"
+  cp "$OTHER/README.md" "$TMP/before.md"
+  run_hook "$OTHER/README.md"
+  diff -u "$TMP/before.md" "$OTHER/README.md"
+}
+
+@test "a repo with no MD060 setting gets a mixed table aligned" {
+  install_aligner
+  write_config "$OTHER" 120
+  printf '# Heading\n\n| Name | Purpose |\n|---|---|\n| feat | New feature |\n' >"$OTHER/README.md"
+  run_hook "$OTHER/README.md"
+  grep -qxF '| ---- | ----------- |' "$OTHER/README.md"
+}
+
+@test "a repo whose MD060 style is aligned gets its compact table aligned" {
+  install_aligner
+  write_table_style "$OTHER" aligned
   printf '# Heading\n\n| Name | Purpose |\n| --- | --- |\n| feat | New feature |\n' >"$OTHER/README.md"
   run_hook "$OTHER/README.md"
   grep -qxF '| ---- | ----------- |' "$OTHER/README.md"
