@@ -269,8 +269,8 @@ case "$ext" in
       exit 0
     fi
 
-    # Read the configured line width and table style from the config the walk
-    # above selected, falling back to the global one when that tree declares none.
+    # Read the configured line width from the config the walk above selected,
+    # falling back to the global one when that tree declares none.
     max_len=$md013_default
     md060_style=""
     if command -v yq &>/dev/null; then
@@ -284,7 +284,11 @@ case "$ext" in
       fi
       if [[ -n "$md_config" ]]; then
         max_len=$(yq ".config.MD013.line_length // $md013_default" "$md_config")
-        md060_style=$(yq '.config.MD060.style // ""' "$md_config")
+        # The table style is the one the lint step applies: the global config with the local one merged over it.
+        md060_base=$md_config
+        [[ -f "$global_config" ]] && md060_base=$global_config
+        md060_style=$(yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1) | .config.MD060.style // ""' \
+          "$md060_base" "$md_config")
       fi
     fi
 

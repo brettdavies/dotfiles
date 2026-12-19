@@ -175,6 +175,16 @@ write_table_style() {
   diff -u "$TMP/before.md" "$OTHER/README.md"
 }
 
+@test "a compact style set only in the global config leaves a repo's tables unpadded" {
+  install_aligner
+  yq '.config.MD060.style = "compact"' "$REPO_SRC/stow/claude/dot-markdownlint-cli2.yaml" >"$HOME/.markdownlint-cli2.yaml"
+  write_config "$OTHER" 120
+  printf '# Heading\n\n| Name | Purpose |\n|---|---|\n| feat | New feature |\n' >"$OTHER/README.md"
+  printf '# Heading\n\n| Name | Purpose |\n| --- | --- |\n| feat | New feature |\n' >"$TMP/expected.md"
+  run_hook "$OTHER/README.md"
+  diff -u "$TMP/expected.md" "$OTHER/README.md"
+}
+
 @test "a repo with no MD060 setting keeps its compact table as written" {
   install_aligner
   write_config "$OTHER" 120
