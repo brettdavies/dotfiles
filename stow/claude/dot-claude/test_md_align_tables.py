@@ -22,7 +22,6 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SCRIPT_PATH = SCRIPT_DIR / "md-align-tables.py"
-MDL_CONFIG = Path.home() / ".markdownlint-cli2.yaml"
 
 try:
     spec = importlib.util.spec_from_file_location("md_align", SCRIPT_PATH)
@@ -36,26 +35,35 @@ except ImportError as err:  # wcwidth absent
     IMPORT_ERROR = str(err)
 
 
-def align(text: str) -> str:
+def align(text: str, style: str = "aligned") -> str:
     """Run the script's own pipeline over `text` and return the result."""
-    return "".join(mod.process(text.splitlines(keepends=True)))
+    return "".join(mod.process(text.splitlines(keepends=True), style))
 
 
 def md060_errors(text: str) -> int:
-    """Count MD060 errors markdownlint reports for `text`."""
+    """Count MD060 errors markdownlint reports for `text`, fixable ones included.
+
+    The config enables MD060 alone at its default style, any, and the run starts
+    in the temporary directory, so no config in the caller's working directory
+    applies. Under `fix: true`, which the global and this repo's configs set,
+    markdownlint-cli2 rewrites the file and reports only what it could not fix.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "t.md"
         path.write_text(text)
+        config = Path(tmp) / ".markdownlint-cli2.yaml"
+        config.write_text("config:\n  default: false\n  MD060: true\n")
         proc = subprocess.run(
             [
                 "markdownlint-cli2",
                 "--config",
-                str(MDL_CONFIG),
+                str(config),
                 "--no-globs",
                 str(path),
             ],
             capture_output=True,
             text=True,
+            cwd=tmp,
         )
         return (proc.stdout + proc.stderr).count("MD060")
 
@@ -88,6 +96,25 @@ FRONTMATTER_TABLE = (
     "# Title\n"
 )
 
+# Tables MD060's `any` style already accepts as compact or tight, each paired
+# with markdownlint's own verdict on it, so `--style any` must leave them alone.
+UNPADDED_TABLES = {
+    "compact": "| Heading | Holds |\n| --- | --- |\n| `Added` | a new contract surface |\n",
+    "tight": "|Heading|Holds|\n|---|---|\n|`Added`|a new contract surface|\n",
+    "compact empty cell": "| a | b |\n| --- | --- |\n| | d |\n",
+    "tight empty cell": "|a|b|\n|---|---|\n|c||\n",
+    "compact no outer pipes": "a | b\n--- | ---\nc | d\n",
+    "compact escaped pipe": "| a \\| x | b |\n| --- | --- |\n| c | d |\n",
+    "compact indented": "  | a | b |\n  | --- | --- |\n  | longer cell | d |\n",
+}
+
+# Tables that pass neither, so `--style any` still aligns them.
+MIXED_TABLES = {
+    "compact cells, tight delimiter": "| a | b |\n|---|---|\n| longer cell | x |\n",
+    "two-space empty cell": "| a | b |\n| --- | --- |\n|  | d |\n",
+    "one padded row": "| a | b |\n| --- | --- |\n| c   | d |\n",
+}
+
 
 @unittest.skipIf(mod is None, f"wcwidth unavailable: {IMPORT_ERROR}")
 class DisplayWidthTest(unittest.TestCase):
@@ -106,10 +133,7 @@ class DisplayWidthTest(unittest.TestCase):
 
 
 @unittest.skipIf(mod is None, f"wcwidth unavailable: {IMPORT_ERROR}")
-@unittest.skipIf(
-    shutil.which("markdownlint-cli2") is None or not MDL_CONFIG.is_file(),
-    "markdownlint-cli2 or its global config is unavailable",
-)
+@unittest.skipIf(shutil.which("markdownlint-cli2") is None, "markdownlint-cli2 is unavailable")
 class MD060AgreementTest(unittest.TestCase):
     """The point of the script: what it emits must satisfy the rule it exists for."""
 
@@ -132,6 +156,34 @@ class MD060AgreementTest(unittest.TestCase):
             len(widths),
             msg=f"rows disagree on rendered width {sorted(widths)}:\n{out}",
         )
+
+    def test_tables_left_alone_under_any_already_satisfy_md060(self):
+        for name, src in UNPADDED_TABLES.items():
+            self.assertEqual(0, md060_errors(src), msg=f"markdownlint rejects {name!r}")
+
+    def test_tables_aligned_under_any_fail_md060_as_written(self):
+        for name, src in MIXED_TABLES.items():
+            self.assertGreater(md060_errors(src), 0, msg=f"markdownlint accepts {name!r}")
+            self.assertEqual(0, md060_errors(align(src, "any")), msg=name)
+
+
+@unittest.skipIf(mod is None, f"wcwidth unavailable: {IMPORT_ERROR}")
+class AnyStyleTest(unittest.TestCase):
+    """MD060's default style accepts compact and tight tables, so they stay as written."""
+
+    def test_compact_and_tight_tables_are_byte_identical(self):
+        for name, src in UNPADDED_TABLES.items():
+            doc = "# Title\n\n" + src + "\nProse after.\n"
+            self.assertEqual(doc, align(doc, "any"), msg=name)
+
+    def test_mixed_tables_are_aligned(self):
+        for name, src in MIXED_TABLES.items():
+            self.assertEqual(align(src), align(src, "any"), msg=name)
+            self.assertNotEqual(src, align(src, "any"), msg=name)
+
+    def test_aligned_style_still_aligns_a_compact_table(self):
+        src = UNPADDED_TABLES["compact"]
+        self.assertNotEqual(src, align(src, "aligned"))
 
 
 @unittest.skipIf(mod is None, f"wcwidth unavailable: {IMPORT_ERROR}")

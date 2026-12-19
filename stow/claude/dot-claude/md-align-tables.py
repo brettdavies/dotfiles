@@ -8,8 +8,8 @@
 Why this exists: markdownlint's MD060/table-column-style rule flags mixed
 compact/aligned table pipes, but its fix moves a table only toward the compact
 or tight style, and an aligned-style violation carries no fix (upstream
-DavidAnson/markdownlint#1980). This script normalizes every table in a file to
-aligned style so MD060 reports 0 errors.
+DavidAnson/markdownlint#1980). This script aligns every table in a file that
+the requested MD060 style would reject, so MD060 reports 0 errors.
 
 Behavior:
 - Operates in-place. Files with no tables are byte-identical after run.
@@ -20,10 +20,14 @@ Behavior:
   one-space gutter on both sides of every cell.
 - Escaped pipes inside cells (\\|) are preserved verbatim.
 - Measures cell content in display columns, matching MD060 (see display_width).
+- With `--style any`, MD060's default, a table that already passes as compact or
+  tight is left as it is, since that style accepts it; `--style aligned`, the
+  default here, aligns every table.
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from pathlib import Path
@@ -74,6 +78,40 @@ def split_row(line: str) -> list[str]:
         i += 1
     parts.append(buf)
     return [p.strip() for p in parts]
+
+
+def pipe_gaps(line: str) -> list[int]:
+    """Whitespace run on each side of every unescaped pipe in a table row.
+
+    A side at either end of the row is skipped, as MD060 skips it: indentation
+    before the row and spaces after its last pipe are no cell's padding.
+    """
+    s = line.rstrip("\n").strip()
+    gaps: list[int] = []
+    i = 0
+    while i < len(s):
+        if s[i] == "\\":
+            i += 2
+            continue
+        if s[i] == "|":
+            if i > 0:
+                gaps.append(i - len(s[:i].rstrip(" \t")))
+            if i < len(s) - 1:
+                rest = s[i + 1 :]
+                gaps.append(len(rest) - len(rest.lstrip(" \t")))
+        i += 1
+    return gaps
+
+
+def passes_unpadded_style(rows: list[str]) -> bool:
+    """True when the table already passes MD060's compact or tight style.
+
+    Compact puts exactly one space or tab between each pipe and the cell beside it,
+    tight puts none. The `any` style accepts either, so such a table is already
+    valid there and aligning it would only rewrite a deliberate style.
+    """
+    gaps = [g for row in rows for g in pipe_gaps(row)]
+    return all(g == 1 for g in gaps) or all(g == 0 for g in gaps)
 
 
 def parse_alignments(sep_cells: list[str]) -> list[str]:
@@ -162,7 +200,7 @@ def frontmatter_end(lines: list[str]) -> int:
     return len(lines)
 
 
-def process(lines: list[str]) -> list[str]:
+def process(lines: list[str], style: str = "aligned") -> list[str]:
     i = frontmatter_end(lines)
     result: list[str] = lines[:i]
     in_fence = False
@@ -197,6 +235,10 @@ def process(lines: list[str]) -> list[str]:
                     break
                 body.append(split_row(nxt))
                 j += 1
+            if style == "any" and passes_unpadded_style(lines[i:j]):
+                result.extend(lines[i:j])
+                i = j
+                continue
             formatted = format_table(header_cells, sep_cells, body)
             result.extend(l + "\n" for l in formatted)
             i = j
@@ -207,11 +249,17 @@ def process(lines: list[str]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2 or argv[1] in {"-h", "--help"}:
-        print("usage: md-align-tables.py <file> [<file> ...]", file=sys.stderr)
-        return 0 if len(argv) >= 2 else 2
+    parser = argparse.ArgumentParser(prog="md-align-tables.py")
+    parser.add_argument(
+        "--style",
+        choices=("aligned", "any"),
+        default="aligned",
+        help="MD060 style to satisfy: aligned (default) aligns every table; any leaves compact and tight tables alone",
+    )
+    parser.add_argument("files", nargs="+", metavar="file")
+    args = parser.parse_args(argv[1:])
     rc = 0
-    for path in argv[1:]:
+    for path in args.files:
         p = Path(path)
         try:
             text = p.read_text()
@@ -220,7 +268,7 @@ def main(argv: list[str]) -> int:
             rc = 1
             continue
         lines = text.splitlines(keepends=True)
-        new_text = "".join(process(lines))
+        new_text = "".join(process(lines, args.style))
         if new_text != text:
             p.write_text(new_text)
     return rc
