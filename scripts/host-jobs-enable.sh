@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# One-shot enable script for the Linux server's scheduled jobs and long-running user services. The timers run the vault
-# agent-workspace mirror and its health check, the GitHub stars sync, the daily brew and uv tool upgrades, the save of
-# the operator's own Rex tabs every 2 minutes, the daily NVIDIA check, and the daily watch for the 620-server NVIDIA
-# driver. The service keeps the account's Rex server running with no client connected. agent-slot's install links and
-# enables agent-slot's own timers.
+# One-shot enable script for the Linux server's scheduled jobs and long-running user services. The timers run the
+# GitHub stars sync, the daily brew and uv tool upgrades, the save of the operator's own Rex tabs every 2 minutes, the
+# daily NVIDIA check, and the daily watch for the 620-server NVIDIA driver. The service keeps the account's Rex server
+# running with no client connected. agent-slot's install links and enables agent-slot's own timers.
 #
-# The units ship in the shared `obsidian` and `local` packages and carry ConditionHost=bigdaddy, so a deploy on any
-# other host leaves them inert. This script enables them on that host and retires the crontab lines the timers replace.
+# The units ship in the shared `local` package and carry ConditionHost=bigdaddy, so a deploy on any other host leaves
+# them inert. This script enables them on that host and retires the crontab lines the timers replace.
 #
 # The stars sync authenticates with a read-only GitHub token that the units load from ~/.config/github-stars/env. When
 # that file is missing, this script writes it from 1Password through the 1password skill's read_field.sh; without

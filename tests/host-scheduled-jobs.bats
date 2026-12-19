@@ -1,11 +1,11 @@
 #!/usr/bin/env bats
-# The Linux server's scheduled jobs: the GitHub stars sync, the daily brew and uv tool upgrades, the save of the operator's own Rex tabs, the daily NVIDIA check, the daily watch for
-# the 620-server NVIDIA driver, and the weekly and post-release runs of the search presence monitor. They run as systemd
-# user timers shipped in shared stow packages, so every unit carries ConditionHost=bigdaddy and does nothing on any
-# other host that deploys them. stow-deploy restarts only the timers a host has enabled.
-# scripts/host-jobs-enable.sh enables them on that host, all but the search presence monitor's two, and retires the
-# crontab lines they replace. The same script enables the host's long-running user services: the Rex server that keeps
-# the account's tabs up with no client connected.
+# The Linux server's scheduled jobs: the GitHub stars sync, the daily brew and uv tool upgrades, the save of the
+# operator's own Rex tabs, the daily NVIDIA check, the daily watch for the 620-server NVIDIA driver, and the weekly and
+# post-release runs of the search presence monitor. They run as systemd user timers shipped in shared stow packages, so
+# every unit carries ConditionHost=bigdaddy and does nothing on any other host that deploys them. stow-deploy restarts
+# only the timers a host has enabled. scripts/host-jobs-enable.sh enables them on that host, all but the search presence
+# monitor's two, and retires the crontab lines they replace. The same script enables the host's long-running user
+# services: the Rex server that keeps the account's tabs up with no client connected.
 #
 # Run: bats tests/host-scheduled-jobs.bats
 
