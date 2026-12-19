@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Claude Code SessionStart hook: names the failed systemd user units, each with its own status text when it set one, in
 # one JSON object, whose systemMessage shows under the startup banner and whose additionalContext reaches Claude. A oneshot job that fails stays failed until its next run
-# succeeds, so a stalled scheduled job, such as vault-agent-sync-check on a stalled NAS mirror, shows at the start of
+# succeeds, so a stalled scheduled job, such as nvidia-gpu-verify after a failed GPU check, shows at the start of
 # every session on the host. Prints nothing when no unit has failed or there is no user manager to ask (macOS has no
 # systemctl). Every path exits 0, so the hook never blocks or fails a session start.
 

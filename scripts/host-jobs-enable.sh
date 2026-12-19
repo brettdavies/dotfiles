@@ -30,8 +30,6 @@ if [ "$(hostname -s)" != "$EXPECTED_HOST" ]; then
 fi
 
 TIMERS=(
-  vault-agent-sync.timer
-  vault-agent-sync-check.timer
   github-stars.timer
   github-stars-clone.timer
   brew-upgrade.timer
