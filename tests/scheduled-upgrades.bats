@@ -45,11 +45,12 @@ esac
 EOF
   cat >"$STUBS/brew" <<'EOF'
 #!/bin/sh
-printf '%s|%s\n' "$*" "${HOMEBREW_NO_ANALYTICS-}" >>"$BREW_LOG"
+printf '%s|%s\n' "$*" "${HOMEBREW_NO_ANALYTICS-}${HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK:+|nodeps}" >>"$BREW_LOG"
 case "$*" in
   --version) echo "Homebrew 5.0.0" ;;
   --prefix) echo "$STUB_BREW_PREFIX" ;;
   "outdated --formula --verbose") printf '%s' "${STUB_BREW_OUTDATED-}" ;;
+  "uses --installed --recursive "*) printf '%s' "${STUB_BREW_USES-}" ;;
   "formula "*)
     tap=${2%/*}
     echo "$STUB_TAPS/${tap%%/*}/homebrew-${tap#*/}/Formula/${2##*/}.rb"
@@ -201,39 +202,55 @@ _assert_run_log() {
   [ "$status" -eq 1 ]
 }
 
-# The window comes from supply-chain.sh, so the two formulae in a third-party tap last changed an hour inside it and an
-# hour past it, by commit time. The first-party tap, homebrew/core, and a formula pinned by hand take no age check.
-@test "brew job holds a third-party tap formula its tap changed inside the cooldown and upgrades the rest" {
-  local days tap="$STUB_TAPS/acme/homebrew-tools" now
+# The window comes from supply-chain.sh, so the third-party tap's formula files last changed on this machine six hours
+# inside it and six hours past it, a margin wider than a DST shift in `touch -t`'s local time. needs-young is past the
+# window but depends on young. The first-party tap, homebrew/core, and a formula pinned by hand take no age check.
+@test "brew job holds a tap formula received inside the cooldown and what depends on it, and upgrades the rest" {
+  local days tap="$STUB_TAPS/acme/homebrew-tools" now f t stamp
   days=$(env -u BREW_TAP_COOLDOWN_DAYS bash -c '. "$1"; printf %s "$BREW_TAP_COOLDOWN_DAYS"' _ \
     "$REPO_ROOT/config/shell/supply-chain.sh")
   [ -n "$days" ]
   now=$(date +%s)
   mkdir -p "$tap/Formula"
-  git -C "$tap" init -q
-  for f in old:$((now - days * 86400 - 3600)) young:$((now - days * 86400 + 3600)); do
+  for f in old:$((now - days * 86400 - 21600)) young:$((now - days * 86400 + 21600)) \
+    needs-young:$((now - days * 86400 - 21600)); do
+    t=${f#*:}
+    stamp=$(date -r "$t" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$t" +%Y%m%d%H%M.%S)
     : >"$tap/Formula/${f%%:*}.rb"
-    git -C "$tap" add "Formula/${f%%:*}.rb"
-    GIT_COMMITTER_DATE="@${f#*:}" git -C "$tap" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false \
-      commit -q -m "${f%%:*}"
+    touch -t "$stamp" "$tap/Formula/${f%%:*}.rb"
   done
   export STUB_BREW_OUTDATED='acme/tools/young (1.0) < 1.1
 acme/tools/old (1.0) < 1.1
+acme/tools/needs-young (1.0) < 1.1
 brettdavies/tap/mine (1.0) < 1.1
 uv (0.11.19) < 0.11.20
 pinned-by-hand (1.0) < 2.0 [pinned at 1.0]
+' STUB_BREW_USES='acme/tools/needs-young
+not-outdated
 '
   run env -u DOTFILES_SHELL_DIR -u BREW_TAP_COOLDOWN_DAYS PATH="$STUBS:$PATH" bash "$BREW_JOB"
   [ "$status" -eq 0 ]
   _assert_run_log brew-upgrade
   [ "$(cut -d'|' -f1 "$BREW_LOG" | grep -v -e '^list ' -e '^--version' -e '^--prefix')" = "$(printf '%s\n' update \
-    'outdated --formula --verbose' 'formula acme/tools/young' 'formula acme/tools/old' 'upgrade -y --cask' \
-    'upgrade -y --formula acme/tools/old brettdavies/tap/mine uv' cleanup)" ]
+    'outdated --formula --verbose' 'formula acme/tools/young' 'formula acme/tools/old' 'formula acme/tools/needs-young' \
+    'uses --installed --recursive acme/tools/young' 'upgrade -y --formula acme/tools/old brettdavies/tap/mine uv' \
+    'upgrade -y --cask' cleanup)" ]
+  grep -qFx 'upgrade -y --formula acme/tools/old brettdavies/tap/mine uv|1|nodeps' "$BREW_LOG"
   printf '%s\n' "$output" | jaq -c --arg d "$days" 'select(.event == "output" and .level == "info"
-    and (.line | startswith("Holding acme/tools/young: its tap changed it inside the \($d)-day release cooldown")))' |
-    grep -q .
+    and (.line | startswith("Holding acme/tools/young: its tap'"'"'s change reached this machine "))
+    and (.line | contains(", inside the \($d)-day release cooldown; it upgrades in ")))' | grep -q .
+  printf '%s\n' "$output" | jaq -c 'select(.event == "output" and .level == "info"
+    and .line == "Holding acme/tools/needs-young: it depends on a formula held back in this run")' | grep -q .
   [ "$(printf '%s\n' "$output" | head -n 1 | jaq -r '.settings.BREW_TAP_COOLDOWN_DAYS')" = "$days" ]
   [ "$(printf '%s' "$END" | jaq -c '[.outcome, .reason]')" = '["success","ok"]' ]
+  # Plain `brew upgrade` keeps going past one failing item, so a failed formula upgrade still lets casks upgrade.
+  : >"$BREW_LOG"
+  run env STUB_BREW_FAIL=upgrade PATH="$STUBS:$PATH" bash -c '. "$1"; bu --no-greedy' _ \
+    "$REPO_ROOT/config/shell/shell-functions"
+  [ "$status" -eq 1 ]
+  [ "$(cut -d'|' -f1 "$BREW_LOG" | grep -c '^upgrade ')" -eq 2 ]
+  run grep -q '^cleanup' "$BREW_LOG"
+  [ "$status" -ne 0 ]
 }
 
 @test "brew job upgrades nothing when the shell helpers leave the tap cooldown unset" {

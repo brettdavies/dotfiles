@@ -83,14 +83,25 @@ ollama-update() { curl -fsSL https://ollama.com/install.sh | sudo sh; }
 #
 # Homebrew has no release cooldown: `brew upgrade` installs a release minutes
 # after a tap publishes it. With $BREW_TAP_COOLDOWN_DAYS set (supply-chain.sh),
-# a formula from a third-party tap waits until that many days after the last
-# commit to its formula file in the tap's clone. brettdavies/tap is first-party,
-# and homebrew/core formulae, which carry no tap prefix, ship through review.
-# A held formula leaves an explicit upgrade list, which must also leave out
-# formulae pinned by hand: brew fails a run that names one.
+# a formula from a third-party tap waits until that many days after `brew
+# update` last wrote its formula file into the tap's clone. That mtime is when
+# this machine received the change, never before the tap published it; a commit
+# date is not, since whoever pushes to the tap sets it and a merged pull request
+# keeps its branch's older date. brettdavies/tap is first-party, and
+# homebrew/core formulae, which carry no tap prefix, ship through review.
+# `command stat`, because zsh's stat module replaces stat with a builtin that
+# takes neither GNU's -c nor BSD's -f.
+#
+# On a night something is held, bu names the rest for brew, leaving out
+# formulae pinned by hand, since brew fails a run that names one. brew also
+# upgrades a named formula's outdated dependencies and installed dependents,
+# either of which can be a held formula, so whatever depends on a held formula
+# waits too and the named run turns off the dependents check. Formulae go before
+# casks, as plain `brew upgrade` orders them, and a failure in one still lets
+# the other run.
 bu() {
-    local greedy=--greedy outdated line name file changed age window held=
-    local -a keep=()
+    local greedy=--greedy outdated line name file changed age window users='' rc=0
+    local -a keep=() held=() named=()
     case ${1-} in
         '') ;;
         --no-greedy) greedy= ;;
@@ -107,12 +118,11 @@ bu() {
                 brettdavies/tap/*) ;;
                 */*/*)
                     file=$(brew formula "$name") || return
-                    changed=$(git -C "${file%/*}" log -1 --format=%ct -- "$file") || return
-                    [ -n "$changed" ] || { echo "Error: no commit in its tap touches $file" >&2; return 1; }
+                    changed=$(command stat -c %Y "$file" 2>/dev/null || command stat -f %m "$file") || return
                     age=$(($(date +%s) - changed))
                     if [ "$age" -lt "$window" ]; then
-                        echo "Holding $name: its tap changed it inside the ${BREW_TAP_COOLDOWN_DAYS}-day release cooldown, $((age / 3600)) h ago; it upgrades in $(((window - age + 3599) / 3600)) h"
-                        held=1
+                        echo "Holding $name: its tap's change reached this machine $((age / 3600)) h ago, inside the ${BREW_TAP_COOLDOWN_DAYS}-day release cooldown; it upgrades in $(((window - age + 3599) / 3600)) h"
+                        held+=("$name")
                         continue
                     fi
                     ;;
@@ -120,11 +130,21 @@ bu() {
             keep+=("$name")
         done <<<"$outdated"
     fi
-    if [ -z "$held" ]; then
+    if [ "${#held[@]}" -eq 0 ]; then
         brew upgrade ${greedy:+"$greedy"} -y || return
     else
-        brew upgrade ${greedy:+"$greedy"} -y --cask || return
-        [ "${#keep[@]}" -eq 0 ] || brew upgrade -y --formula "${keep[@]}" || return
+        for name in "${held[@]}"; do
+            users=$users$'\n'$(brew uses --installed --recursive "$name") || return
+        done
+        for name in "${keep[@]}"; do
+            case $users$'\n' in
+                *$'\n'"$name"$'\n'*) echo "Holding $name: it depends on a formula held back in this run" ;;
+                *) named+=("$name") ;;
+            esac
+        done
+        [ "${#named[@]}" -eq 0 ] || HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew upgrade -y --formula "${named[@]}" || rc=$?
+        brew upgrade ${greedy:+"$greedy"} -y --cask || rc=$?
+        [ "$rc" -eq 0 ] || return "$rc"
     fi
     brew cleanup
 }
