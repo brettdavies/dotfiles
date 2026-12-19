@@ -80,14 +80,51 @@ ollama-update() { curl -fsSL https://ollama.com/install.sh | sudo sh; }
 # No platform guard: Homebrew Cask is macOS-only, but `--greedy` is parsed the
 # same on Linux and simply matches nothing there, so both flags are a no-op
 # rather than an error on the Linux hosts in this fleet.
+#
+# Homebrew has no release cooldown: `brew upgrade` installs a release minutes
+# after a tap publishes it. With $BREW_TAP_COOLDOWN_DAYS set (supply-chain.sh),
+# a formula from a third-party tap waits until that many days after the last
+# commit to its formula file in the tap's clone. brettdavies/tap is first-party,
+# and homebrew/core formulae, which carry no tap prefix, ship through review.
+# A held formula leaves an explicit upgrade list, which must also leave out
+# formulae pinned by hand: brew fails a run that names one.
 bu() {
-    local greedy=--greedy
+    local greedy=--greedy outdated line name file changed age window held=
+    local -a keep=()
     case ${1-} in
         '') ;;
         --no-greedy) greedy= ;;
         *) echo "usage: bu [--no-greedy]" >&2; return 2 ;;
     esac
     brew update || return
-    brew upgrade ${greedy:+"$greedy"} -y || return
+    if [ -n "${BREW_TAP_COOLDOWN_DAYS-}" ]; then
+        outdated=$(brew outdated --formula --verbose) || return
+        window=$((BREW_TAP_COOLDOWN_DAYS * 86400))
+        while IFS= read -r line; do
+            name=${line%% *}
+            case $line in '' | *'[pinned at '*) continue ;; esac
+            case $name in
+                brettdavies/tap/*) ;;
+                */*/*)
+                    file=$(brew formula "$name") || return
+                    changed=$(git -C "${file%/*}" log -1 --format=%ct -- "$file") || return
+                    [ -n "$changed" ] || { echo "Error: no commit in its tap touches $file" >&2; return 1; }
+                    age=$(($(date +%s) - changed))
+                    if [ "$age" -lt "$window" ]; then
+                        echo "Holding $name: its tap changed it inside the ${BREW_TAP_COOLDOWN_DAYS}-day release cooldown, $((age / 3600)) h ago; it upgrades in $(((window - age + 3599) / 3600)) h"
+                        held=1
+                        continue
+                    fi
+                    ;;
+            esac
+            keep+=("$name")
+        done <<<"$outdated"
+    fi
+    if [ -z "$held" ]; then
+        brew upgrade ${greedy:+"$greedy"} -y || return
+    else
+        brew upgrade ${greedy:+"$greedy"} -y --cask || return
+        [ "${#keep[@]}" -eq 0 ] || brew upgrade -y --formula "${keep[@]}" || return
+    fi
     brew cleanup
 }

@@ -23,6 +23,11 @@ _sc_days=3
 _sc_hours=$((_sc_days * 24))
 _sc_minutes=$((_sc_hours * 60))
 
+# Homebrew — no release-age setting of its own. `bu` (shell-functions) holds back
+# a formula from a third-party tap whose tap changed it within this many days,
+# and scripts/upgrade/brew.sh refuses to run without it.
+export BREW_TAP_COOLDOWN_DAYS="$_sc_days"
+
 # uv/uvx/uv run — native relative duration (v0.9.17+)
 export UV_EXCLUDE_NEWER="${_sc_days} days"
 

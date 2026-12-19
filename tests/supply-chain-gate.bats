@@ -382,3 +382,18 @@ _require_version() {
     return 1
   }
 }
+
+# ----------------------------------------------------------------------------
+# Homebrew
+# ----------------------------------------------------------------------------
+
+# Homebrew has no release-age setting; `bu` holds back a third-party tap's
+# formula younger than this, and scripts/upgrade/brew.sh refuses to run without it.
+@test "brew: supply-chain.sh exports BREW_TAP_COOLDOWN_DAYS=3" {
+  local v
+  v=$(_sourced_var BREW_TAP_COOLDOWN_DAYS)
+  [ "$v" = "$COOLDOWN_DAYS" ] || {
+    echo "got: $v"
+    return 1
+  }
+}
