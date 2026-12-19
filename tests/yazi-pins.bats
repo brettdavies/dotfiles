@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # The yazi pin bump: scripts/upgrade/yazi-pins.sh moves package.toml to the newest upstream revisions past the
-# seven-day gate, proves them, and lands them through a merged PR.
+# release cooldown, proves them, and lands them through a merged PR.
 #
 # Run: bats tests/yazi-pins.bats
 # run-tests: parallel
@@ -9,7 +9,7 @@ bats_require_minimum_version 1.5.0
 
 REPO_ROOT="$BATS_TEST_DIRNAME/.."
 BUMP="$REPO_ROOT/scripts/upgrade/yazi-pins.sh"
-# 2026-11-02T00:00:00Z: the seven-day cutoff is 2026-10-26T00:00:00Z.
+# 2026-11-02T00:00:00Z: under the 3-day cooldown setup exports, the cutoff is 2026-10-30T00:00:00Z.
 NOW=1793577600
 
 # ---------------------------------------------------------------------------
@@ -129,7 +129,8 @@ setup() {
   export T=$BATS_TEST_TMPDIR
   cp -R "$BATS_FILE_TMPDIR/template/." "$T/"
   git -C "$T/checkout" remote set-url origin "$T/origin.git"
-  export YAZI_PINS_STATE_DIR="$T/state" YAZI_PINS_CHECK_CMD="$BATS_FILE_TMPDIR/bin/check" YAZI_PINS_POLL_S=0 YAZI_PINS_NOW=$NOW
+  export YAZI_PINS_STATE_DIR="$T/state" YAZI_PINS_CHECK_CMD="$BATS_FILE_TMPDIR/bin/check" YAZI_PINS_POLL_S=0 YAZI_PINS_NOW=$NOW \
+    YAZI_PINS_COOLDOWN_DAYS=3
 }
 
 _bump() {
@@ -182,6 +183,7 @@ _branch_pins() { # the package.toml on the pushed bump branch
   [ "$(cat "$T/checkout/stow/yazi/dot-config/yazi/package.toml")" = "$(_pins ccccccc bbbbbbb)" ]
   [ "$(grep -v "HOME=.*/yazi-pins\." "$T/ya.log")" = "pkg install --discard HOME=$HOME" ]
   grep -qF 'To install them at once: `git -C ~/dotfiles pull --ff-only && ya pkg install --discard`' "$T/pr-body"
+  grep -qF 'reached its default branch at least 3 days ago, by GitHub' "$T/pr-body"
   [ "$(cat "$T/state/yazi-pins-proven")" = 26.10.1 ]
   [ ! -e "$T/state/yazi-pins-pr" ]
 }
@@ -319,11 +321,24 @@ _branch_pins() { # the package.toml on the pushed bump branch
     '["failed","upstream-unreachable",1,"yazi-rs/plugins","rerun"]' ]
   msg=$(_field .message)
   [[ "$msg" == *"check: failed-fetchers (pane $T/state/yazi-pins-check.txt)"* ]]
-  [[ "$msg" == *"git.yazi cannot be checked for changes since 2026-10-26T00:00:00Z"* ]]
+  [[ "$msg" == *"git.yazi cannot be checked for changes since 2026-10-30T00:00:00Z"* ]]
   [[ "$BUMP_ERR" == *"gh: Not Found (HTTP 404)"* ]]
   [ ! -e "$T/state/yazi-pins-proven" ]
   run grep -c 'pr create' "$T/gh.log"
   [ "$output" = 0 ]
+}
+
+@test "the bump moves no pin when the shell that started it leaves the release cooldown unset" {
+  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
+  unset YAZI_PINS_COOLDOWN_DAYS
+  _bump
+  [ "$BUMP_STATUS" -eq 1 ]
+  [ "$(_field '[.outcome, .reason, .exit_code, .next_step.action] | tostring')" = \
+    '["failed","cooldown-unset",1,"rerun"]' ]
+  root=$(cd "$REPO_ROOT" && pwd)
+  [ "$(_field .next_step.command)" = "bash -c '. \"\$1\" && exec \"\$2\"' _ $root/config/shell/supply-chain.sh $root/scripts/upgrade/yazi-pins.sh" ]
+  [ ! -e "$T/gh.log" ]
+  [ ! -e "$T/state/yazi-pins-proven" ]
 }
 
 @test "an unknown argument is a usage error that names the flags" {

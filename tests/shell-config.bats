@@ -212,6 +212,16 @@ CONFIG_DIR="$BATS_TEST_DIRNAME/../config/shell"
   grep -q '\[\[ \$- == \*i\* \]\] || return' "$STOW_DIR/zsh/dot-zshrc"
 }
 
+@test "zshrc loads zstat and leaves stat to the system binary" {
+  local line
+  line=$(grep -E '^[^#]*zmodload[^#]*zsh/stat' "$STOW_DIR/zsh/dot-zshrc")
+  [ -n "$line" ]
+  run zsh -f -c "$line; whence -w stat zstat"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "stat: command" ]
+  [ "${lines[1]}" = "zstat: builtin" ]
+}
+
 @test "zshrc leaves compinit to oh-my-zsh" {
   # A second compinit replaces the completion table oh-my-zsh built, dropping
   # every completion registered after its dump was read.

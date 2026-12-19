@@ -28,6 +28,10 @@ _sc_minutes=$((_sc_hours * 60))
 # days, and scripts/upgrade/brew.sh refuses to run without it.
 export BREW_TAP_COOLDOWN_DAYS="$_sc_days"
 
+# yazi plugin pins — scripts/upgrade/yazi-pins.sh takes an upstream commit only
+# once it has been on its branch this many days, and refuses to run without it.
+export YAZI_PINS_COOLDOWN_DAYS="$_sc_days"
+
 # uv/uvx/uv run — native relative duration (v0.9.17+)
 export UV_EXCLUDE_NEWER="${_sc_days} days"
 
