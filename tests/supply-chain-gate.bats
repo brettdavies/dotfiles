@@ -397,3 +397,14 @@ _require_version() {
     return 1
   }
 }
+
+# The yazi pin bump takes an upstream commit only once it has been on its branch
+# this long, and refuses to move any pin without it.
+@test "yazi pins: supply-chain.sh exports YAZI_PINS_COOLDOWN_DAYS=3" {
+  local v
+  v=$(_sourced_var YAZI_PINS_COOLDOWN_DAYS)
+  [ "$v" = "$COOLDOWN_DAYS" ] || {
+    echo "got: $v"
+    return 1
+  }
+}

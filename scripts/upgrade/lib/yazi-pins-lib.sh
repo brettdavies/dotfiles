@@ -3,9 +3,8 @@
 # installing them into a scratch HOME, and landing the PR.
 
 # The gate measures how long a commit has been on the upstream branch by GitHub's own push time (the repository
-# activity API), not by commit dates, which whoever pushes the commit sets.
-# shellcheck disable=SC2034 # read by yazi-pins.sh
-YAZI_PINS_GATE_S=$((7 * 24 * 3600))
+# activity API), not by commit dates, which whoever pushes the commit sets. Its length is YAZI_PINS_COOLDOWN_DAYS,
+# which config/shell/supply-chain.sh sets to the release cooldown every package manager on the machine uses.
 
 # Usage: yazi_pins_parse <package.toml>
 # Prints one "kind|use|rev|hash" line per dep, kind plugin or flavor, in file order.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Moves the yazi plugin and flavor pins in stow/yazi/dot-config/yazi/package.toml to each upstream repo's newest
-# commit past the seven-day gate, proves them in a running yazi, and lands them through a squash-merged PR. The brew
+# commit past the release cooldown, proves them in a running yazi, and lands them through a squash-merged PR. The brew
 # job runs it on the Linux server whenever the installed yazi differs from the version the pins were last proven on.
 #
 # Usage: scripts/upgrade/yazi-pins.sh [--base BRANCH] [--repo URL] [--gh-repo OWNER/NAME] [--checkout PATH]
@@ -11,8 +11,9 @@
 #
 # Progress goes to stderr; the last stdout line is the outcome object run-log.sh records as yazi_pins.
 # Exit codes: 0 bumped or not-needed, 75 waiting, 1 failed, 2 usage.
-# Env: YAZI_PINS_STATE_DIR, YAZI_PINS_CHECK_CMD, YAZI_PINS_CI_TIMEOUT, YAZI_PINS_POLL_S, YAZI_PINS_NOW (epoch
-# seconds), YAZI_CHECK_TIMEOUT. BOOTSTRAP.md#yazi-plugin-pins lists the outcomes and reasons.
+# Env: YAZI_PINS_COOLDOWN_DAYS (required; config/shell/supply-chain.sh sets it), YAZI_PINS_STATE_DIR,
+# YAZI_PINS_CHECK_CMD, YAZI_PINS_CI_TIMEOUT, YAZI_PINS_POLL_S, YAZI_PINS_NOW (epoch seconds), YAZI_CHECK_TIMEOUT.
+# BOOTSTRAP.md#yazi-plugin-pins lists the outcomes and reasons.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -68,9 +69,6 @@ YAZI_VERSION=$(yazi --version 2>/dev/null | awk '/Version:/ { print $2; exit }' 
 work=$(mktemp -d "${TMPDIR:-/tmp}/yazi-pins.XXXXXX")
 trap 'tmux -L "yazi-pins-check-$$" kill-server 2>/dev/null || true; rm -rf "$work"' EXIT
 
-now=${YAZI_PINS_NOW:-$(date +%s)}
-cutoff=$(yazi_pins_iso $((now - YAZI_PINS_GATE_S)))
-
 # Usage: emit <outcome> <reason> <message> <value> <pr> <host-json> <action> <command>
 # Prints the outcome object and exits with the outcome's code. bumped and not-needed stamp the yazi version the pins
 # are now proven on, which is what keeps the brew job from running the bump again for it.
@@ -96,6 +94,12 @@ emit() {
   exit "$code"
 }
 [ -n "$YAZI_VERSION" ] || emit failed check-failed "yazi --version printed no version" "" "" null rerun "$SELF"
+supply_chain=$(cd "$here/../.." && pwd)/config/shell/supply-chain.sh
+[ -n "${YAZI_PINS_COOLDOWN_DAYS-}" ] \
+  || emit failed cooldown-unset "YAZI_PINS_COOLDOWN_DAYS is unset, so the shell that started the bump did not load $supply_chain; refusing to move any pin without a release cooldown" \
+    "" "" null inspect-config "grep -n YAZI_PINS_COOLDOWN_DAYS $supply_chain"
+now=${YAZI_PINS_NOW:-$(date +%s)}
+cutoff=$(yazi_pins_iso $((now - YAZI_PINS_COOLDOWN_DAYS * 86400)))
 
 # Fast-forwards the host checkout when it sits on the base branch, then installs what it now pins over the old pins'
 # files (--discard, for the reason yazi_pkg_install in lib/yazi.sh gives); git refuses on its own when a local edit
