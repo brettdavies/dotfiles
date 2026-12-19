@@ -275,10 +275,10 @@ unit's, so systemd-oomd stops only the terminal that used too much.
 System-level systemd units are **not** managed by stow (which targets `$HOME`). They live in `config/systemd/system/`
 and are deployed via `scripts/nas-deploy.sh`, which copies them to `/etc/systemd/system/` and activates them.
 
-| Unit                | Purpose                                         |
-| ------------------- | ----------------------------------------------- |
-| `mnt-nas.mount`     | SMB mount for the NAS (`//<nas-host>/openclaw`) |
-| `mnt-nas.automount` | On-demand automount, solves WiFi boot race      |
+| Unit                | Purpose                                              |
+| ------------------- | ---------------------------------------------------- |
+| `mnt-nas.mount`     | SMB mount for the NAS (`//<nas-host>/bigdaddy_data`) |
+| `mnt-nas.automount` | On-demand automount, solves WiFi boot race           |
 
 **Deploy:** `sudo scripts/nas-deploy.sh` (requires `/root/.smbcredentials-<nas-host>` from 1Password).
 

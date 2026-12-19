@@ -738,11 +738,12 @@ sudo systemctl reboot
 ```
 
 At the console, pick the stick from the firmware's one-time boot menu. In the live session, join the WiFi and open a
-terminal. `<nas>` is the host in the `What=` line of `config/systemd/system/mnt-nas.mount`:
+terminal. `<nas>` is the host in the `What=` line of `config/systemd/system/mnt-nas.mount`, and `mount` asks for the
+password of the `pool-nas` item in 1Password:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y cifs-utils zstd
-sudo mkdir -p /mnt/nas && sudo mount -t cifs -o sec=none,vers=3.1.1 //<nas>/openclaw /mnt/nas
+sudo mkdir -p /mnt/nas && sudo mount -t cifs -o username=bigdaddy,vers=3.1.1 //<nas>/bigdaddy_data /mnt/nas
 ls /mnt/nas/backups/ubuntu-26-04/iso
 sudo reboot
 ```
