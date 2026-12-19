@@ -5,7 +5,8 @@
 # keys vary in accepted unit (days, minutes, hours, absolute timestamp);
 # _sc_hours, _sc_minutes, and a derived date string are computed from _sc_days.
 #
-# bun — no env-var support; configured via stow/bun/dot-bunfig.toml (~/.bunfig.toml)
+# bun — no env-var support; stow/bun/dot-bunfig.toml (~/.bunfig.toml) repeats the
+# window in seconds, and tests/supply-chain-gate.bats fails when the two differ.
 #
 # npm and pnpm both consume the shared `npm_config_*` env-var namespace, but
 # the release-age feature lives under different keys in each tool:
@@ -18,9 +19,14 @@
 # export is gated on (a) the tool being installed and (b) for npm, the version
 # supporting the feature.
 
-_sc_days=7
+_sc_days=3
 _sc_hours=$((_sc_days * 24))
 _sc_minutes=$((_sc_hours * 60))
+
+# Homebrew — no release-age setting of its own. `bu` (shell-functions) holds back
+# a third-party tap's formula whose file changed on this machine within this many
+# days, and scripts/upgrade/brew.sh refuses to run without it.
+export BREW_TAP_COOLDOWN_DAYS="$_sc_days"
 
 # uv/uvx/uv run — native relative duration (v0.9.17+)
 export UV_EXCLUDE_NEWER="${_sc_days} days"

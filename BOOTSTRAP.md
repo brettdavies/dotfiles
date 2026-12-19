@@ -355,9 +355,13 @@ unnoticed. The gate records each success in `~/.local/state/dotfiles/<job>.last-
 the next fire run.
 
 Their scripts in `scripts/upgrade/` load `config/shell/*.sh` because launchd reads no startup file, so the brew run
-keeps the shell's analytics opt-out and cache location, and the uv run refuses to start unless the release cooldown from
-`config/shell/supply-chain.sh` is set. After `bu`, the brew run also installs the yazi plugins `package.toml` pins
-([yazi plugin pins](#yazi-plugin-pins)); bumping the pins is the Linux server's job. Load both once:
+keeps the shell's analytics opt-out and cache location, and each run refuses to start unless the release cooldown from
+`config/shell/supply-chain.sh` is set. Homebrew has no cooldown of its own, so `bu` holds back a formula from a
+third-party tap (any tap but `brettdavies/tap`) until that many days after `brew update` wrote its formula file into the
+tap's clone, along with any formula that depends on it, and prints a `Holding <formula>: …` line for each; homebrew/core
+formulae are never held. Running `brew upgrade <formula>` by hand takes a held release early. After `bu`, the brew run
+also installs the yazi plugins `package.toml` pins ([yazi plugin pins](#yazi-plugin-pins)); bumping the pins is the
+Linux server's job. Load both once:
 
 ```bash
 cd ~/dotfiles/stow && stow --dotfiles --no-folding --ignore='\.DS_Store$' --target="$HOME" launchagent
