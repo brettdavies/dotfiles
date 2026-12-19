@@ -8,8 +8,8 @@
 Why this exists: markdownlint's MD060/table-column-style rule flags mixed
 compact/aligned table pipes, but its fix moves a table only toward the compact
 or tight style, and an aligned-style violation carries no fix (upstream
-DavidAnson/markdownlint#1980). This script normalizes every table in a file to
-aligned style so MD060 reports 0 errors.
+DavidAnson/markdownlint#1980). This script aligns every table in a file that
+the requested MD060 style would reject, so MD060 reports 0 errors.
 
 Behavior:
 - Operates in-place. Files with no tables are byte-identical after run.
