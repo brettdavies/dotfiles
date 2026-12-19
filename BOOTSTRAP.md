@@ -801,7 +801,7 @@ journalctl --user -t brew-upgrade -o cat | jaq -Rc 'fromjson? | select(.event ==
 | `failed`     | `check-failed`                                                                                 | No pins passed, and nothing newer is upstream; the saved screen is in `~/.local/state/dotfiles/yazi-pins-check.txt` |
 | `failed`     | `ci-failed`, `ci-timeout`, `merge-failed`, `pr-open`                                           | The PR's checks, merge, or ownership; `next_step` names the `gh` command to inspect it                              |
 | `failed`     | `upstream-unreachable`, `git-failed`, `gh-failed`, `hash-failed`, `bad-output`, `script-error` | A step failed before a PR existed, or the job ended mid-bump; the next daily run retries                            |
-| `failed`     | `cooldown-unset`                                                                               | The shell that started the bump did not load `config/shell/supply-chain.sh`; no pin moved                           |
+| `failed`     | `cooldown-unset`                                                                               | Whatever started the bump never loaded `config/shell/supply-chain.sh`; `next_step` reruns it with that file         |
 
 Only `bumped` and `not-needed` write the stamp, so every other outcome retries on the next daily run. The bump also runs
 by hand, with the same output and exit codes (0 done, 75 waiting, 1 failed):

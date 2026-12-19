@@ -96,8 +96,8 @@ emit() {
 [ -n "$YAZI_VERSION" ] || emit failed check-failed "yazi --version printed no version" "" "" null rerun "$SELF"
 supply_chain=$(cd "$here/../.." && pwd)/config/shell/supply-chain.sh
 [ -n "${YAZI_PINS_COOLDOWN_DAYS-}" ] \
-  || emit failed cooldown-unset "YAZI_PINS_COOLDOWN_DAYS is unset, so the shell that started the bump did not load $supply_chain; refusing to move any pin without a release cooldown" \
-    "" "" null inspect-config "grep -n YAZI_PINS_COOLDOWN_DAYS $supply_chain"
+  || emit failed cooldown-unset "YAZI_PINS_COOLDOWN_DAYS is unset: whatever started the bump never loaded $supply_chain, which sets it, as a shell or agent session started before that line reached this host has not; refusing to move any pin without a release cooldown" \
+    "" "" null rerun "bash -c '. \"\$1\" && exec \"\$2\"' _ $(printf %q "$supply_chain") $(printf %q "$SELF")"
 now=${YAZI_PINS_NOW:-$(date +%s)}
 cutoff=$(yazi_pins_iso $((now - YAZI_PINS_COOLDOWN_DAYS * 86400)))
 

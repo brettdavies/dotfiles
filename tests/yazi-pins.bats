@@ -334,8 +334,9 @@ _branch_pins() { # the package.toml on the pushed bump branch
   _bump
   [ "$BUMP_STATUS" -eq 1 ]
   [ "$(_field '[.outcome, .reason, .exit_code, .next_step.action] | tostring')" = \
-    '["failed","cooldown-unset",1,"inspect-config"]' ]
-  [ "$(_field .next_step.command)" = "grep -n YAZI_PINS_COOLDOWN_DAYS $(cd "$REPO_ROOT" && pwd)/config/shell/supply-chain.sh" ]
+    '["failed","cooldown-unset",1,"rerun"]' ]
+  root=$(cd "$REPO_ROOT" && pwd)
+  [ "$(_field .next_step.command)" = "bash -c '. \"\$1\" && exec \"\$2\"' _ $root/config/shell/supply-chain.sh $root/scripts/upgrade/yazi-pins.sh" ]
   [ ! -e "$T/gh.log" ]
   [ ! -e "$T/state/yazi-pins-proven" ]
 }
