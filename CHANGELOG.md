@@ -2,6 +2,154 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2026.12.20] - 2026-12-21
+
+### Breaking changes
+
+- Remove agent-slot's commands, Claude hooks, Rex Lua, `slots.conf`, and Linux systemd units from the dotfiles packages. On a host that runs agent slots, clone `~/dev/agent-slot` at or past its Linux support and run its `scripts/install` before pulling this change. by @brettdavies in [#542](https://github.com/brettdavies/dotfiles/pull/542)
+
+### Added
+
+- Add `pr-draft-guard.sh`, a PreToolUse Bash hook that denies `gh pr create` without `--draft` and `gh stack submit` without `--auto` or with `--open`, and hands back the command rebuilt as a draft. by @brettdavies in [#495](https://github.com/brettdavies/dotfiles/pull/495)
+- Add `--host nas` to the OpenSEO deploy script's `render`, `up`, `down`, `create-admin`, `serve`, and `status` verbs, which runs the stack on the NAS's Docker daemon from the Linux server. by @brettdavies in [#497](https://github.com/brettdavies/dotfiles/pull/497)
+- Add the `nas-unreachable` error, raised before any `--host nas` verb changes anything.
+- Add `up --host nas` and `down --host nas` for the NAS's Compose Manager stack `openseo`, and the `stack-write-failed` error. by @brettdavies in [#498](https://github.com/brettdavies/dotfiles/pull/498)
+- Add OpenRouter to `render`: `OPENROUTER_API_KEY` from 1Password and `OPENROUTER_MODEL=anthropic/claude-sonnet-5.5`.
+- Add the OpenSEO icon and WebUI address to a newly created Compose Manager stack folder on the NAS. by @brettdavies in [#499](https://github.com/brettdavies/dotfiles/pull/499)
+- KeepingYouAwake, the menu-bar app that keeps the Mac awake, installs with the Brewfile on macOS. by @brettdavies in [#505](https://github.com/brettdavies/dotfiles/pull/505)
+- Add Touch ID for `sudo` on macOS: `config/pam.d/sudo_local` and `scripts/pam-sudo-local.sh` check `/etc/pam.d/sudo_local` on every `scripts/stow-deploy` run and install it with `--apply`. by @brettdavies in [#506](https://github.com/brettdavies/dotfiles/pull/506)
+- Add `agent-slot launch --skills <set>`, which turns the skills in `config/agent-slot/skill-sets/<set>` on in the new slot only; the first set, `seo`, holds the 36 SEO skills the user-level settings turn off. by @brettdavies in [#509](https://github.com/brettdavies/dotfiles/pull/509)
+- Add the `skill-set-unknown` error reason for a set that is not a file in that directory, and the `skill_set` field on launch's success object.
+- Add GitHub Desktop to the macOS casks the Brewfile installs, so it installs with the Brewfile on macOS. by @brettdavies in [#511](https://github.com/brettdavies/dotfiles/pull/511)
+- Add a per-test time budget to `scripts/run-tests`: every TAP line shows the test's time, and a test over 3000 ms when rerun alone is named on a `run-tests: over-budget:` line. It fails the run only when `RUN_TESTS_BUDGET_MS` is set, and then only unless `tests/slow-tests.tsv` lists it with a reason. by @brettdavies in [#517](https://github.com/brettdavies/dotfiles/pull/517)
+- Add a check that fails a suite whose `setup()` builds a git repository for every test, unless it is allowlisted.
+- yazi: `c y` copies the contents of the hovered or selected files to the clipboard. by @brettdavies in [#528](https://github.com/brettdavies/dotfiles/pull/528)
+- Add `rm-guard.sh`, a PreToolUse Bash hook that denies `rm`, `git rm`, `find -delete` and `find -exec rm` wherever the shell would run them, including in the scripts a command hands to `ssh`, a shell, `eval`, `su -c` or `watch`, on stdin, or through a `$( )`, and gives the command rebuilt with `trash`. by @brettdavies in [#532](https://github.com/brettdavies/dotfiles/pull/532)
+- Add `scripts/rex-defaults.sh`, which writes the Rex app preferences, reads each back, and exits 1 when one did not stick. by @brettdavies in [#533](https://github.com/brettdavies/dotfiles/pull/533)
+- Add an amber tint for an unfocused Rex pane while zsh sits at the prompt, from `config/shell/rex-focus-tint.zsh`. A focus change during a command, a Ctrl-R search, or a completion menu does not move it.
+- Add `msg-prime`, which messages a repo's prime on the Linux server from a Mac signed in to another claude.ai account. by @brettdavies in [#537](https://github.com/brettdavies/dotfiles/pull/537)
+- Add `scripts/rexurrect-deploy.sh`, which installs the pinned rexurrect and its zsh recorder on the Linux server after checking the release's SHA-256 and GitHub attestation. by @brettdavies in [#538](https://github.com/brettdavies/dotfiles/pull/538)
+- Add `agent-slot-rex save` and `agent-slot-save.timer`, which snapshot the operator's own Rex tabs every 2 minutes and each time `rex-server.service` stops, once the start-up step has restored them.
+- Add a shared rexurrect `config.toml` that keeps a day of snapshots and shortens the wait for Rex.app's blank session to 3 s.
+- Add `agent-slot-rex doctor` errors for a save timer that is not running and for a newest save that failed or began more than 6 minutes ago.
+- Add `nvidia-gpu-verify`, a read-only check on NVIDIA `-server` hosts. It fails in any of these cases: - an add-on library is missing or at another version than the loaded kernel module; - apt autoremove would take an add-on once another branch's leftover package is removed; - another `-server` driver package is of another branch or version; - a non-server driver package is installed; - DKMS has not built the module for an installed kernel; - dpkg has not configured the `nvidia-dkms` package, the state a failed DKMS build leaves; this FAIL comes first, so - NVENC, NVDEC, or Vulkan does not answer; - the apt guard is not deployed or not honoured. Each failure names the command that fixes it. by @brettdavies in [#541](https://github.com/brettdavies/dotfiles/pull/541)
+- Add an apt guard that stops apt from offering non-server NVIDIA driver packages, which would remove the `-server` driver, and `scripts/nvidia-deploy.sh` to deploy it.
+- Add two daily timers on the Linux server: `nvidia-gpu-verify`, whose first failure shows at session start, and `nvidia-lts-watch`, which fails once the 620-server driver reaches a released pocket.
+- Add the `agent-slot-config` stow package, which deploys agent-slot's trusted owners, prime display names, and skill sets to `~/.config/agent-slot/`. by @brettdavies in [#542](https://github.com/brettdavies/dotfiles/pull/542)
+- Add `~/.claude/agent-slot-hook.sh`, which runs agent-slot's slot hooks only where agent-slot is installed, so a host without it runs Claude with no slot hook errors.
+- Add `gh-merge-guard.sh`, a hook that denies a command naming a PR merge unless it is one plain `gh` call, and a gh named by a path or the `gh-stack` binary. by @brettdavies in [#545](https://github.com/brettdavies/dotfiles/pull/545)
+- Add `scripts/tmp-on-disk-deploy.sh`, which masks `tmp.mount` so `/tmp` stays on disk on Ubuntu 26.04; `--check` reports the mask and a pending reboot without root. by @brettdavies in [#555](https://github.com/brettdavies/dotfiles/pull/555)
+- Add `scripts/key-save-1p.sh`, which saves an SSH key, an `authorized_keys` line, or a GPG secret key to the 1Password `secrets-dev` vault, with the RETIRED convention, and checks the saved copy's fingerprint. by @brettdavies in [#556](https://github.com/brettdavies/dotfiles/pull/556)
+- Add `scripts/hostkey-rotate.sh`, which rotates one host's sshd to a single RSA-4096 host key through `check`, `stage`, `pin`, `swap`, `empty`, and `prune`, saving every old key to 1Password before anything changes. by @brettdavies in [#557](https://github.com/brettdavies/dotfiles/pull/557)
+- Add `search-presence-monitor weekly|release`, which measures a site's search presence with keys from 1Password, writes a request-indexing queue and a dated report, and exits 1 while something has got worse and is unacknowledged. by @brettdavies in [#569](https://github.com/brettdavies/dotfiles/pull/569)
+- Add weekly and post-release systemd user timers for `search-presence-monitor` on the Linux server, enabled by `scripts/host-jobs-enable.sh`, with a runbook at `docs/runbooks/search-presence-monitor.md`. by @brettdavies in [#570](https://github.com/brettdavies/dotfiles/pull/570)
+- Add `CONTEXT_API_KEY` to the OpenSEO env file, read from the 1Password item `Context.dev API Key`. It turns on the site audit's Render JavaScript option and the web research MCP tools. `OPENSEO_CONTEXT_ITEM` overrides the item, or skips it when empty. by @brettdavies in [#571](https://github.com/brettdavies/dotfiles/pull/571)
+- Add a `<repo>:openseo` tag to OpenSEO's digest-pinned images (`nginx:openseo`, `rustfs/rustfs:openseo`) on every `openseo-deploy.sh up`, so a running image no longer lists as `<none>`. by @brettdavies in [#574](https://github.com/brettdavies/dotfiles/pull/574)
+- Add the `image-tag-failed` warning, which prints the `docker tag` command to rerun while `up` carries on.
+- Add a PreToolUse guard that refuses `gh stack link` without `--base` and hands back the command with `--base dev`, so the bottom PR of a stack no longer targets the repository's default branch by omission. by @brettdavies in [#576](https://github.com/brettdavies/dotfiles/pull/576)
+- Add `op-item-guard.sh`, a PreToolUse Bash hook that denies `op item` reached through `bash -c`, `sh -c`, ssh, a heredoc, a wrapper word, or a flag before `item`, which the `Bash(op item *)` ask rule does not read. by @brettdavies in [#588](https://github.com/brettdavies/dotfiles/pull/588)
+- Add `scripts/lint-markdown`, a markdownlint gate that runs on staged markdown at commit, on all markdown at push, and in the ShellCheck CI job, and rewrites no file. by @brettdavies in [#590](https://github.com/brettdavies/dotfiles/pull/590)
+- Add `--lines RANGES` to `md-wrap.py` to rewrap only the paragraphs and list items holding the listed lines. by @brettdavies in [#592](https://github.com/brettdavies/dotfiles/pull/592)
+- Hold back a formula from a third-party Homebrew tap, and whatever depends on it, until the release cooldown has passed since its tap's change reached the machine, in `bu` and the nightly brew job, which now refuses to run without the cooldown set. by @brettdavies in [#599](https://github.com/brettdavies/dotfiles/pull/599)
+
+### Changed
+
+- Change `--host nas` to run the NAS stack through the plugin's `compose.sh`, with project name `openseo`; `up` writes the stack folder on the NAS. by @brettdavies in [#498](https://github.com/brettdavies/dotfiles/pull/498)
+- Change the OpenSEO app image to upstream's rolling `0` tag, so Update and `up` pull the newest 0.x release. by @brettdavies in [#500](https://github.com/brettdavies/dotfiles/pull/500)
+- Change `render` to write the pin's image over any image already in the env file.
+- Change the `status` note for a stale env-file image to name `up` instead of a verb that does not exist.
+- Change the OpenSEO app image tag to the `OS_IMAGE` constant in `scripts/openseo-deploy.sh`. `render` no longer reads `config/openseo/openseo.pin` or checks the compose file's sha256, and the `pin-invalid` and `pin-mismatch` reasons no longer exist. by @brettdavies in [#503](https://github.com/brettdavies/dotfiles/pull/503)
+- Change the default for the OpenSEO skills and the third-party SEO skills from listed to off; turn them on per project in `.claude/settings.local.json`. by @brettdavies in [#507](https://github.com/brettdavies/dotfiles/pull/507)
+- Change `scripts/run-tests` to start the largest suites first. by @brettdavies in [#517](https://github.com/brettdavies/dotfiles/pull/517)
+- Change the pre-commit hook to run the bats suites that test the staged paths (`scripts/run-tests --affected-by`), not only the staged test files. by @brettdavies in [#523](https://github.com/brettdavies/dotfiles/pull/523)
+- Change the Claude Code hooks to skip the process starts a call does not need, which cuts the per-call cost of the CI watch prompt and the slot hooks. by @brettdavies in [#529](https://github.com/brettdavies/dotfiles/pull/529)
+- Change shell startup to read npm's version from its `package.json`, skip regenerating uv completions that Homebrew already installs, and drop the `dirname` calls in `.profile`, so each shell starts fewer processes. by @brettdavies in [#531](https://github.com/brettdavies/dotfiles/pull/531)
+- Change the Claude Code status line to run 4 programs per draw in a clean repository instead of 19. by @brettdavies in [#534](https://github.com/brettdavies/dotfiles/pull/534)
+- Change `rex-server.service` to stop and handle OOM kills as the Rex package's own user unit does: the server saves every session before its terminals close, and an OOM kill in one tab no longer stops it. by @brettdavies in [#538](https://github.com/brettdavies/dotfiles/pull/538)
+- Change the fix command of doctor's `rex-restart-pending` to a plain restart of `rex-server.service`, which now saves the operator's tabs as it stops.
+- Change doctor's `own-tabs-unrestored` and `rexurrect-missing` from warnings to errors, since either one now stops every save; `own-tabs-unrestored` also covers a failed restore that rexurrect never recorded.
+- Change the Rex config to resume no program after a Rex server restart, Claude Code included, on Rex builds that can resume programs. by @brettdavies in [#540](https://github.com/brettdavies/dotfiles/pull/540)
+- Change the Linux server's Rex tab save to `rexurrect-save.timer`, which saves every 2 minutes and only once the start-up step has restored the operator's tabs into the running server. by @brettdavies in [#542](https://github.com/brettdavies/dotfiles/pull/542)
+- Remove the Rex tab-number watcher, so tab labels no longer start with their position.
+- Change the Mac's Rex start-up where agent-slot is installed: `init.lua` runs agent-slot's start-up step, which restores the operator's tabs with rexurrect and then gives each live slot its tab, in place of `rexurrect auto-restore`.
+- Change the gh wrapper's merge refusals to say that Brett merges into `main` or `master` in the GitHub web UI. by @brettdavies in [#545](https://github.com/brettdavies/dotfiles/pull/545)
+- Change `gh stack merge` to require a PR or stack number, and `GH_REPO` in a clone with more than one remote.
+- Change the vendored OpenSEO compose file to upstream v0.1.35, which moves the `web` container to nginx 1.30. by @brettdavies in [#571](https://github.com/brettdavies/dotfiles/pull/571)
+- Change the security audit in the global review rules to a plain prompt to a headless Opus session in the throwaway review clone. by @brettdavies in [#578](https://github.com/brettdavies/dotfiles/pull/578)
+- Change the managed gstack config to keep `destructive_guard` off. gstack's destructive-command check no longer asks before a command, and its hard denies (catastrophic deletes, force-push to a default branch, disk wipes) stop with it. by @brettdavies in [#579](https://github.com/brettdavies/dotfiles/pull/579)
+- Change the Claude routing rules to send bug reports and failing behavior to `compound-engineering:ce-debug`.
+- Change the agent instructions' User-Agent rule to state its aim (no request identifies the operator or the tool acting for him) and list the allowed strings: Googlebot's by default, and a plain desktop Chrome string or Bingbot's for a service that blocks or misreads Googlebot. by @brettdavies in [#583](https://github.com/brettdavies/dotfiles/pull/583)
+- Change `pre-push` so a push that delivers only markdown still runs the markdown lint and skips the other checks. by @brettdavies in [#590](https://github.com/brettdavies/dotfiles/pull/590)
+- Change the markdown auto-format hook to wrap only the blocks an Edit or MultiEdit wrote, and to leave the rest of the file as it was. by @brettdavies in [#592](https://github.com/brettdavies/dotfiles/pull/592)
+- Allow every `agent-slot` and `agent-slot-rex` command without a prompt, including `finish`, `sweep`, `reopen`, and `grant-scope`. by @brettdavies in [#593](https://github.com/brettdavies/dotfiles/pull/593)
+- Run the agent-slot review cap hook after a `Skill` or `Bash` call as well as before it, including after a call that fails. by @brettdavies in [#594](https://github.com/brettdavies/dotfiles/pull/594)
+- Change the NAS mount at `/mnt/nas` from the openclaw share to the `bigdaddy_data` share. by @brettdavies in [#596](https://github.com/brettdavies/dotfiles/pull/596)
+- Remove the qmd `nas-*` collections from the Linux template.
+- Remove the `vault-agent-sync` and `vault-agent-sync-check` timers and the check script.
+- Shorten the package release cooldown for uv, npm, pnpm, yarn, pip, Bundler, and Bun from 7 days to 3. by @brettdavies in [#599](https://github.com/brettdavies/dotfiles/pull/599)
+- Change the yazi pin bump's gate from 7 days to the machine-wide release cooldown in `config/shell/supply-chain.sh` (3 days); the bump refuses with `cooldown-unset` when that setting is missing. by @brettdavies in [#600](https://github.com/brettdavies/dotfiles/pull/600)
+
+### Fixed
+
+- Fix `agent-slot reopen` starting a slot on the head branch of a PR that GitHub reports merged into the base; the slot starts on the base, and `--dry-run` says why. by @brettdavies in [#496](https://github.com/brettdavies/dotfiles/pull/496)
+- Fix the `slot-scope-guard.sh` denial over a squash-merged leftover branch, which now names deleting that local branch as the way to continue the same task.
+- Fix `up --host nas` dropping the OpenSEO stack's WebUI link from the Docker tab. by @brettdavies in [#499](https://github.com/brettdavies/dotfiles/pull/499)
+- Fix dictation into Rex.app using no per-app mode, by matching the app's release name in the coding dictation mode. by @brettdavies in [#508](https://github.com/brettdavies/dotfiles/pull/508)
+- Fix the macOS brew and uv upgrade run logs, which recorded every scheduled run as `"trigger": "manual"`; launchd runs now log `"trigger": "launchd"`. by @brettdavies in [#512](https://github.com/brettdavies/dotfiles/pull/512)
+- Fix the solutions reminder hook on a host where qmd cannot run: it no longer tells the agent to run `qmd query` there.
+- Fix `agent-slot` starting a slot's or trust step's tmux server under `/tmp/tmux-<uid>` when `TMUX_TMPDIR` names another directory, where its later calls could not find it. by @brettdavies in [#519](https://github.com/brettdavies/dotfiles/pull/519)
+- The Markdown table aligner leaves YAML frontmatter alone, so a table-shaped block scalar in a note's frontmatter no longer breaks its YAML. by @brettdavies in [#527](https://github.com/brettdavies/dotfiles/pull/527)
+- Fix interactive zsh losing the completions for `gh`, `uv`, `uvx`, and `rg`, and never getting grok's, by dropping the second `compinit` the grok installer appended to `.zshrc`. by @brettdavies in [#536](https://github.com/brettdavies/dotfiles/pull/536)
+- Fix `agent-slot-rex launch --here` on Rex 0.1.0~preview.23 and later, which no longer set `REX_SESSION` in a terminal. by @brettdavies in [#538](https://github.com/brettdavies/dotfiles/pull/538)
+- Fix `agent-slot launch`, `reopen`, and `retask` dropping the indented continuation lines of a brief's `Touches:` or `Adds:` value, which recorded a short scope and got the slot's push of those paths denied until a scope grant. by @brettdavies in [#539](https://github.com/brettdavies/dotfiles/pull/539)
+- Fix the gh wrapper letting `gh stack merge` into `main` or `master` through, also through `gh extension exec`. by @brettdavies in [#545](https://github.com/brettdavies/dotfiles/pull/545)
+- Fix the gh wrapper letting a `gh api` merge call through, REST or GraphQL, whatever spelling of the flags or the endpoint, and a `gh api` branch merge.
+- Fix the gh wrapper letting a gh alias for a merge through.
+- Fix the gh wrapper emptying a GraphQL body that `gh api` reads from `/dev/stdin`.
+- Fix the gh wrapper's PR freeze so it also refuses, on a frozen repo, `gh pr new`, a `gh pr create --attach` whose value looks like a repo flag, `gh stack submit` or `gh stack link` with a flag before `stack` or its subcommand, and the same stack commands run through `gh extension exec`. by @brettdavies in [#547](https://github.com/brettdavies/dotfiles/pull/547)
+- Fix the gh wrapper's PR freeze so a gh alias that expands to `pr create`, `pr new`, `stack submit`, or `stack link` is refused on a frozen repo, as the command it stands for is, including an alias with a `#` comment in its key or value, or a value folded over more than one line. by @brettdavies in [#549](https://github.com/brettdavies/dotfiles/pull/549)
+- Fix gh-merge-guard denying a grep, egrep, fgrep or rg command whose quoted pattern holds a `(`, `)`, `|`, `;` or similar character before a path that ends in `/gh` by @brettdavies in [#550](https://github.com/brettdavies/dotfiles/pull/550)
+- Fix rm-guard passing an rm built by brace, glob, or parameter expansion, such as `r{m,} x`, `/bin/r[m] x`, `/bin/r? x`, `r${x}m x`, `$x"m" x` or zsh's `=rm x`; such a command is now denied, to be rewritten with trash by hand. by @brettdavies in [#552](https://github.com/brettdavies/dotfiles/pull/552)
+- Fix rm-guard passing an rm run through a wrapper whose name is built by brace, glob, or parameter expansion, such as `sud[o] rm x`, `gi[t] rm x`, `bas[h] -c "rm x"` or zsh's `=sudo rm x`; such a command is now denied, to be rewritten with trash by hand. by @brettdavies in [#553](https://github.com/brettdavies/dotfiles/pull/553)
+- Fix rm-guard passing an rm through a cat, echo or printf whose name is a glob (`ech[o] "rm x" | bash`), a printf piped into a shell named by path or behind a wrapper (`printf '%s%s x' r m | /bin/sh`), a substitution inside a command word (`r$(:)m x`, ``sud`echo \`:\``o rm x``), a double-quoted backtick substitution whose body escapes its quotes (`` bash -c "`echo \"rm x\"`" ``), a substitution's output that a pipe or here-string hands a shell (`bash <<<"$(echo rm x)"`), or zsh's `nocorrect` and `-` (`nocorrect rm x`); each is now denied. by @brettdavies in [#554](https://github.com/brettdavies/dotfiles/pull/554)
+- Fix the Playwright browser set on Ubuntu 26.04: it provisions `webkit-ubuntu-26.04.zip`, the WebKit build Playwright downloads there, instead of the 24.04 build, which cannot load 26.04's ICU. by @brettdavies in [#555](https://github.com/brettdavies/dotfiles/pull/555)
+- Fix `skill-listing-refresh` on macOS, where it failed before updating `settings.json` and left a `settings.json.refresh` file next to it. by @brettdavies in [#559](https://github.com/brettdavies/dotfiles/pull/559)
+- Fix `uuidv7`, which stopped running when Homebrew moved Python past 3.14, and make it work on a `python3` older than 3.14. by @brettdavies in [#566](https://github.com/brettdavies/dotfiles/pull/566)
+- Fix `gstack-config-apply` setting `routing_declined`, a key gstack no longer has. by @brettdavies in [#567](https://github.com/brettdavies/dotfiles/pull/567)
+- Stop naming a Claude session started by hand in a prime checkout after the branch the checkout happens to be on. by @brettdavies in [#572](https://github.com/brettdavies/dotfiles/pull/572)
+- Fix the never-send rule and the never-send guard's message: every outbound request sends Googlebot's `User-Agent`, and no request carries Brett's name, accounts, repos, projects, or what he is working on. by @brettdavies in [#573](https://github.com/brettdavies/dotfiles/pull/573)
+- Fix the git guide's local step after GitHub restacks a stack: a branch holding unpushed commits follows the carry-over recipe rather than a reset that drops them, and the ban on deleting branches by hand covers pushed branches only. by @brettdavies in [#575](https://github.com/brettdavies/dotfiles/pull/575)
+- Fix `scripts/host-jobs-enable.sh` stopping before the `rex-server.service` enable and the crontab retirement where the search presence units are not linked. It leaves those two timers alone; enable them by name as the search presence runbook shows. by @brettdavies in [#577](https://github.com/brettdavies/dotfiles/pull/577)
+- Fix `gstack-config-apply` so gstack's `/devex-review` and `/plan-devex-review` stay installed, by managing `skill_includes`. by @brettdavies in [#578](https://github.com/brettdavies/dotfiles/pull/578)
+- Remove `/cso` and `/investigate` from the global rules, the workflows guide, and the debugging reminder.
+- Fix the yazi pin bump reporting `waiting` (`cooldown`) when its GitHub lookup of a plugin's upstream commits failed; it now reports `failed` with reason `upstream-unreachable`. by @brettdavies in [#580](https://github.com/brettdavies/dotfiles/pull/580)
+- Fix the markdown wrapper putting a space after a line-ending hyphen when it joins lines (`language-` and `confusion` came back as `language- confusion`). by @brettdavies in [#581](https://github.com/brettdavies/dotfiles/pull/581)
+- Fix the markdown wrapper rewrapping `canonical:begin` to `canonical:end` blocks that other repos copy byte for byte.
+- Fix the solutions-prefetch hook labelling a peer session's message or a background-task notice as a debugging task. by @brettdavies in [#582](https://github.com/brettdavies/dotfiles/pull/582)
+- Fix Claude Code sessions being told to add a Co-Authored-By trailer to commits and a "Generated with Claude Code" line to PR bodies, by setting `attribution.commit` and `attribution.pr` to empty strings. by @brettdavies in [#584](https://github.com/brettdavies/dotfiles/pull/584)
+- Fix `piped-commit-guard` letting a commit or `sd-commit-doc` piped behind a `timeout` wrapper delete its message file. by @brettdavies in [#585](https://github.com/brettdavies/dotfiles/pull/585)
+- Fix shell startup overwriting an `OP_SERVICE_ACCOUNT_TOKEN` the caller set, so a launcher can hand a headless child a dummy or empty token in zsh, login bash, and `sh -lc`. by @brettdavies in [#586](https://github.com/brettdavies/dotfiles/pull/586)
+- Fix Claude Code sessions asking for a `Claude-Session` trailer on commits and a session link in PR descriptions, by setting `attribution.sessionUrl` to `false`. by @brettdavies in [#591](https://github.com/brettdavies/dotfiles/pull/591)
+- Fix the auto-format hook leaving a padded delimiter row on every markdown table in a repo whose markdownlint config sets MD060 to `compact` or `tight`. The hook does not align tables there. by @brettdavies in [#595](https://github.com/brettdavies/dotfiles/pull/595)
+- Fix the auto-format hook padding a compact or tight markdown table in a repo whose markdownlint config sets no MD060 style. MD060's default style accepts those tables, so the hook leaves them as written and aligns only tables that mix styles; a repo that sets `aligned` still gets every table aligned. by @brettdavies in [#597](https://github.com/brettdavies/dotfiles/pull/597)
+- Fix the auto-format hook padding tables in a repo with its own markdownlint config when MD060's `compact` or `tight` style is set only in the global config.
+- Fix `stat` in interactive zsh: `.zshrc` loads only `zstat` from `zsh/stat`, so `stat -c` and `stat -f` reach the system binary. by @brettdavies in [#600](https://github.com/brettdavies/dotfiles/pull/600)
+
+### Documentation
+
+- Add `--draft` and the `gh pr ready` step to the feature-PR and release-PR commands in `RELEASES.md` and to the PR-body flow in the git-and-github guide. by @brettdavies in [#495](https://github.com/brettdavies/dotfiles/pull/495)
+- Add the runbook section "Run on the NAS". by @brettdavies in [#497](https://github.com/brettdavies/dotfiles/pull/497)
+- Rewrite the runbook's "Run on the NAS" for the stack and add a troubleshooting entry for `stack-write-failed`. by @brettdavies in [#498](https://github.com/brettdavies/dotfiles/pull/498)
+- Add runbook sections for updating OpenSEO and for OpenSEO API keys. by @brettdavies in [#500](https://github.com/brettdavies/dotfiles/pull/500)
+- Change the OpenSEO runbook's NAS update step to the Compose tab's Update button, with no `openseo-deploy.sh` run before it. by @brettdavies in [#501](https://github.com/brettdavies/dotfiles/pull/501)
+- Change the OpenSEO docs to say the stack runs on the NAS and updates from the Compose tab, with the deploy script for building the stack and applying secret changes. by @brettdavies in [#502](https://github.com/brettdavies/dotfiles/pull/502)
+- Add a "Rex app preferences" section to BOOTSTRAP.md. by @brettdavies in [#533](https://github.com/brettdavies/dotfiles/pull/533)
+- Add `msg-prime` to the README's Local Binaries table, with a note on when to use it. by @brettdavies in [#537](https://github.com/brettdavies/dotfiles/pull/537)
+- Document in the NVIDIA runbook how to set up the guard, the check, and the timers on a host, how to install the encode and decode libraries at the driver's version, how to change driver branch with every add-on at once, and which NVENC API each driver branch serves to ffmpeg builds. by @brettdavies in [#541](https://github.com/brettdavies/dotfiles/pull/541)
+- Change the OpenSEO runbook's cleanup step to cover replaced nginx and RustFS images, and to check `docker ps -a` before removing an image ID. by @brettdavies in [#574](https://github.com/brettdavies/dotfiles/pull/574)
+
+**Full Changelog**: [2026.11.10...2026.12.20](https://github.com/brettdavies/dotfiles/compare/2026.11.10...2026.12.20)
+
 ## [2026.11.10] - 2026-11-10
 
 ### Breaking changes
