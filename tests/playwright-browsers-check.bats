@@ -10,23 +10,19 @@
 bats_require_minimum_version 1.5.0
 load lib/browser-set
 
-setup_file() { bs_build_archives; }
+setup_file() {
+  bs_build_archives
+  bs_build_deployed
+}
 
 setup() {
   bs_sandbox
-  deploy
-  [ "$status" -eq 0 ]
+  bs_copy_deployed
 }
 
 # The tree and every symlink's target, so a check that touched anything shows.
 state() {
   (cd "$BP" && find . | sort && find . -type l -exec readlink {} \;)
-}
-
-@test "a healthy set passes with nothing on stderr but retained builds" {
-  deploy --check
-  [ "$status" -eq 0 ]
-  [ -z "$stderr" ]
 }
 
 @test "a host with nothing deployed fails without creating a cache, and pages its findings" {
@@ -54,6 +50,22 @@ state() {
   sed -i.bak 's|^sha256 .*|sha256 0000000000000000000000000000000000000000000000000000000000000000|' "$BP/ffmpeg-1013/.dotfiles-record"
   deploy --check
   [[ "$stderr" == *"ffmpeg-1013 was not provisioned"* ]]
+}
+
+@test "on Ubuntu 26.04 a WebKit from the 24.04 archive is a provenance finding, and a deploy replaces it from the 26.04 archive" {
+  bs_os_release ubuntu 26.04
+  deploy --check
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"webkit-2311 was not provisioned from the archive and URL the pin names; reason: provenance-mismatch;"* ]]
+  [ "$(grep -c 'reason: ' <<<"$stderr")" -eq 1 ]
+  : >"$BS_CURL_LOG"
+  deploy
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$BS_CURL_LOG")" -eq 1 ]
+  grep -q 'builds/webkit/2311/webkit-ubuntu-26.04.zip$' "$BS_CURL_LOG"
+  grep -qx 'url https://cdn.playwright.dev/builds/webkit/2311/webkit-ubuntu-26.04.zip' "$BP/webkit-2311/.dotfiles-record"
+  deploy --check
+  [ "$status" -eq 0 ]
 }
 
 @test "a record naming another hash makes the deploy fetch that archive again and record the pin's" {

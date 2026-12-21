@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # stow/claude/dot-claude/failed-user-units.sh: the SessionStart hook that names the failed systemd user units to the user
 # (systemMessage, under the startup banner) and to Claude (additionalContext), so a scheduled job that fails
-# (vault-agent-sync-check on a stalled NAS mirror) shows at the start of every Claude session. It runs at every session
+# (nvidia-gpu-verify after a failed GPU check) shows at the start of every Claude session. It runs at every session
 # start on every host, so it must never fail or hold up a session: each failure path below exits 0 and prints nothing.
 #
 # systemctl is a stub. It logs its arguments and XDG_RUNTIME_DIR, then answers the list query from STUB_FAILED and

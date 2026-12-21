@@ -24,7 +24,7 @@ SERVICE_UNIT="qmd-serve.service"
 
 # --- Detect + stop any orphan listener on :PORT ---
 port_listening() {
-  ss -Htnl "sport = :${PORT}" 2>/dev/null | grep -q ":${PORT}\b"
+  grep -q ":${PORT}\b" < <(ss -Htnl "sport = :${PORT}" 2>/dev/null)
 }
 
 if port_listening; then

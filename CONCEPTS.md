@@ -426,119 +426,9 @@ unreachable or the hand-off fails, the file goes to the host's local opener wher
 
 ## Parallel agents
 
-### Foreign head
-
-An *agent slot*'s head in a repository whose owner is not on the trusted owner list or cannot be determined, on a fork
-or on the PR's own repo. Nothing from it runs on its own: Claude starts with user settings only, the tree's Claude and
-tool config stays off disk, git has no hooks and treats no directory in the tree as a repository, and setup leaves out
-each step that acts on what the head tracks. A slot on the base with no PR is not foreign, since trusting the *prime
-checkout* chose that base. A reopen of a foreign slot is foreign whatever branch it comes back on, since its agent can
-have pushed the head's commits anywhere.
-
-### Agent slot
-
-A clone of a repo, at a stable numbered path (`~/slots/<repo>/<N>`) on the headless host, that holds exactly one agent
-task at a time. A slot is set up like the repo's *prime checkout* (the operator's own clone under `~/dev`, or
-`~/dotfiles` or `~/obsidian-vault`, which is never part of the slot pool and never changed by it, except for files left
-for the operator in its `.context/`): the repo's hooks run
-from the slot's own copy, `docs/solutions` links to the slot's own *writer worktree* of the solutions repo,
-`.context/repo-recon` links to the repo's repo-recon store when it has one, Claude reads and writes the repo's single
-auto memory, the prime's local permission grants apply, and a prime that is a partial clone gives the slot a partial
-clone with the same filter. A prime with `node_modules` that Claude trusts also gives a slot on its base branch a frozen
-install of the root lockfile before its agent starts. A slot path is either empty or holds one task. The task keeps its slot through review rounds
-until it has finished: none of its PRs is open or closed without merging and one has merged, the operator finished it,
-whatever state its PRs are in, or its agent released it with no PR open. A task's PRs are those opened from its branches
-after its slot was made, and an older one whose head a branch of the slot holds beyond the base, such as the PR a review
-round works on. The slot's agent ends its task with a *release*: once it has run the closing skills that record its
-learnings and stopped every background job it no longer needs, it hands the slot's teardown upstream, to a finish
-outside the slot that waits for the agent to go idle. An agent still waiting on something, such as CI, never stops that
-wait to release: it records why the slot is *not yet* ready, which keeps the slot off the needs-you list while the agent
-is there and gets the agent reminded later. Of the agent's release and its not-yet, the newer stands: a not-yet
-withdraws an earlier release, and the finish that release started stands down. It never undoes the operator's finish,
-which is the operator's decision rather than the agent's. A *slot sweep* deletes the clone, moving it to the trash and
-purging it from there at once, only when nothing in it is missing from GitHub (a PR's head, origin, or the fork on
-origin's host that one of its branches tracks or pushes to) and its agent is idle or gone; the *automatic sweep*, which
-a timer runs, deletes only a slot its agent released or the operator finished, and first reminds the agent of a finished
-slot held back only by files left in it to clean them up. A slot that fails that check stays put on the *needs-you
-list*, which names each blocker, and is never deleted. A slot whose tmux sessions are gone after a server reboot is
-*dormant* until resume restarts them and its conversation. Each live slot has one tab in its repo's session on the
-headless host's Rex server, which the *slot reconcile* keeps; Rex clients on the macOS development machine and the phone
-only show it.
-
-A slot's *work items* are the GitHub PRs and issues its task works on, each known by kind, repository, and number. A
-slot gets them when it is launched or reopened on one, when one is adopted onto it, and when its own PRs are found. Its
-*slot name*, `<repo>-pr<N>-<slug>` or `<repo>-issue<N>-<slug>`, comes from the first and never changes, so an issue's
-slot keeps the issue's name once its PR opens; it labels the slot and its Claude session wherever either is listed. A
-*reopen* brings a torn-down slot's work back by one of its work items: a fresh slot on the branch the old one had
-checked out, whose agent resumes the old slot's Claude conversation by its session ID. A reopened task's *settled PRs*,
-those already merged or closed when it was reopened, neither finish it nor hold its slot back, so only a new outcome
-ends it. A *probe* is a draft PR titled `test(probe): <what it probes>` that the slot's agent has declared throwaway,
-opened to exercise CI or a workflow and never meant to merge. Nothing infers one, and it stops being one if it leaves
-draft. Closed unmerged it counts like a settled PR, and the slot closes it itself, through a verb that acts only on a
-marked draft on a branch that slot created, whose head it pushed.
-
-### Prime
-
-The agent the operator works with in a repo's own *prime checkout*: it orchestrates the repo's work, answers other
-sessions, and is the point of contact for other repos, and it lasts as long as its session does. One runs per repo per
-host, on demand, and a running slot of the repo means a running prime. The code that builds a slot builds it, with the
-checkout as its root and `<repo>-prime` as its Claude's name, so it has a slot's three tmux sessions and three panes.
-Unlike a slot it is attended, keeps whatever branch and local changes the checkout holds, resumes its own last
-conversation by that title rather than by a record, and is never torn down: nothing that ends a slot can name it.
-
-A *prime's tab* is the tab of a repo's Rex session on the Linux server that holds its prime: a pane's own process is the
-attach loop of its Claude pane, or, while the prime still runs as one session on the server's default tmux server, a
-pane's own process is the helper's `prime` verb or a client of that session runs on a pane's terminal. What makes it the
-prime's tab is that hold, never its label or position, so a renamed tab still is one. A session on the default server
-counts only while it holds a Claude. The *slot reconcile* keeps a tab for every running prime, and the *new-agent key*
-opens one, first in the session, while the session has none. After a Rex restart, rexurrect brings a prime's tab back as
-plain shells, and the *start-up step* makes it the prime's again.
-
-### New-agent key
-
-The Rex key that opens a tab in the session its context names, normally the one the operator is in. In a session named
-after a repo, the tab becomes that repo's *prime*'s tab while no tab holds the prime, starting it if it is not running,
-and a new *agent slot*'s tab once one does. In a session named after no repo, it is a picker that launches the chosen
-repo's slot in that repo's session.
-
-The tab starts nothing until a Rex app *shows* it, because Rex.app can hand the key the context of a pane in another
-session, even on another host, where nobody would see the tab; a tab never shown asks for Enter, goes on if it comes,
-and otherwise closes itself. A tab counts as shown once some Rex client has asked the server for a size for its
-terminal, which an app does only for the panes it lays out on screen. The session's active window is never taken as that
-sign: Rex.app can show a tab without the active window moving to it in time, and a tab that opens alone in a session
-becomes its active window with nobody looking.
-
-### Slot reconcile
-
-The pass that makes the headless host's Rex tabs match its live slots and running *primes*: it resumes dormant slots,
-opens a tab for each live slot without one, relabels a tab whose slot's label changed, and closes a tab whose slot is
-gone, whose attach loop has stopped, or that duplicates another. A tab is matched to its slot by the attach loop it
-runs, else by its label past its position number. A prime's tab is only ever opened: a pass opens one for a running
-prime no tab holds, first in its repo's session, and never relabels or closes one. Four triggers run it: a *push* after
-each launch or teardown, a timer every minute, a *start-up step* when the Rex server loads its config, which first
-restores the operator's own tabs with rexurrect once per server instance, and the operator's restore. Every pass but the
-start-up step changes nothing until a Rex server answers and its start-up step has run; a pass a trigger ran logs why,
-and one the operator asked for reports it. One pass changes tabs at a time.
-
-A pass holds to the Rex server it started against: when a different server answers partway through, as after a restart,
-or none answers, it makes no further tab change and leaves the tabs to that server's start-up step. That step ends every
-session holding nothing but slot tabs before rexurrect restores, so rexurrect does not restore a second copy beside a
-session a pass opened early.
-
-### Agent state
-
-What a slot's agent is doing as the slot tooling reads it, from Claude Code's own list of sessions joined on the slot's
-path: *idle* at its prompt, *busy* mid-turn, *waiting* on a permission prompt or a question, or *absent*, with no
-session and no process using the slot other than the slot's own terminal panes. Only idle and absent let an *agent slot*
-be torn down.
-
-The state is *unknown*, and the teardown refused, whenever it cannot be read with certainty: the session list cannot be
-read, more than one session matches, the session reports a status other than idle, busy, or waiting, a Claude process in
-the slot's panes runs with no session matching the slot, or a process outside the slot's panes has its working directory
-or an open file in the slot. A process counts as the panes' own when it descends from one, or when it is the prompt's
-`gitstatusd` daemon and its environment names the slot's terminal server and one of its panes. Every process a pane
-starts inherits that environment, so it marks only `gitstatusd` as the panes' own: a job a pane's command left running,
-such as one a test run in the slot leaked, holds the slot until it exits, like anything else in the slot.
+agent-slot's own vocabulary, among it *agent slot*, *prime checkout*, *foreign head*, *slot reconcile*, and *agent
+state*, is defined in its repo's CONCEPTS.md, at `~/dev/agent-slot/CONCEPTS.md`. This repo holds the operator's settings
+for it and the lines that hook it into Claude, Rex, tmux, and systemd (README § Parallel Agents).
 
 ## Flagged ambiguities
 
@@ -552,6 +442,3 @@ such as one a test run in the slot leaked, holds the slot until it exits, like a
   points at a separate repository whose files this repo does not track.
 - A *canonical checkout* is the one clone of this repo, `~/dotfiles`, that may deploy into the real home. A *prime
   checkout* is the operator's own clone of any repo, as opposed to its *agent slots*. The two do not interchange.
-- A *reopen* brings a torn-down slot's work back in a new slot, while resuming a *dormant* slot restarts that same
-  slot's sessions in place, and the Mac's restore matches Rex tabs to the slots that exist. Reopening a closed PR on
-  GitHub is none of these.

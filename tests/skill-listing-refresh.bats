@@ -83,9 +83,9 @@ override() { jaq -r --arg k "$1" '.skillOverrides[$k] // "none"' "$SETTINGS"; }
 
 @test "a run with nothing to change leaves the file alone" {
   "$SCRIPT"
-  touch -t 202001010000 "$SETTINGS"
+  touch -t 202001010000 "$SETTINGS" "$T/reference"
   "$SCRIPT"
-  [ "$(stat -c %Y "$SETTINGS")" = "$(date -d '2020-01-01 00:00' +%s)" ]
+  [ ! "$SETTINGS" -nt "$T/reference" ]
 }
 
 @test "settings reached through a link stay a link, with the real file rewritten" {
@@ -106,7 +106,8 @@ override() { jaq -r --arg k "$1" '.skillOverrides[$k] // "none"' "$SETTINGS"; }
   rm "$SETTINGS"
   ln -s "$T/live/settings.json" "$SETTINGS"
   "$SCRIPT"
-  sed -i 's/"model": "x"/"model": "y"/' "$T/upstream/settings.json"
+  sed 's/"model": "x"/"model": "y"/' "$T/upstream/settings.json" >"$T/upstream.json"
+  mv "$T/upstream.json" "$T/upstream/settings.json"
   "${g[@]}" -C "$T/upstream" commit -q -am upstream
   "${g[@]}" -C "$T/live" pull -q --no-edit
   [ "$(jaq -r .model "$T/live/settings.json")" = y ]

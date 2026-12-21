@@ -1,6 +1,11 @@
 {
   "cleanupPeriodDays": 365,
   "autoCompactWindow": 400000,
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
   "skillListingBudgetFraction": 0.03,
   "env": {
     "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING": "1",
@@ -11,13 +16,8 @@
     "allow": [
       "Bash(./.githooks/pre-push)",
       "Bash(actionlint *)",
-      "Bash(agent-slot adopt *)",
-      "Bash(agent-slot check *)",
-      "Bash(agent-slot doctor *)",
-      "Bash(agent-slot list *)",
-      "Bash(agent-slot repos *)",
-      "Bash(agent-slot schema *)",
-      "Bash(agent-slot whoami *)",
+      "Bash(agent-slot *)",
+      "Bash(agent-slot-rex *)",
       "Bash(alias:*)",
       "Bash(anc:*)",
       "Bash(ast-grep:*)",
@@ -349,12 +349,6 @@
       "Skill(security-review)"
     ],
     "ask": [
-      "Bash(agent-slot finish *)",
-      "Bash(agent-slot grant-scope *)",
-      "Bash(agent-slot reopen *)",
-      "Bash(agent-slot sweep *)",
-      "Bash(agent-slot-rex finish *)",
-      "Bash(agent-slot-rex sweep *)",
       "Bash(apt:*)",
       "Bash(docker:*)",
       "Bash(gh pr close *)",
@@ -416,6 +410,42 @@
     "scrape": "off",
     "skillify": "off",
     "verify": "off",
+    "chatgpt-business-setup": "off",
+    "competitor-strategy": "off",
+    "customer-keywords": "off",
+    "free-tool": "off",
+    "keyword-gap": "off",
+    "money-pages": "off",
+    "rank-on-ai": "off",
+    "reverse-engineer-seo": "off",
+    "seo-manager-agent": "off",
+    "ai-seo": "off",
+    "programmatic-seo": "off",
+    "schema": "off",
+    "site-architecture": "off",
+    "directory-submissions": "off",
+    "seo-ai-visibility": "off",
+    "seo-roast": "off",
+    "internal-linking": "off",
+    "content-coverage": "off",
+    "vs-and-alternatives": "off",
+    "unslop-seo": "off",
+    "ai-prompt-research": "off",
+    "ai-visibility-audit": "off",
+    "competitive-landscape": "off",
+    "competitor-analysis": "off",
+    "keyword-clustering": "off",
+    "keyword-research": "off",
+    "link-prospecting": "off",
+    "local-seo": "off",
+    "seo-audit": "off",
+    "seo-coach": "off",
+    "seo-project-setup": "off",
+    "seo-report": "off",
+    "geo-optimizer": "off",
+    "seo-analysis": "off",
+    "sitemap-audit": "off",
+    "seo-drift": "off",
     "_gstack-command": "name-only",
     "agent-web-audit": "name-only",
     "agentnative": "name-only",
@@ -489,13 +519,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-unattended.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-unattended.sh",
             "async": true,
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -525,7 +555,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -589,6 +619,36 @@
           },
           {
             "type": "command",
+            "command": "~/.claude/pr-draft-guard.sh",
+            "timeout": 5,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/rm-guard.sh",
+            "timeout": 5,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/gh-merge-guard.sh",
+            "timeout": 5,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/gh-stack-link-guard.sh",
+            "timeout": 5,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/op-item-guard.sh",
+            "timeout": 5,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "~/.claude/skills/1password/hooks/op-skill-nudge.sh",
             "timeout": 5
           }
@@ -610,7 +670,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -621,7 +681,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-unattended.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-unattended.sh",
             "timeout": 15
           }
         ]
@@ -631,7 +691,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-review-cap.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-review-cap.sh",
             "timeout": 15
           }
         ]
@@ -641,7 +701,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-scope-guard.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-scope-guard.sh",
             "timeout": 15
           }
         ]
@@ -652,7 +712,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -662,7 +722,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-unattended.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-unattended.sh",
             "timeout": 15
           }
         ]
@@ -673,7 +733,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -704,9 +764,31 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "Skill|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/agent-slot-hook.sh slot-review-cap.sh",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Skill|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/agent-slot-hook.sh slot-review-cap.sh",
+            "timeout": 15
           }
         ]
       }
@@ -814,7 +896,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-context.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-context.sh",
             "timeout": 15
           }
         ]
@@ -824,7 +906,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -856,7 +938,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -878,7 +960,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }
@@ -890,7 +972,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/slot-status.sh",
+            "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
             "async": true,
             "timeout": 30
           }

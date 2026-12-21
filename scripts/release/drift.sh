@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical version: 2026.11.03 (generic)
+# Canonical version: 2026.12.03 (generic)
 #
 # Release drift gate: what does the release branch's base carry that the
 # integration branch never received?
@@ -183,8 +183,8 @@ resolve_anchor() {
   tag=$(git describe --tags --abbrev=0 "${match[@]}" "$HEAD_REF" 2>/dev/null || true)
   # `git log --grep` searches the whole message, so a body that quotes a
   # release line would match; filter on the subject line itself.
-  subject_commit=$(git log --format='%H %s' "$HEAD_REF" 2>/dev/null \
-    | grep -E -m1 '^[0-9a-f]+ release(: | v?[0-9])' | cut -d' ' -f1 || true)
+  subject_commit=$(grep -E -m1 '^[0-9a-f]+ release(: | v?[0-9])' \
+    < <(git log --format='%H %s' "$HEAD_REF" 2>/dev/null) | cut -d' ' -f1 || true)
   # A tagged release's own commit carries the subject too; the tag names it.
   if [[ -n "$tag" ]] && { [[ -z "$subject_commit" ]] \
     || git merge-base --is-ancestor "$subject_commit" "$tag^{commit}"; }; then

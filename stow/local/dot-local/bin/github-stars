@@ -301,7 +301,7 @@ fetch_starred_repos() {
             return 0
         fi
 
-        if echo "$repos" | grep -qi "rate limit"; then
+        if grep -qi "rate limit" <<<"$repos"; then
             log_warn "Rate limited. Sleeping ${backoff}s..."
             sleep "$backoff"
             backoff=$((backoff * 2))

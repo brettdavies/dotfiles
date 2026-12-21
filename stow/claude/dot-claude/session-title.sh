@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # UserPromptSubmit Claude hook: gives a generic session a title from its branch or PR, through hookSpecificOutput's
-# sessionTitle. Generic means a session that is not a slot's, with no custom title yet, in a git checkout on a feature
-# branch. The title is <repo>-pr<N>-<slug> when the branch has an open PR, the same name a slot for that PR gets
-# (items.sh), else <repo>-branch-<slug>. A session that already has a custom title, from -n, /rename, or this hook's
-# first answer, is left alone, so nothing here replaces a /rename; a prime's Claude is started with -n <repo>-prime, so
-# it is left alone that way. A slot is found by its directory.
+# sessionTitle. Generic means a session that is neither a slot's nor a prime checkout's, with no custom title yet, in a
+# git checkout on a feature branch. The title is <repo>-pr<N>-<slug> when the branch has an open PR, the same name a slot
+# for that PR gets (items.sh), else <repo>-branch-<slug>. A session that already has a custom title, from -n, /rename, or
+# this hook's first answer, is left alone, so nothing here replaces a /rename. A slot is found by its directory, and a
+# session in a prime checkout (worktitle_is_prime) is left untitled, however it was started.
 # Prints one JSON object or nothing, and always exits 0; failures go to the agent-slot hooks.log.
 #
 # The checks run cheapest first, and the first two end nearly every prompt before any library loads: the payload's
@@ -19,7 +19,8 @@ if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); 
   exit 1
 fi
 
-AS_HOME=$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../scripts/agent-slot")
+AGENT_SLOT_CHECKOUT=${AGENT_SLOT_HOME:-$HOME/dev/agent-slot}
+AS_HOME=$AGENT_SLOT_CHECKOUT/scripts/agent-slot
 PR_LOOKUP_SECS=3
 PR_LOOKUP_LIMIT=100
 
@@ -38,7 +39,7 @@ title_load() {
   for lib in "$@"; do
     # shellcheck source=/dev/null
     source "$AS_HOME/lib/$lib.sh" && continue
-    title_fail "reason=lib-load-failed lib=$lib.sh next=\"cd ~/dotfiles && scripts/stow-deploy --headless --only claude\""
+    title_fail "reason=lib-load-failed lib=$lib.sh next=\"git -C $AGENT_SLOT_CHECKOUT pull --ff-only\""
     return 1
   done
 }
@@ -66,12 +67,13 @@ title_run() {
   local origin repo number title name
   title_load hook items launch prstate || return 0
   hook_init session-title "$AS_HOME" || {
-    title_fail "reason=hook-init-failed next=\"cd ~/dotfiles && scripts/stow-deploy --headless --only claude\""
+    title_fail "reason=hook-init-failed next=\"agent-slot doctor\""
     return 0
   }
   # A machine with no slot root holds no slot; the Mac is one, and its realpath has no -m, which slot_at needs.
   if [[ -d $AS_ROOT ]] && slot_at "$1" >/dev/null; then return 0; fi
   origin=$(git -C "$2" config --get remote.origin.url 2>/dev/null || true)
+  ! worktitle_is_prime "$2" "$origin" || return 0
   repo=${2##*/}
   number='' title=''
   if [[ -n $origin ]]; then

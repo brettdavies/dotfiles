@@ -57,9 +57,10 @@ push_delivered_files() {
 }
 
 # push_files_gate_relevant: exit 0 when at least one path on stdin is read by
-# a gate. Markdown is the one kind none of them reads: lint-shell and
-# lint-workflows own fixed target lists that exclude it, and no bats test
-# asserts on documentation.
+# a gate other than the markdown lint. Markdown is the one kind none of them
+# reads: lint-shell and lint-workflows own fixed target lists that exclude it,
+# and no bats test asserts on documentation. The markdown lint runs on every
+# push, so a push of markdown alone skips only the others.
 push_files_gate_relevant() {
   grep -qvE '\.md$'
 }

@@ -22,7 +22,7 @@
 
 REPO_ROOT="$BATS_TEST_DIRNAME/.."
 SUPPLY_CHAIN_SH="$REPO_ROOT/config/shell/supply-chain.sh"
-COOLDOWN_DAYS=7
+COOLDOWN_DAYS=3
 MAX_CANDIDATE_PROBES=20
 
 # ----------------------------------------------------------------------------
@@ -47,6 +47,25 @@ _ver_ge() {
 # Source supply-chain.sh in a clean bash subshell, echo the value of var $1.
 _sourced_var() {
   bash -c "source '$SUPPLY_CHAIN_SH' >/dev/null 2>&1; printf '%s' \"\$${1}\""
+}
+
+# Echo npm_config_min_release_age as supply-chain.sh sets it when a fake npm
+# prefix leads PATH. $1 is the body of that prefix's package.json (no file when
+# empty); $2 is what its `npm --version` prints, and running it leaves
+# $BATS_TEST_TMPDIR/npm-ran behind. The variable is dropped from the environment
+# first, so a value inherited from a deployed shell cannot stand in for the one
+# the script sets.
+_age_with_fake_npm() {
+  local prefix="$BATS_TEST_TMPDIR/prefix"
+  mkdir -p "$prefix/bin"
+  printf '#!/bin/sh\n: >"%s/npm-ran"\necho "%s"\n' "$BATS_TEST_TMPDIR" "$2" >"$prefix/bin/npm"
+  chmod +x "$prefix/bin/npm"
+  if [ -n "$1" ]; then
+    mkdir -p "$prefix/lib/node_modules/npm"
+    printf '%s\n' "$1" >"$prefix/lib/node_modules/npm/package.json"
+  fi
+  env -u npm_config_min_release_age PATH="$prefix/bin:$PATH" \
+    bash -c "source '$SUPPLY_CHAIN_SH' >/dev/null 2>&1; printf '%s' \"\$npm_config_min_release_age\""
 }
 
 # Run a command with supply-chain.sh's settings exported, so a gate probe checks
@@ -86,7 +105,7 @@ _require_version() {
   _require_version "$(uv --version 2>/dev/null | awk '{print $2}')" "0.9.17" "uv" "brew upgrade uv"
 }
 
-@test "uv: supply-chain.sh exports UV_EXCLUDE_NEWER='7 days'" {
+@test "uv: supply-chain.sh exports UV_EXCLUDE_NEWER='3 days'" {
   command -v uv >/dev/null 2>&1 || skip "uv not installed"
   _require_version "$(uv --version 2>/dev/null | awk '{print $2}')" "0.9.17" "uv" "brew upgrade uv"
   local v
@@ -157,7 +176,7 @@ _require_version() {
   _require_version "$(npm --version 2>/dev/null)" "11.10.0" "npm" "brew upgrade node"
 }
 
-@test "npm: supply-chain.sh exports npm_config_min_release_age=7" {
+@test "npm: supply-chain.sh exports npm_config_min_release_age=3" {
   command -v npm >/dev/null 2>&1 || skip "npm not installed"
   _require_version "$(npm --version 2>/dev/null)" "11.10.0" "npm" "brew upgrade node"
   local v
@@ -168,55 +187,76 @@ _require_version() {
   }
 }
 
-@test "npm: gate holds an in-window upstream release back on a globally-installed package" {
+@test "npm: the version comes from the layout's package.json, without starting npm" {
+  local v
+  v=$(_age_with_fake_npm $'{\n  "name": "npm",\n  "version": "11.10.0",\n  "description": "d"\n}' "10.0.0")
+  [ "$v" = "$COOLDOWN_DAYS" ] || {
+    echo "got: $v"
+    return 1
+  }
+  [ ! -e "$BATS_TEST_TMPDIR/npm-ran" ] || {
+    echo "npm was started"
+    return 1
+  }
+}
+
+@test "npm: a layout with no package.json falls back to npm --version" {
+  local v
+  v=$(_age_with_fake_npm "" "11.10.0")
+  [ "$v" = "$COOLDOWN_DAYS" ] || {
+    echo "got: $v"
+    return 1
+  }
+}
+
+@test "npm: a package.json with no version line falls back to npm --version" {
+  local v
+  v=$(_age_with_fake_npm '{"name":"npm","version":"10.0.0"}' "11.10.0")
+  [ "$v" = "$COOLDOWN_DAYS" ] || {
+    echo "got: $v"
+    return 1
+  }
+}
+
+# The probe installs the npm package itself: it bundles every dependency, so
+# the dry run has nothing else to resolve and takes about 1 s, where a global
+# with a large dependency tree can run past the per-test time limit on a loaded
+# host.
+@test "npm: gate holds an in-window release of the npm package back" {
   command -v npm >/dev/null 2>&1 || skip "npm not installed"
   _require_version "$(npm --version 2>/dev/null)" "11.10.0" "npm" "brew upgrade node"
 
-  local cutoff pkgs pkg published candidate latest probed=0
+  local cutoff latest published
   cutoff=$(_cutoff_iso)
-  pkgs=$(npm list -g --depth=0 --parseable 2>/dev/null \
-    | awk -F/ 'NR>1 {print $NF}' \
-    | grep -v '^$' || true)
-  [ -n "$pkgs" ] || skip "no globally-installed npm packages"
-
-  for pkg in $pkgs; do
-    probed=$((probed + 1))
-    [ "$probed" -gt "$MAX_CANDIDATE_PROBES" ] && break
-    latest=$(npm view "$pkg" version 2>/dev/null || true)
-    [ -z "$latest" ] && continue
-    # time.modified bumps on any metadata change (deprecations, dist-tag
-    # edits), not just a publish, so it picks packages whose latest is
-    # already out of the window. Gate on the latest version's own publish
-    # time, mirroring the uv probe, so the candidate is genuinely in-window.
-    published=$(npm view "$pkg" time --json 2>/dev/null \
-      | jaq -r --arg v "$latest" '.[$v] // ""' 2>/dev/null || true)
-    [ -z "$published" ] && continue
-    if [ "$published" \> "$cutoff" ]; then
-      candidate="$pkg"
-      break
-    fi
-  done
-
-  [ -n "${candidate:-}" ] || skip "no globally-installed npm package has an upstream release inside the ${COOLDOWN_DAYS}-day window"
-  echo "# npm candidate: $candidate latest=$latest cutoff=$cutoff" >&3
+  latest=$(npm view npm version 2>/dev/null || true)
+  [ -n "$latest" ] || skip "could not read the npm package's latest version from the registry"
+  # time.modified bumps on any metadata change (deprecations, dist-tag edits),
+  # not just a publish, so read the latest version's own publish time, as the
+  # uv probe does.
+  published=$(npm view npm time --json 2>/dev/null \
+    | jaq -r --arg v "$latest" '.[$v] // ""' 2>/dev/null || true)
+  [ -n "$published" ] || skip "could not read the publish time of npm $latest from the registry"
+  [ "$published" \> "$cutoff" ] \
+    || skip "npm's latest release ($latest, published $published) is older than the ${COOLDOWN_DAYS}-day window"
+  echo "# npm latest=$latest published=$published cutoff=$cutoff" >&3
 
   local tmpdir resolved
   tmpdir=$(mktemp -d "$BATS_TEST_TMPDIR/gate-npm-XXXXXX")
   (
     cd "$tmpdir" || exit 1
     printf '{"name":"gate-test","version":"0.0.0","private":true}\n' >package.json
-    _with_gate npm install --dry-run --no-audit --no-fund "$candidate" 2>&1
-  ) | awk -v p="$candidate" '$1 == "add" && $2 == p {print $3; exit}' >"$tmpdir/resolved.txt"
+    _with_gate npm install --dry-run --no-audit --no-fund npm 2>&1
+  ) | awk '$1 == "add" && $2 == "npm" {print $3; exit}' >"$tmpdir/resolved.txt"
   resolved=$(cat "$tmpdir/resolved.txt" 2>/dev/null || true)
 
   [ -n "$resolved" ] || {
-    echo "could not parse resolved version for $candidate"
+    echo "could not parse the resolved version of npm"
     return 1
   }
-  echo "# npm resolved: $candidate@$resolved (held back from $latest)" >&3
+  echo "# npm resolved: npm@$resolved (held back from $latest)" >&3
   [ "$resolved" != "$latest" ] \
     || {
-      echo "npm gate ineffective: $candidate resolved to latest $latest"
+      echo "npm gate ineffective: npm resolved to latest $latest"
       return 1
     }
 }
@@ -299,7 +339,7 @@ _require_version() {
   _require_version "$(bundle --version 2>/dev/null | awk '{print $NF}')" "4.0.13" "Bundler" "gem update --system && gem install bundler -v '>= 4.0.13'"
 }
 
-@test "bundler: supply-chain.sh exports BUNDLE_COOLDOWN=7" {
+@test "bundler: supply-chain.sh exports BUNDLE_COOLDOWN=3" {
   command -v bundle >/dev/null 2>&1 || skip "bundler not installed"
   _require_version "$(bundle --version 2>/dev/null | awk '{print $NF}')" "4.0.13" "Bundler" "gem update --system && gem install bundler -v '>= 4.0.13'"
   local v
@@ -310,7 +350,7 @@ _require_version() {
   }
 }
 
-@test "bundler: global config (~/.bundle/config) carries cooldown=7" {
+@test "bundler: global config (~/.bundle/config) carries cooldown=3" {
   command -v bundle >/dev/null 2>&1 || skip "bundler not installed"
   _require_version "$(bundle --version 2>/dev/null | awk '{print $NF}')" "4.0.13" "Bundler" "gem update --system && gem install bundler -v '>= 4.0.13'"
   # Trigger the writer if it hasn't run yet in this process.
@@ -326,4 +366,45 @@ _require_version() {
       cat "$cfg"
       return 1
     }
+}
+
+# ----------------------------------------------------------------------------
+# bun
+# ----------------------------------------------------------------------------
+
+# Bun reads no environment variable for its cooldown, so stow/bun/dot-bunfig.toml
+# repeats the window as a literal in seconds and must keep step with the others.
+@test "bun: bunfig.toml's minimumReleaseAge is the same cooldown, in seconds" {
+  local v
+  v=$(sed -n 's/^minimumReleaseAge = \([0-9][0-9]*\)$/\1/p' "$REPO_ROOT/stow/bun/dot-bunfig.toml")
+  [ "$v" = "$((COOLDOWN_DAYS * 86400))" ] || {
+    echo "got: ${v:-no minimumReleaseAge line}"
+    return 1
+  }
+}
+
+# ----------------------------------------------------------------------------
+# Homebrew
+# ----------------------------------------------------------------------------
+
+# Homebrew has no release-age setting; `bu` holds back a third-party tap's
+# formula younger than this, and scripts/upgrade/brew.sh refuses to run without it.
+@test "brew: supply-chain.sh exports BREW_TAP_COOLDOWN_DAYS=3" {
+  local v
+  v=$(_sourced_var BREW_TAP_COOLDOWN_DAYS)
+  [ "$v" = "$COOLDOWN_DAYS" ] || {
+    echo "got: $v"
+    return 1
+  }
+}
+
+# The yazi pin bump takes an upstream commit only once it has been on its branch
+# this long, and refuses to move any pin without it.
+@test "yazi pins: supply-chain.sh exports YAZI_PINS_COOLDOWN_DAYS=3" {
+  local v
+  v=$(_sourced_var YAZI_PINS_COOLDOWN_DAYS)
+  [ "$v" = "$COOLDOWN_DAYS" ] || {
+    echo "got: $v"
+    return 1
+  }
 }

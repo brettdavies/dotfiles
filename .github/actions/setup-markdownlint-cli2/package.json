@@ -1,0 +1,8 @@
+{
+  "name": "setup-markdownlint-cli2",
+  "private": true,
+  "description": "The one markdownlint-cli2 release CI installs; its lockfile pins every dependency by integrity hash.",
+  "dependencies": {
+    "markdownlint-cli2": "0.24.2"
+  }
+}

@@ -130,6 +130,49 @@ changes nothing. `tests/sysctl-deploy.bats` drives the copy through `--dest DIR`
 
 To add a setting, drop a file in `config/sysctl.d/`, run `sudo scripts/sysctl-deploy.sh`, and do not add it to `stow/`.
 
+### /tmp on disk (`scripts/tmp-on-disk-deploy.sh`)
+
+Ubuntu 26.04 mounts a tmpfs on `/tmp` through `tmp.mount`, sized at half of RAM; 24.04 ships the unit inactive. A tmpfs
+would turn the agent scratch kept under `/tmp` into memory pressure, and writes past its size fail with `ENOSPC`.
+`scripts/tmp-on-disk-deploy.sh` keeps `/tmp` on the root file system by masking the unit: as root it writes the link
+`/etc/systemd/system/tmp.mount` to `/dev/null`, which is what `systemctl mask` writes, and runs
+`systemctl daemon-reload`. A mask can exist before its unit does, so on 24.04 it changes nothing, and it applies from
+the next boot. A `tmp.mount` there that is not the mask is refused and left in place: once read, move it out of
+`/etc/systemd/system` and rerun the deploy.
+
+`scripts/tmp-on-disk-deploy.sh --check` runs without root and changes nothing. It exits 0 when the mask is in place and
+`findmnt -T /tmp` names a file system other than tmpfs, and 1 when the mask is missing or `/tmp` is still a tmpfs until
+the next boot. Every failure is a `FATAL:` line on stderr followed by the command that resolves it, such as
+`sudo …/tmp-on-disk-deploy.sh` or `sudo systemctl reboot`; a host that is not Linux exits 0 with a `NOTE:`, and a usage
+error exits 2. `--dest DIR` writes the mask under `DIR` with no root check and no reload, `--check --dest DIR` reads it
+there, and the platform check covers both. `tests/tmp-on-disk-deploy.bats` drives the script through `--dest DIR`, with
+stub `findmnt`, `systemctl`, and `uname`.
+
+### NVIDIA apt guard (`config/apt/preferences.d/`)
+
+Linux GPU hosts on Ubuntu's `-server` NVIDIA driver only. `config/apt/preferences.d/00-nvidia-server-branch.pref` pins
+every package built from the non-server driver source (`src:nvidia-graphics-drivers` and `-NNN`), plus the `nvidia-open`
+and `cuda-drivers` metapackages, to -1 from every origin, so a plain name such as `libnvidia-encode-580` or NVIDIA's
+unversioned `cuda-drivers` cannot remove the `-server` userspace. apt takes the first matching pin in file order, and
+the `00-` prefix keeps the guard ahead of the `nvidia-driver-pin` file NVIDIA's pinning package installs. The guard does
+not refuse another branch's `-server` add-ons (`nvidia-fabricmanager-615`), which remove the loaded branch; the
+runbook's simulation step catches those. A host moving to the non-server driver removes the guard first.
+
+`scripts/nvidia-deploy.sh` copies every file in the directory to `/etc/apt/preferences.d/` as root; `--check` compares
+without root, and `--dest DIR` is the test seam. Whether apt honours the copy is a resolution question:
+`nvidia-gpu-verify` (`stow/local/dot-local/bin/`) asks `apt-cache policy`, and runs `--check` for the copy itself. It
+also checks the installed packages against the loaded module: the five add-ons and every other package of a `-server`
+driver source at its branch and version, and no installed package matching the guard's `src:` patterns, which it reads
+from the repo's guard. An add-on marked auto-installed fails when only another branch's package depends on it, since
+removing that package lets autoremove take the add-on, and each removal it prints marks such an add-on manual first. It
+checks that DKMS built the module for every kernel in `/boot` and that dpkg configured the `nvidia-dkms` package, and
+NVENC, NVDEC, and Vulkan. On the Linux server its
+user timer runs it daily, and a failed run sets the unit's status text to the number of FAILs, the first FAIL, and its
+`next:` line, which the failed-units notice shows at session start. `nvidia-lts-watch` fails its own daily timer once
+apt sees the 620-server driver released. `tests/nvidia-deploy.bats` resolves the guard with real apt against a sandbox
+repository of stub packages; `tests/nvidia-gpu-verify.bats` stubs `dpkg-query`, `apt-cache`, `apt-mark`, `vulkaninfo`,
+`python3`, `timeout`, `dkms`, and `systemd-notify`. Runbook: `docs/runbooks/headless-gpu-server-nvidia-driver.md`.
+
 ### SSH Daemon Locale (`scripts/sshd-locale-deploy.sh`)
 
 There is no config file to copy for this one. `AcceptEnv` accumulates across `/etc/ssh/sshd_config` and every
@@ -138,6 +181,46 @@ directives in place, validates with `sshd -t`, and reloads sshd. With the client
 supplies `LANG` from `/etc/default/locale` (`C.UTF-8`) to each session. The client side of the same fix is the
 `SetEnv LANG=C.UTF-8` on the affected host entries in the `ssh` package. `tests/sshd-locale-deploy.bats` exercises the
 rewrite through `--config PATH`, which skips the root check, validation, and reload.
+
+### SSH Host Keys (`scripts/hostkey-rotate.sh`)
+
+`scripts/hostkey-rotate.sh` moves one host's sshd to a single RSA-4096 host key, one verb at a time. Brett runs each verb
+by hand, and each one resumes from the state it reads off the host: `original`, `staged`, `swapping`, `swapped`,
+`rotated`, or `drift`. `check`, `stage`, `swap`, and `empty` act as root on the target. The controller streams
+`scripts/hostkey-rotate/host.sh`, `swap.sh`, and `platform.sh` to `bash -s`, through `sudo` for `--host local`
+(`sudo -n` for `check`, which never prompts) and through `ssh <alias>` otherwise, with `sudo -n` unless the login is
+root. macOS's sudo runs `/bin/bash` 3.2, so those three files use no bash 4 construct. `pin` and `prune`, in
+`scripts/hostkey-rotate/client.sh`, run on a client and change only its `known_hosts` and the pin cache under
+`$XDG_STATE_HOME/hostkey-rotate`.
+
+- `check` prints the state, what each port serves, tailscaled's own keys, and trash-cli, and exits 0 only once the host
+  is `rotated`.
+- `stage` saves every old host key to 1Password through `scripts/key-save-1p.sh`, on macOS through `--save-via` and a
+  Linux host. It marks each key in `/etc/ssh/hostkey-rotate.saved` and makes `ssh_host_rsa_key.new`.
+- `pin` adds `<alias> ssh-rsa` lines for the current and staged keys to the client's `known_hosts`, and caches the old
+  keys. The target is the untrusted party here: each key it names must be one `ssh-rsa` line and its current key one
+  `ssh-keyscan` reads from the address and port `ssh -G` gives the alias, or `pin` writes nothing, and the cache keeps
+  only the keys `ssh-keyscan` returns.
+- `swap` moves the staged key into place and writes the `HostKey` line. When sshd does not then serve that key alone,
+  it rolls back. Otherwise it records each old key file with its fingerprint in `/etc/ssh/hostkey-rotate.trashed`,
+  trashes those files as root, and schedules a tailscaled restart.
+- `empty` empties those files from root's trash once `check`'s served test passes.
+- `prune` drops the old keys' lines for that alias from the client's `known_hosts`, and never a marker line
+  (`@revoked`, `@cert-authority`), since `ssh-keyscan` does not prove the host holds a key it offers.
+
+The line `HostKey /etc/ssh/ssh_host_rsa_key` goes in the drop-in `/etc/ssh/sshd_config.d/10-hostkey-rsa.conf` on Debian
+and macOS. On Unraid it goes before the first `Match` in both `/boot/config/ssh/sshd_config` and `/etc/ssh/sshd_config`,
+and the served test also requires the flash's `ssh_host_rsa_key` to be `/etc/ssh`'s and its `sshd_config` to hold the
+line, since the next boot copies the flash over `/etc/ssh`. With that line in place, sshd serves none of the key files
+the OS regenerates (Debian's postinst, macOS's `sshd-keygen-wrapper`, Unraid's `rc.sshd`), so they are harmless: `check`
+lists them as `unserved`. `swap`'s rerun and `empty` list a recorded path as `regenerated` when its key's fingerprint
+differs from the record's. A path that still holds its recorded key is trashed again by `swap`'s rerun and fails
+`empty`. Errors read `ERROR: <reason>: <message>`, then `changed:` and `next:`, from `bad-usage`, `sudo-refused`,
+`host-key-unverified`, `unreachable`, `unsupported-platform`, `unsupported-sshd`, `tailscale-own-keys`, `wrong-state`,
+`not-staged`, `old-keys-not-saved`, `not-swapped`, `host-output-invalid`, `no-pin-cache`, `trash-missing`,
+`sshd-config-invalid`, `extra-hostkey`, `readback-mismatch`, `trash-not-empty`, `save-failed`, and `internal`.
+`tests/hostkey-rotate.bats` drives every verb against sandbox roots through `HOSTKEY_ROOT`, `HOSTKEY_KNOWN_HOSTS`, and
+`HOSTKEY_STATE_DIR`. It stubs `sudo`, `ssh`, `sshd`, `ssh-keyscan`, trash-cli, and the service managers.
 
 ### launchd User PATH (`config/launchd/user-path`)
 
@@ -150,6 +233,28 @@ reads that plist with `plutil`, exits 0 when it matches, and on drift prints the
 never prompts. launchd reads the plist only at boot, so a change reaches GUI apps and LaunchAgents after the next
 reboot. `tests/launchd-user-path.bats` stubs `uname`, `plutil`, `stat`, `sysctl`, and `sudo`, and points
 `LAUNCHD_USER_PLIST` at a sandbox file.
+
+### Touch ID for sudo (`config/pam.d/sudo_local`)
+
+macOS only. `config/pam.d/sudo_local` holds one line, the one `/etc/pam.d/sudo_local.template` ships commented out:
+`auth       sufficient     pam_tid.so`. It lives beside the other system-level config because its target,
+`/etc/pam.d/sudo_local`, is root-owned, so stow cannot own it. macOS keeps that file across OS updates, and nothing here
+reads or writes `/etc/pam.d/sudo`. `scripts/pam-sudo-local.sh` compares the repo file with the target, exits 0 when they
+match, and on drift (missing or different) prints the exact `sudo /usr/bin/install -S -o … -g … -m …` command and exits
+1; `--apply` runs it, which prompts for sudo. The owner, group and mode come from `stat` on the template at run time,
+and `install -S` writes a temporary file and renames it, so a partial file never lands. A bad PAM line can lock sudo
+out, so both modes refuse, changing nothing, unless the repo file is exactly the known-good line and its newline
+(`repo-file-not-known-good`, exit 3), and both stop on drift when the template cannot be read, since then there is no
+known file to install (`template-unreadable`, exit 3). The other errors are `bad-usage` (exit 2) and `apply-failed`
+(exit 1, also when the target is not the known-good line after the install); an error reads `ERROR: <reason>: <message>`
+and drift reads `WARNING: drift: …`. `template-unreadable` names which of three causes it is: no template, an unreadable
+one, or a `stat` that returns no owner, group and mode or a mode with a group or other write bit. After `--apply`, keep
+the first terminal open and test with `sudo -k; sudo true` from a second terminal before closing the first. If the test
+fails, `sudo rm /etc/pam.d/sudo_local` in the first terminal undoes the install, since only that terminal still holds
+the sudo credential from it; a second terminal meets the same broken PAM stack. `scripts/stow-deploy` runs the check
+without `--apply` on every macOS deploy to `$HOME`, so a deploy reports drift and never prompts.
+`tests/pam-sudo-local.bats` stubs `uname`, `stat`, and `sudo`, and points `PAM_SUDO_LOCAL` and `PAM_SUDO_LOCAL_TEMPLATE`
+at sandbox files.
 
 ### Hex Transforms (`config/hex/hex.config.ts`)
 
@@ -164,14 +269,30 @@ sandbox paths.
 
 ### OpenSEO (`config/openseo/`)
 
-Linux server only. `config/openseo/compose.yaml` is upstream's standalone Compose file, byte for byte, and
-`config/openseo/openseo.pin` records the release tag, commit, image digest, and the file's sha256.
-`scripts/openseo-deploy.sh` (libraries in `scripts/openseo/lib/`) renders `~/.config/openseo/local.env` from 1Password
-and the pin, refusing a compose file that differs from the pin; its `up`, `down`, and `create-admin` verbs run docker
-and belong to the operator, while `render`, `serve`, and `status` run no docker. `svc:openseo` binds to `127.0.0.1:8946`
-only once OpenSEO is healthy and has an account; `scripts/tailscale-serve-setup.sh` applies the same gate
-(`scripts/openseo/lib/gate.sh`) at every tailscaled start. `tests/openseo-deploy.bats` stubs `uname`, `tailscale`,
-`curl`, `docker`, and the 1Password helper. Runbook: `docs/runbooks/openseo.md`.
+The stack runs on the NAS, and its deploy script runs on the Linux server only. `config/openseo/compose.yaml` is
+upstream's standalone Compose file, byte for byte; a re-vendor PR copies upstream's `deploy/standalone/compose.yaml` and
+nothing else. The app image is `OS_IMAGE` in the header of `scripts/openseo-deploy.sh`: upstream's rolling `0` tag,
+which moves to each 0.x release. Following it is a deliberate exception to digest pinning; RustFS and nginx stay pinned
+by digest, as upstream's file has them. `scripts/openseo-deploy.sh` (libraries in `scripts/openseo/lib/`) renders
+`~/.config/openseo/local.env` from 1Password and `OS_IMAGE`, always writing that image; its `up`, `down`, and
+`create-admin` verbs run docker and belong to the operator, while `render`, `serve`, and `status` run no docker. The
+script builds the NAS stack and applies secret changes to it; the Compose tab's Update pulls the newest 0.x release with
+no script step. `svc:openseo` binds to `127.0.0.1:8946` only once OpenSEO is healthy and has an account;
+`scripts/tailscale-serve-setup.sh` applies the same gate (`scripts/openseo/lib/gate.sh`) at every tailscaled start.
+`tests/openseo-deploy.bats` stubs `uname`, `tailscale`, `curl`, `docker`, and the 1Password helper. Runbook:
+`docs/runbooks/openseo.md`.
+
+### agent-slot (`~/dev/agent-slot`)
+
+agent-slot's commands, its five slot hooks, its Rex Lua, `slots.conf`, its skill, and on Linux its systemd user units
+live in a repo of their own, checked out at `~/dev/agent-slot`. That checkout is the live install: its `scripts/install`
+links each of them into place, and it moves only by `git -C ~/dev/agent-slot pull --ff-only`, so a change to agent-slot
+itself is made in its repo, not here. This repo keeps the operator's settings, `stow/agent-slot-config` (deployed to
+`~/.config/agent-slot/`), and the lines that hook agent-slot in: the slot hook entries in `settings.json` and the
+`agent-slot-hook.sh` wrapper they run through, which skips them on a host without agent-slot, the two requires in
+`init.lua`, `base.conf`, and `config/shell/supply-chain.sh` (README § Parallel Agents). `session-title.sh` and
+`statusline.sh` load its libraries from `${AGENT_SLOT_HOME:-$HOME/dev/agent-slot}`, and their suites skip each test that
+needs them where that checkout is absent, as on CI, which cannot clone the private repo.
 
 ---
 
@@ -308,16 +429,14 @@ the live pattern.
 no `--lt-url`, its functions use the `languagetool` Tailscale Service under the tailnet's full MagicDNS name,
 `https://languagetool.<suffix>`. The suffix comes from `tailscale status --json` when a function runs, so the public
 repo never holds the tailnet's name and sourcing the file asks `tailscale` for nothing. A Service answers https on 443
-only: a short name fails its TLS handshake and an `http://…:8081` URL is refused. The Tailscale CLI therefore has to
-be on `PATH` or, on macOS, at the app bundle's path (`LT_TAILSCALE_APP` overrides it), or `LANGUAGETOOL_URL` has to be
-set.
+only: a short name fails its TLS handshake and an `http://…:8081` URL is refused. The Tailscale CLI therefore has to be
+on `PATH` or, on macOS, at the app bundle's path (`LT_TAILSCALE_APP` overrides it), or `LANGUAGETOOL_URL` has to be set.
 
-When the server does not answer, no URL can be worked out, or a file's `/v2/check` request fails, `lt_check` exits 2
-(1 when the files it did check have blocking matches) and prints a `WARNING:` notice on stderr: the cause, what did not
-run, the command that diagnoses it, and how to name another server.
-Exit 2 stays the caller's to read: the agentnative-* scripts continue on Vale's verdict alone, or fail under
-`--lt-only`. A caller that must not pass without grammar checking treats exit 2 as a failure. `tests/languagetool.bats`
-stubs `tailscale` and `curl` to cover both paths.
+When the server does not answer, no URL can be worked out, or a file's `/v2/check` request fails, `lt_check` exits 2 (1
+when the files it did check have blocking matches) and prints a `WARNING:` notice on stderr: the cause, what did not
+run, the command that diagnoses it, and how to name another server. Exit 2 stays the caller's to read: the agentnative-*
+scripts continue on Vale's verdict alone, or fail under `--lt-only`. A caller that must not pass without grammar
+checking treats exit 2 as a failure. `tests/languagetool.bats` stubs `tailscale` and `curl` to cover both paths.
 
 ---
 
@@ -339,6 +458,19 @@ explicitly references this path with `IdentitiesOnly yes`, so no other key name 
 
 **Ordering constraint:** After stowing the `git` package, all GitHub operations require SSH authentication. The SSH key
 must be deployed and authorized on GitHub before stowing.
+
+**Keys in 1Password:** `scripts/key-save-1p.sh` is the one place in this repo that writes to 1Password. It saves the key
+on its stdin to the `secrets-dev` vault as a Secure Note, reads the stored copy back, and checks its fingerprint. The
+key reaches `op` only through a pipe, never an argv, an environment variable, or a file. It runs on Linux only, because
+macOS reports a pipe as mode 0660 and `ssh-keygen` refuses a key it reads that way. A key on another machine reaches it
+over SSH from either end: pulled with
+`ssh <host> 'sudo cat <path>' | scripts/key-save-1p.sh --role host --machine <host> --path <path>` on the Linux server,
+or pushed with `sudo cat <path> | ssh <linux-server> '~/dotfiles/scripts/key-save-1p.sh …'` from the machine that holds
+it. `--public` saves an `authorized_keys` line and `--gpg` an armored GPG secret-key export. A retired key is saved with
+`--retired`: the title starts `RETIRED -`, the item is tagged `retired`, and its notes carry a purge-after date six
+months on. The script deletes nothing; the runbook takes a key off disk only after the script prints its `saved:` line.
+Errors read `ERROR: <reason>: <message>`, then `changed:` and `next:`; `--help` lists the reasons.
+`tests/key-save-1p.bats` stubs `op`.
 
 ## Git Signing
 
@@ -398,17 +530,18 @@ three gates call:
 | ---------- | --------------------------- | ---------------------------------- | ----------- | --------------------- |
 | ShellCheck | `scripts/lint-shell`        | `.github/workflows/shellcheck.yml` | `--all`     | staged paths          |
 | actionlint | `scripts/lint-workflows`    | `.github/workflows/shellcheck.yml` | `--all`     | staged workflow files |
-| Bats       | `scripts/run-tests`         | `.github/workflows/bats.yml`       | `--no-perf` | staged non-perf tests |
+| Bats       | `scripts/run-tests`         | `.github/workflows/bats.yml`       | `--no-perf` | affected suites       |
 | Core env   | `scripts/core-env-guard.sh` | `.github/workflows/shellcheck.yml` | sweep       | staged test files     |
+| Markdown   | `scripts/lint-markdown`     | `.github/workflows/shellcheck.yml` | `--all`     | staged markdown files |
 
-actionlint and the core-env guard share the ShellCheck job rather than getting their own. The job id `shellcheck` is a
-required status check in both rulesets under `.github/rulesets/`, so a separate job would need a new required context
-registered before it could block anything. It also runs after ShellCheck is on PATH deliberately: actionlint delegates
-`run:` bodies to shellcheck, and without it those checks are skipped silently rather than failing. The core-env guard
-fails a test that resets `HOME`, `TMPDIR`, an `XDG_*` directory, a tool home, or the whole value of `PATH`;
-`scripts/core-env-allowlist.tsv` holds each exception with its reason, and a sweep fails on an entry that matches
-nothing. The script is a verbatim copy of the github-repo-setup skill's `templates/core-env-guard.sh`, whose own suite
-covers it. `scripts/lint-workflows` also runs `scripts/check-workflow-concurrency.sh`, a verbatim copy of the same
+actionlint, the core-env guard, and the markdown lint share the ShellCheck job rather than getting their own. The job id
+`shellcheck` is a required status check in both rulesets under `.github/rulesets/`, so a separate job would need a new
+required context registered before it could block anything. It also runs after ShellCheck is on PATH deliberately:
+actionlint delegates `run:` bodies to shellcheck, and without it those checks are skipped silently rather than failing.
+The core-env guard fails a test that resets `HOME`, `TMPDIR`, an `XDG_*` directory, a tool home, or the whole value of
+`PATH`; `scripts/core-env-allowlist.tsv` holds each exception with its reason, and a sweep fails on an entry that
+matches nothing. The script is a verbatim copy of the github-repo-setup skill's `templates/core-env-guard.sh`, whose own
+suite covers it. `scripts/lint-workflows` also runs `scripts/check-workflow-concurrency.sh`, a verbatim copy of the same
 skill's `templates/check-workflow-concurrency.sh`, whenever a workflow is in scope. It fails a `concurrency.group` that
 starts with an expression rather than a literal token naming its workflow: inside a called workflow `github.workflow` is
 the caller's name, so an unprefixed group collides with the caller's own and cancels it.
@@ -418,10 +551,11 @@ named `bats` that passes only when every shard did. One 4-vCPU runner runs the s
 shorten it; `run-tests` decides which files each shard gets, and the `bats` job keeps the required context the rulesets
 name. Locally the suite runs whole, with no `--shard`. A suite whose tests share no state, each keeping its own under
 its own `BATS_TEST_TMPDIR`, declares `# run-tests: parallel` on a line of its own, and `run-tests` then runs its tests
-concurrently as well, so no single long file paces a shard. The shard jobs install their tools through
-`.github/actions/setup-bats-suite`, and `.github/workflows/cache-seed.yml` runs that same action on every push to `dev`:
-a pull request's run can restore caches saved on its base branch but not those of another pull request, so without the
-seed every pull request's first run would start cold. The seed checks nothing, so it has no `pre-push` counterpart.
+concurrently as well, so no single long file paces a shard. Every run starts its largest files first. The shard jobs
+install their tools through `.github/actions/setup-bats-suite`, and `.github/workflows/cache-seed.yml` runs that same
+action on every push to `dev`: a pull request's run can restore caches saved on its base branch but not those of another
+pull request, so without the seed every pull request's first run would start cold. The seed checks nothing, so it has no
+`pre-push` counterpart.
 
 The shell-startup perf suite in `tests/perf/` is the one local gate that CI does not exercise: a CI runner has no
 deployed dotfiles, so each of its tests skips there. Locally it times the startup files of the checkout it runs from,
@@ -446,50 +580,114 @@ package the list leaves out.
 
 `pre-push` is the repo-wide mirror: its steps map one-to-one onto CI jobs, and passing it should mean passing the
 pipeline. `pre-commit` runs the same scripts over staged paths only, so it stays fast enough for every commit while
-catching the same class of failure. The two policy checks in `pre-commit` (protected branch, signing) have no CI
-equivalent because they govern how a commit is made rather than what is in it.
+catching the same class of failure. Its bats step runs the suites `scripts/run-tests --affected-by <staged path>...`
+prints: each staged suite, and each suite whose text, or the text of a `tests/lib` helper it names, holds a staged path,
+a staged helper's name, or a staged file's basename when that has a dot or a hyphen; a staged file in a tool's `lib/`
+also matches the folder that holds `lib/`. A moved or deleted path counts as staged, under both names of a move. A
+staged path no suite names runs no bats there, and `pre-push` still runs every suite. The two policy checks in
+`pre-commit` (protected branch, signing) have no CI equivalent because they govern how a commit is made rather than what
+is in it.
+
+`scripts/lint-markdown` is the one gate that reads markdown, and the markdown hooks run only on Claude Code's file-edit
+tools, so it is what checks an edit made through Bash. The repo's markdownlint config sets `fix: true`, which makes
+markdownlint-cli2 rewrite every file it reads and report only what it cannot fix, so the script lints copies in a
+scratch tree whose configs have `fix` turned off: it never writes the checkout, and a fixable finding still fails. It
+reads the working tree, as the other gates do, since the index holds the root config as link text. The config's
+`ignores` (`docs/solutions/**`, `CHANGELOG.md`) decide what is skipped, and so does the `filter=git-crypt` attribute: CI
+checks out ciphertext for those files while an unlocked machine holds plaintext, so a lint of them would pass on one and
+fail on the other. A push that delivers only markdown skips every other `pre-push` check and still runs it. CI installs
+markdownlint-cli2 through `.github/actions/setup-markdownlint-cli2`, whose lockfile pins the release and every
+dependency; bump it with the Homebrew formula.
 
 **Adding a CI job means adding a step to `pre-push` that calls the same script.** Put the target list and per-tool flags
 in the script, never in a hook or a workflow, so the three cannot drift. `tests/lint-shell.bats`,
-`tests/run-tests.bats`, and `tests/lint-workflows.bats` cover the dispatchers themselves.
+`tests/run-tests.bats`, `tests/lint-workflows.bats`, and `tests/lint-markdown.bats` cover the dispatchers themselves.
 
 A missing tool skips its step with an install hint instead of failing, so a machine without the full toolchain can still
 commit and push; CI stays the backstop. `.githooks/lib/report.sh` holds the shared pass/skip/fail output helpers.
 
-A suite whose code under test can run only on Linux skips itself elsewhere, so `pre-push` on the Mac and CI on Linux
-each pass on what they can run: its `setup_file` loads `tests/lib/platform.bash` and calls `require_linux "<why>"`.
-`mac-open.bats` and `tailscale-serve-deploy.bats` are gated this way. There is no macOS counterpart, because CI runs
-only on Linux and a suite gated to macOS would never run there. Mac-side code is tested through `uname` stubs, which run
-everywhere, and a check that needs a real Mac tool skips just that test when the tool is missing
-(`command -v plutil || skip`).
+Every platform decision a suite makes goes through `tests/lib/platform.bash`. A suite whose code under test can run only
+on Linux skips itself elsewhere, so `pre-push` on the Mac and CI on Linux each pass on what they can run: its
+`setup_file` loads the helper and calls `require_linux "<why>"`, and a single test can call it to skip only itself.
+`mac-open.bats` and `tailscale-serve-deploy.bats` are gated this way. No gate skips a whole suite on Linux, because CI
+runs only on Linux and such a suite would never run there. Mac-side code is tested on Linux through `stub_uname <dir>`,
+which writes a `uname` answering `STUB_UNAME` for `-s`, `STUB_UNAME_R` for `-r`, and `STUB_UNAME_M` for `-m`, each the
+real value when unset. A test that needs the real macOS calls `require_macos "<why>"`, which skips that test alone, and
+a check that needs a real Mac tool skips just that test when the tool is missing (`command -v plutil || skip`).
+`tests/platform.bats` fails when any other suite writes its own `uname` stub or skips on the host's OS name inline.
 
 A suite whose tests start background processes loads `tests/lib/processes.bash`, starts each one with `spawn`, and ends
 `teardown` with `stop_spawned` and then `assert_no_leaks`. `spawn` gives the process a session of its own, so
 `stop_spawned` kills everything it started, including children that a dead parent left to init. `assert_no_leaks` fails
-the test when any process carrying that test's `BATS_TEST_TMPDIR` outlives teardown, names it, and kills it. A leaked
-process keeps the working directory bats ran from, so a leak in a run inside an agent slot holds the slot against
-teardown until someone kills it by hand. `spawn` works on macOS too, so a suite that runs on both platforms uses it the
-same way. A process the code under test detaches is no job of the test's, so the suite records its pid from a stub and
-kills it in `teardown` before the guard, as `tests/mac-open-here.bats` does for its VS Code stub.
+the test when any process carrying that test's `BATS_TEST_TMPDIR` outlives teardown, names it, and kills it. It does the
+same for a process outside the test's own session whose working directory is in `BATS_TEST_TMPDIR`, since a process
+started from an empty environment, such as a tmux pane on a server started through `env -i`, carries no
+`BATS_TEST_TMPDIR`. A leaked process keeps the working directory bats ran from, so a leak in a run inside an agent slot
+holds the slot against teardown until someone kills it by hand. `spawn` works on macOS too, so a suite that runs on both
+platforms uses it the same way. A process the code under test detaches is no job of the test's, so the suite records its
+pid from a stub and kills it in `teardown` before the guard, as `tests/mac-open-here.bats` does for its VS Code stub.
 
 `scripts/run-tests` covers every suite, guard or not: each bats process it starts carries a `RUN_TESTS_RUN` value of its
 own, and once bats exits, any process still carrying it fails the run, named and killed after 3 s. A leak that exits
 before its suite ends gets past this scan, which is what the per-test guard is for. `tests/leak-guard.bats` covers both
-guards, and runs the release suite's tests that start a process of each shape from a scratch directory to check that
-they leave nothing behind there. A whole nested run of the suite outlasts the time limit on a loaded CI shard, so the
-case names those tests in `RELEASE_PROCESS_TESTS` and fails when a name no longer matches a passing test.
+guards.
 
 Every test runs under a time limit: `scripts/run-tests` hands bats `BATS_TEST_TIMEOUT`, 60 s unless the environment sets
-it. A test that outlives it fails as `not ok N <name> # timeout after 60s`: bats sends SIGTERM to it and to every
-process below it, then runs its `teardown`, so both guards still stop whatever it left. A suite with a deliberately
-longer test sets `BATS_TEST_TIMEOUT` at its top level. bats 1.14 leaves a failed test's watchdog running out the limit
-([bats-core/bats-core#1206](https://github.com/bats-core/bats-core/issues/1206)), which `run-tests` avoids through
-`BATS_killer_pid`; a test that starts bats itself passes the same value, `BATS_WATCHDOG_JOB` from
+it. A test that outlives it fails as `not ok N <name> # in <ms> ms # timeout after 60 s`: bats sends SIGTERM to it and
+to every process below it, then runs its `teardown`, so both guards still stop whatever it left. A suite with a
+deliberately longer test sets `BATS_TEST_TIMEOUT` at its top level. bats 1.14 leaves a failed test's watchdog running
+out the limit ([bats-core/bats-core#1206](https://github.com/bats-core/bats-core/issues/1206)), which `run-tests` avoids
+through `BATS_killer_pid`; a test that starts bats itself passes the same value, `BATS_WATCHDOG_JOB` from
 `tests/lib/processes.bash`. bats 1.14 can also leave a passing test's watchdog running: its shell forks the `sleep` and
 only then sets the trap that stops it, so a test that ends inside that window on a loaded host leaves the `sleep`
 running under a new parent. Both guards kill that `sleep` without failing anything, recognised by its environment:
 `sleep <limit>` with `BATS_TEST_TIMEOUT=<limit>` and the `BATS_killer_pid` job spec `run-tests` hands bats, which every
 process a test starts carries as the watchdog's pid instead (`is_detached_watchdog`).
+
+Every bats run also gets git's `gpg.ssh.program` pointed at `tests/lib/signing-guard` through `GIT_CONFIG_COUNT`, which
+outranks every config file and follows any entries the caller's own `GIT_CONFIG_COUNT` already holds. A test whose
+repository signs a commit or tag with an SSH key, the format the stowed gitconfig sets, fails at once with
+`run-tests: a test tried to sign …`, instead of signing with the real key (through 1Password on the Mac,
+`ssh-keygen -Y sign` on a server). A repository that signs with openpgp or x509 goes through `gpg.program` or
+`gpg.x509.program`, which the guard leaves alone. Verifying a signature runs the same program, so the guard hands every
+call but `-Y sign` to `ssh-keygen`. A test repository turns off `commit.gpgsign` and `tag.gpgsign`; a test that needs a
+signature passes `-c gpg.ssh.program=<stub>`, which outranks the guard.
+
+### Test cost
+
+`scripts/run-tests` checks what each test costs by two rules that `scripts/test-cost-guard.sh` holds:
+
+- Each test is timed against a budget. With `RUN_TESTS_BUDGET_MS` unset the budget is 3000 ms and report-only: a test
+  over it is named and the run's exit status is unchanged. With it set, a test over it fails the run unless
+  `tests/slow-tests.tsv` lists it with the reason it must take that long; 0 turns the check off. A test over the budget
+  in a loaded run runs again alone once every suite has finished, and counts only when it is over the budget alone too,
+  as `run-tests: over-budget: <file>: "<name>" took <ms> ms alone`. A test the rerun cannot time, because it fails or
+  skips alone or its name defeats bats's `--filter`, is named with its time in the loaded run instead, and a process the
+  rerun leaves running fails the run as any leak does. The perf suite is exempt. bats prints each test's time on its
+  line, `ok N <name> # in <ms> ms`.
+- A suite whose `setup()` runs `git clone`, `git commit`, `git push`, `fixture_repo`, or `fixture_git <dir> commit` or
+  `push` fails, unless `tests/slow-tests.tsv` lists its `setup()` with the reason. The check reads `setup()` itself, not
+  the helpers it calls. A full run also fails an allowlist entry that matches nothing, each named on a
+  `test-cost-guard:` line.
+
+`tests/slow-tests.tsv` holds one entry per line: the suite's file name, a tab, the test's name as bats prints it or
+`setup()`, a tab, and the reason.
+
+A suite's time is set by how many processes it starts more than by CPU: on the Mac, process launches top out at about
+900 a second across the machine. Write a suite so that each test pays only for what differs between tests:
+
+- Build what every test needs alike once, in `setup_file` under `BATS_FILE_TMPDIR`. Tests that only read it share it;
+  tests that write to it each get a `cp -R` copy. A copy keeps every absolute path its template recorded, such as a
+  clone's origin URL, a linked worktree's two `gitdir` links, or links into a deployed tree, so rewrite each one after
+  the copy and check once that the copy holds no path of the template.
+- Write stubs that are the same for every test once in `setup_file` and `chmod 555` them, with a per-test stubs
+  directory ahead of them on `PATH` for a test that overrides one. A stub that needs the test's directory reads it from
+  an exported variable instead of having it written in.
+- Stub an external tool or a network call unless the test is about that tool, and drop a test that repeats a check a
+  gate already runs.
+- In the code under test as in the suite, use a builtin where one does the job: `read` over `$(cat file)`, `printf -v`
+  over `$(printf …)`, parameter expansion over `cut`, `sed`, or `basename`, and one `uname -s` per run rather than one
+  per loop pass.
 
 ---
 

@@ -46,6 +46,10 @@ if [[ -n "${HOMEBREW_PREFIX:-}" ]]; then
 fi
 fpath=($HOME/.docker/completions $fpath)
 
+if [[ -d $HOME/.grok/completions/zsh ]]; then
+  fpath=("$HOME/.grok/completions/zsh" $fpath)
+fi
+
 source "$ZSH/oh-my-zsh.sh"
 
 # Safety net: compile the completion dump if oh-my-zsh's lock-dir pattern
@@ -131,6 +135,8 @@ _precmd_osc7() {
 }
 add-zsh-hook precmd _precmd_osc7
 
+[[ -f "${DOTFILES_SHELL_DIR:-}/rex-focus-tint.zsh" ]] && source "${DOTFILES_SHELL_DIR}/rex-focus-tint.zsh"
+
 # User configuration
 
 # export MANPATH="/usr/local/man:$MANPATH"
@@ -188,8 +194,9 @@ if zmodload -F zsh/files b:zf_ln b:zf_mkdir b:zf_rm b:zf_chmod 2>/dev/null || zm
     export ZSH_FILES_LOADED=1
 fi
 
-# zsh/stat: Built-in stat command (zstat) - used by dotfiles scripts
-zmodload zsh/stat 2>/dev/null && export ZSH_STAT_LOADED=1
+# zsh/stat: only its zstat builtin. Loaded whole, the module also replaces stat with a builtin that takes neither
+# GNU's -c nor BSD's -f, which breaks every `stat` call written for the system binary.
+zmodload -F zsh/stat b:zstat 2>/dev/null && export ZSH_STAT_LOADED=1
 
 # zsh/mapfile: Enhanced mapfile (if available)
 zmodload zsh/mapfile 2>/dev/null && export ZSH_MAPFILE_LOADED=1
@@ -227,11 +234,14 @@ zstyle ':completion:*:kill:*' command 'ps -u $USER -o pid,%cpu,tty,cputime,cmd'
 # Optional: Enable zsh profiling (uncomment to profile startup time)
 # zmodload zsh/zprof
 
-# UV and UVX completions (only if commands are available)
-if command -v uv &> /dev/null; then
+# UV and UVX completions, generated only for a command compinit has none for.
+# Homebrew's uv installs _uv and _uvx into site-functions, which is on fpath
+# above, so compinit already registers them; generating the same script starts
+# uv and uvx in every interactive shell.
+if (( ! ${+_comps[uv]} )) && command -v uv &> /dev/null; then
     eval "$(uv generate-shell-completion zsh 2>/dev/null)" || true
 fi
-if command -v uvx &> /dev/null; then
+if (( ! ${+_comps[uvx]} )) && command -v uvx &> /dev/null; then
     eval "$(uvx --generate-shell-completion zsh 2>/dev/null)" || true
 fi
 
@@ -244,6 +254,11 @@ fi
 # Added by Antigravity
 export PATH="$HOME/.antigravity/antigravity/bin:$PATH"
 
+# rexurrect's recorder keeps each Rex block's last command for a restore. scripts/rexurrect-deploy.sh installs it at
+# this path on the Linux server. A host without it there records no last command, and it records nothing outside a Rex
+# block.
+[[ -r "$HOME/.local/share/rexurrect/rexurrect.plugin.zsh" ]] && source "$HOME/.local/share/rexurrect/rexurrect.plugin.zsh"
+
 # Homebrew zsh plugins — sourced directly because brew doesn't ship the
 # `<name>.plugin.zsh` file that omz's plugin loader requires. Order matters:
 # zsh-syntax-highlighting MUST be sourced LAST so it can wrap every widget
@@ -255,9 +270,3 @@ if [[ -n "${HOMEBREW_PREFIX:-}" ]]; then
     [[ -f "$HOMEBREW_PREFIX/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" ]] \
         && source "$HOMEBREW_PREFIX/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
 fi
-
-# >>> grok installer >>>
-export PATH="$HOME/.grok/bin:$PATH"
-fpath=(~/.grok/completions/zsh $fpath)
-autoload -Uz compinit && compinit -C
-# <<< grok installer <<<

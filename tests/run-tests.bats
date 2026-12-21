@@ -16,6 +16,7 @@ SCRIPT="$BATS_TEST_DIRNAME/../scripts/run-tests"
 PROBE="$BATS_TEST_DIRNAME/.run-probe.bats"
 
 load lib/processes
+load lib/platform
 
 teardown() {
   rm -f "$PROBE"
@@ -38,6 +39,8 @@ _sandbox() {
   mkdir -p "$SANDBOX/scripts" "$SANDBOX/tests/perf" "$SANDBOX/tests/lib"
   cp "$SCRIPT" "$SANDBOX/scripts/run-tests"
   cp "$BATS_TEST_DIRNAME/lib/processes.bash" "$SANDBOX/tests/lib/"
+  cp "$BATS_TEST_DIRNAME/../scripts/test-cost-guard.sh" "$SANDBOX/scripts/"
+  cp "$BATS_TEST_DIRNAME/lib/signing-guard" "$SANDBOX/tests/lib/"
 }
 
 # _probe <path> <name> <assertion>
@@ -52,7 +55,7 @@ _line_of() {
 
 # Prints the letters of the "<letter> probe" tests in $output, sorted and joined.
 _probes_run() {
-  printf '%s\n' "$output" | sed -n 's/^ok [0-9]* \([a-z]\) probe$/\1/p' | sort | tr -d '\n'
+  printf '%s\n' "$output" | sed -n 's/^ok [0-9]* \([a-z]\) probe\( # in [0-9]* ms\)\{0,1\}$/\1/p' | sort | tr -d '\n'
 }
 
 @test "run-tests is executable" {
@@ -87,6 +90,60 @@ _probes_run() {
   _require_bats
   run "$SCRIPT" README.md scripts/lint-shell
   [ "$status" -eq 0 ]
+}
+
+# A sandbox whose suites name a path, load a helper that names one, or name nothing.
+_affected_sandbox() {
+  _sandbox
+  printf '%s\n' 'HOOK="$BATS_TEST_DIRNAME/../stow/claude/guard.sh"' >"$SANDBOX/tests/names-path.bats"
+  printf '%s\n' 'AGENTS="$BATS_TEST_DIRNAME/../stow/agents"' '"$AGENTS/com.example.job.plist"' >"$SANDBOX/tests/names-file.bats"
+  printf '%s\n' 'load lib/fixture' >"$SANDBOX/tests/loads-lib.bats"
+  printf '%s\n' 'TOOL="$BATS_TEST_DIRNAME/../scripts/tool"' >"$SANDBOX/tests/lib/fixture.bash"
+  printf '%s\n' 'KIT="$BATS_TEST_DIRNAME/../scripts/kit/kit"' >"$SANDBOX/tests/names-dir.bats"
+  printf '%s\n' 'true' >"$SANDBOX/tests/unrelated.bats"
+  printf '%s\n' 'true' >"$SANDBOX/tests/perf/startup.bats"
+}
+
+@test "--affected-by lists the suites that name a path: itself, by path, through a helper, or through its tool's folder" {
+  _affected_sandbox
+  cd "$SANDBOX"
+  run scripts/run-tests --affected-by stow/claude/guard.sh
+  [ "$status" -eq 0 ]
+  [ "$output" = tests/names-path.bats ]
+  run scripts/run-tests --affected-by tests/unrelated.bats
+  [ "$output" = tests/unrelated.bats ]
+  run scripts/run-tests --affected-by scripts/tool
+  [ "$output" = tests/loads-lib.bats ]
+  run scripts/run-tests --affected-by tests/lib/fixture.bash
+  [ "$output" = tests/loads-lib.bats ]
+  run scripts/run-tests --affected-by stow/agents/sub/com.example.job.plist
+  [ "$output" = tests/names-file.bats ]
+  run scripts/run-tests --affected-by scripts/kit/lib/step
+  [ "$output" = tests/names-dir.bats ]
+}
+
+@test "--affected-by with no path is a usage error" {
+  _affected_sandbox
+  run "$SANDBOX/scripts/run-tests" --affected-by
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"usage: "*"--affected-by PATH..."* ]]
+}
+
+@test "--affected-by lists nothing for a path no suite names, and never the perf suite" {
+  _affected_sandbox
+  cd "$SANDBOX"
+  run scripts/run-tests --affected-by stow/ghostty/config tests/perf/startup.bats README.md
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+# The time limit is the first thing a test run checks, ahead of bats and perl, so a bad one shows the lookup comes first.
+@test "--affected-by answers before the checks a test run makes, so it needs neither bats nor perl, from any directory" {
+  _affected_sandbox
+  cd "$SANDBOX/tests"
+  run env BATS_TEST_TIMEOUT=0 RUN_TESTS_PERL=no-such-perl "$SANDBOX/scripts/run-tests" --affected-by stow/claude/guard.sh
+  [ "$status" -eq 0 ]
+  [ "$output" = tests/names-path.bats ]
 }
 
 @test "a passing test file exits 0" {
@@ -144,7 +201,7 @@ _probes_run() {
   local started=$SECONDS
   HANG_PROBE=$BATS_TEST_TMPDIR run env -u BATS_TEST_TIMEOUT "$SANDBOX/scripts/run-tests" tests/hang.bats
   [ "$status" -eq 1 ]
-  [[ "$output" == *"not ok 1 hang probe # timeout after 2s"* ]]
+  [[ "$output" == *"not ok 1 hang probe # in "*" ms # timeout after 2 s"* ]]
   ((SECONDS - started < 15))
   [ -z "$(processes_with "HANG_PROBE=$BATS_TEST_TMPDIR")" ]
 }
@@ -276,10 +333,12 @@ _probes_run() {
 # Tests within a file in parallel
 # ---------------------------------------------------------------------------
 
-# _rendezvous <path> [marker]: a two-test file whose tests each wait up to 5 s
-# for the other to start, so it passes only when its tests run concurrently.
+# _rendezvous <path> [marker [seconds]]: a two-test file whose tests each wait
+# up to <seconds> (default 5) for the other to start, so it passes only when its
+# tests run concurrently. A case that expects them to run one at a time fails
+# at the deadline whatever its length, so it passes 1.
 _rendezvous() {
-  local wait='deadline=$((SECONDS + 5)); until [ -e "$BATS_FILE_TMPDIR/$2" ]; do ((SECONDS < deadline)) || return 1; sleep 0.1; done'
+  local wait='deadline=$((SECONDS + '"${3:-5}"')); until [ -e "$BATS_FILE_TMPDIR/$2" ]; do ((SECONDS < deadline)) || return 1; sleep 0.1; done'
   {
     printf '%s\n' '#!/usr/bin/env bats'
     [ -z "${2:-}" ] || printf '%s\n' "$2"
@@ -301,7 +360,7 @@ _rendezvous() {
 
 @test "a file without the declaration runs its tests one at a time" {
   _sandbox
-  _rendezvous "$SANDBOX/tests/a.bats"
+  _rendezvous "$SANDBOX/tests/a.bats" '' 1
   _probe "$SANDBOX/tests/b.bats" "b probe" "[ 1 -eq 1 ]"
   run env RUN_TESTS_JOBS=2 "$SANDBOX/scripts/run-tests" --no-perf
   [ "$status" -eq 1 ]
@@ -374,6 +433,23 @@ _rendezvous() {
   [ "$(_line_of '# tests/a.bats')" -lt "$(_line_of 'alpha probe')" ]
   [ "$(_line_of 'alpha probe')" -lt "$(_line_of '# tests/b.bats')" ]
   [ "$(_line_of 'bravo probe')" -lt "$(_line_of '# tests/c.bats')" ]
+}
+
+@test "the largest files start first, and the output still follows argument order" {
+  _sandbox
+  # c and b take the two jobs and a starts once one of them is done. Each of c and b waits up to 5 s for the other to
+  # have started, so both lines are written before a can start, however slowly either one starts.
+  local seen='echo $1 >>"$BATS_TEST_DIRNAME/started"; d=$((SECONDS + 5)); until grep -qx "$2" "$BATS_TEST_DIRNAME/started"; do ((SECONDS < d)) || return 1; sleep 0.05; done'
+  _probe "$SANDBOX/tests/a.bats" "a probe" "echo a >>\"\$BATS_TEST_DIRNAME/started\""
+  _probe "$SANDBOX/tests/b.bats" "b probe" "seen() { $seen; }; seen b c"
+  _probe "$SANDBOX/tests/c.bats" "c probe" "seen() { $seen; }; seen c b"
+  head -c 4000 /dev/zero | tr '\0' '#' >>"$SANDBOX/tests/c.bats"
+  head -c 2000 /dev/zero | tr '\0' '#' >>"$SANDBOX/tests/b.bats"
+  run env RUN_TESTS_JOBS=2 "$SANDBOX/scripts/run-tests" --no-perf
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 "$SANDBOX/tests/started")" = a ]
+  [ "$(_line_of '# tests/a.bats')" -lt "$(_line_of '# tests/b.bats')" ]
+  [ "$(_line_of '# tests/b.bats')" -lt "$(_line_of '# tests/c.bats')" ]
 }
 
 @test "each file's marker says how long that file ran" {
@@ -610,4 +686,199 @@ _perf_markers() {
   if [ -r /proc/loadavg ] || command -v sysctl >/dev/null 2>&1; then
     [[ "$output" =~ [0-9]+-core\ host,\ 1-minute\ load\ [0-9]+\.[0-9]+ ]]
   fi
+}
+
+# ---------------------------------------------------------------------------
+# Test cost (scripts/test-cost-guard.sh holds the rules)
+# ---------------------------------------------------------------------------
+
+@test "each test over the time budget alone fails, named with its time" {
+  _sandbox
+  printf '%s\n' '@test "slow (one) probe" {' '  sleep 0.25' '}' '@test "slow|two probe" {' '  sleep 0.25' '}' \
+    '@test "fast probe" {' '  :' '}' >"$SANDBOX/tests/a.bats"
+  run env RUN_TESTS_BUDGET_MS=120 "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'run-tests: over-budget: tests/a.bats: "slow (one) probe" took '*' ms alone, over the 120 ms of RUN_TESTS_BUDGET_MS'* ]]
+  [[ "$output" == *'run-tests: over-budget: tests/a.bats: "slow|two probe" took '* ]]
+  [[ "$output" != *'"fast probe" took'* ]]
+}
+
+# Usage: _default_budget <ms>; sets the sandbox guard's default budget, so a probe can exceed it in a quarter second
+# rather than sleep past 3000 ms twice.
+_default_budget() {
+  local guard="$SANDBOX/scripts/test-cost-guard.sh"
+  sed "s/RUN_TESTS_BUDGET_MS:-3000}/RUN_TESTS_BUDGET_MS:-$1}/" "$guard" >"$guard.new"
+  cat "$guard.new" >"$guard"
+  grep -q "RUN_TESTS_BUDGET_MS:-$1}" "$guard"
+}
+
+@test "an over-budget test is reported without failing the run until RUN_TESTS_BUDGET_MS is set" {
+  _sandbox
+  _default_budget 120
+  _probe "$SANDBOX/tests/a.bats" "slow probe" "sleep 0.25"
+  run env -u RUN_TESTS_BUDGET_MS "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'run-tests: over-budget: tests/a.bats: "slow probe" took '*' ms alone, over the default 120 ms (reported only until RUN_TESTS_BUDGET_MS is set)'* ]]
+  run env RUN_TESTS_BUDGET_MS=120 "$SANDBOX/scripts/run-tests" tests/a.bats
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'"slow probe" took '*' ms alone, over the 120 ms of RUN_TESTS_BUDGET_MS'* ]]
+}
+
+@test "a test whose name the source escapes is still timed alone" {
+  _sandbox
+  printf '%s\n' '@test "reads \$HOME, \"q\", \` and \\ probe" {' '  sleep 0.25' '}' >"$SANDBOX/tests/a.bats"
+  run env RUN_TESTS_BUDGET_MS=120 "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'run-tests: over-budget: tests/a.bats: "reads $HOME, "q", ` and \ probe" took '*' ms alone,'* ]]
+}
+
+@test "an over-budget test that fails alone is named with its time in the loaded run" {
+  _sandbox
+  printf '%s\n' '@test "seed" {' '  touch "$BATS_FILE_TMPDIR/seed"' '}' \
+    '@test "slow user of seed" {' '  [ -e "$BATS_FILE_TMPDIR/seed" ]' '  sleep 0.25' '}' >"$SANDBOX/tests/a.bats"
+  run env RUN_TESTS_BUDGET_MS=120 "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'run-tests: over-budget: tests/a.bats: "slow user of seed" took '*' ms in the loaded run and could not be timed alone, over the 120 ms of RUN_TESTS_BUDGET_MS'* ]]
+}
+
+@test "the time check covers a run of several files at once" {
+  _sandbox
+  _probe "$SANDBOX/tests/a.bats" "fast probe" ":"
+  _probe "$SANDBOX/tests/b.bats" "slow probe" "sleep 0.25"
+  run env RUN_TESTS_JOBS=2 RUN_TESTS_BUDGET_MS=120 "$SANDBOX/scripts/run-tests" --no-perf
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'run-tests: over-budget: tests/b.bats: "slow probe" took '*' ms alone,'* ]]
+}
+
+@test "a process the alone rerun leaves running fails the run while the budget only reports" {
+  require_linux "the leak scan reads /proc"
+  _sandbox
+  _default_budget 120
+  _probe "$SANDBOX/tests/a.bats" "slow probe" \
+    "if [ -e \"\$BATS_TEST_DIRNAME/.seen\" ]; then sleep 30 >/dev/null 2>&1 3>&- & fi; touch \"\$BATS_TEST_DIRNAME/.seen\"; sleep 0.25"
+  run env -u RUN_TESTS_BUDGET_MS "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"processes tests/a.bats started were still running after bats exited"* ]]
+  [[ "$output" == *'"slow probe" took '*' ms alone, over the default 120 ms (reported only'* ]]
+}
+
+@test "a test tests/slow-tests.tsv lists passes over the time budget" {
+  _sandbox
+  _probe "$SANDBOX/tests/a.bats" "slow|one probe" "sleep 0.25"
+  printf 'a.bats\tslow|one probe\tsleeps on purpose\n' >"$SANDBOX/tests/slow-tests.tsv"
+  run env RUN_TESTS_BUDGET_MS=120 "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok 1 slow|one probe # in "* ]]
+}
+
+@test "a test over the budget only in the loaded run passes on its run alone" {
+  _sandbox
+  _probe "$SANDBOX/tests/a.bats" "once probe" \
+    "[ -e \"\$BATS_TEST_DIRNAME/.seen\" ] || { touch \"\$BATS_TEST_DIRNAME/.seen\"; sleep 0.4; }"
+  run env RUN_TESTS_BUDGET_MS=200 "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [ -e "$SANDBOX/tests/.seen" ]
+}
+
+@test "the perf suite runs without a time budget" {
+  _sandbox
+  _probe "$SANDBOX/tests/perf/p.bats" "slow probe" "sleep 0.4"
+  run env RUN_TESTS_BUDGET_MS=200 "$SANDBOX/scripts/run-tests" --perf-only
+  [ "$status" -eq 0 ]
+}
+
+@test "a suite whose setup() builds a repository fails the run whether named or swept, and its tests still run" {
+  _sandbox
+  printf '%s\n' 'setup() {' '  true || fixture_repo "$BATS_TEST_TMPDIR/r"' '}' >"$SANDBOX/tests/a.bats"
+  _probe "$SANDBOX/tests/b.bats" "b probe" "true"
+  printf '%s\n' '@test "a probe" {' '  :' '}' >>"$SANDBOX/tests/a.bats"
+  run "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"tests/a.bats:2: true || fixture_repo"* ]]
+  [[ "$output" == *"ok 1 a probe"* ]]
+  run "$SANDBOX/scripts/run-tests" --no-perf
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"tests/a.bats:2: true || fixture_repo"* ]]
+  [[ "$output" == *"ok 1 b probe"* ]]
+}
+
+# ---------------------------------------------------------------------------
+# Signing
+# ---------------------------------------------------------------------------
+
+# The probe's repository names a recorder as its signer, so a run without the
+# guard signs through the recorder, never through the real key. The caller
+# brings a GIT_CONFIG_COUNT of its own, which the guard is added to, not set over.
+@test "a test that signs fails at the signing guard, past its repository's own signer and the caller's own GIT_CONFIG_COUNT" {
+  _sandbox
+  cat >"$SANDBOX/tests/a.bats" <<'EOF'
+@test "signing probe" {
+  d=$BATS_TEST_TMPDIR/r
+  git init -q "$d"
+  printf '#!/bin/sh\ntouch "$SIGNED"\n' >"$BATS_TEST_TMPDIR/recorder"
+  chmod +x "$BATS_TEST_TMPDIR/recorder"
+  git -C "$d" config gpg.format ssh
+  git -C "$d" config gpg.ssh.program "$BATS_TEST_TMPDIR/recorder"
+  git -C "$d" config user.signingkey "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGuardProbeKey"
+  export SIGNED=$BATS_TEST_TMPDIR/signed
+  [ "$(git config guard.caller)" = kept ]
+  run git -C "$d" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -S -m x
+  echo "$output"
+  [[ "$output" == *"run-tests: a test tried to sign"* ]]
+  [ ! -e "$SIGNED" ]
+}
+EOF
+  # This suite's own run-tests passes its guard down in GIT_CONFIG_COUNT; the caller's entry replaces it, so the sandbox's guard is the one under test.
+  run env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=guard.caller GIT_CONFIG_VALUE_0=kept "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok 1 signing probe"* ]]
+}
+
+# git reads GIT_CONFIG_COUNT in base 10; bash arithmetic reads a leading 0 as octal, where 08 is no number.
+@test "a caller's GIT_CONFIG_COUNT with a leading zero is read as git reads it, in base 10" {
+  _sandbox
+  _probe "$SANDBOX/tests/a.bats" "count probe" \
+    '[ "$(git config guard.caller7)" = kept7 ] && [[ "$(git config gpg.ssh.program)" == */tests/lib/signing-guard ]]'
+  local vars=(GIT_CONFIG_COUNT=08) i
+  for i in 0 1 2 3 4 5 6 7; do vars+=("GIT_CONFIG_KEY_$i=guard.caller$i" "GIT_CONFIG_VALUE_$i=kept$i"); done
+  run env "${vars[@]}" "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok 1 count probe"* ]]
+}
+
+# git runs gpg.ssh.program to verify a signature as well as to make one, with no key involved.
+@test "the signing guard fails a signature and passes a verification through to ssh-keygen" {
+  _sandbox
+  command -v ssh-keygen >/dev/null 2>&1 || skip "ssh-keygen not installed"
+  cat >"$SANDBOX/tests/a.bats" <<'PROBE'
+@test "verify probe" {
+  d=$BATS_TEST_TMPDIR/r
+  git init -q "$d"
+  ssh-keygen -q -t ed25519 -N '' -C probe -f "$BATS_TEST_TMPDIR/key"
+  printf 'probe %s\n' "$(cut -d' ' -f1,2 "$BATS_TEST_TMPDIR/key.pub")" >"$BATS_TEST_TMPDIR/allowed"
+  git -C "$d" config gpg.format ssh
+  git -C "$d" config user.signingkey "$BATS_TEST_TMPDIR/key.pub"
+  git -C "$d" config gpg.ssh.allowedSignersFile "$BATS_TEST_TMPDIR/allowed"
+  git -C "$d" -c user.name=t -c user.email=t@example.com -c gpg.ssh.program=ssh-keygen commit -q --allow-empty -S -m x
+  [ "$(git -C "$d" log -1 --format='%G?')" = G ]
+  git -C "$d" verify-commit HEAD
+  run git -C "$d" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -S -m y
+  [[ "$output" == *"run-tests: a test tried to sign"* ]]
+}
+PROBE
+  run env -u GIT_CONFIG_COUNT "$SANDBOX/scripts/run-tests" tests/a.bats
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok 1 verify probe"* ]]
 }

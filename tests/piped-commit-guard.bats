@@ -3,6 +3,7 @@
 # message file a later step deletes or moves.
 #
 # Run: bats tests/piped-commit-guard.bats
+# run-tests: parallel
 
 HOOK="$BATS_TEST_DIRNAME/../stow/claude/dot-claude/piped-commit-guard.sh"
 
@@ -409,6 +410,71 @@ bash -n /tmp/x.sh"
   decide "rg 'sd-commit-doc m x | tail && trash m' docs/"
   [ "$DECISION" = ALLOW ]
   decide 'echo "gh pr create --body-file b | tail && trash b"'
+  [ "$DECISION" = ALLOW ]
+}
+
+# ---------------------------------------------------------------------------
+# timeout runs the command after its options and its duration, so that command
+# is the one checked and the rebuilt command keeps the timeout
+# ---------------------------------------------------------------------------
+
+TIMEOUT_OPTION_PREFIXES=(
+  'timeout -s INT 300'
+  'timeout -k 30 300'
+  'timeout -s INT -k 30 300'
+  'timeout -sINT -k30 300'
+  'timeout --signal=INT --kill-after=30 300'
+  'timeout --signal INT --kill-after 30 300'
+  'timeout --preserve-status --foreground -v 300'
+  'timeout -vs INT 300'
+  'timeout -s INT -- 300'
+  'gtimeout -s INT -k 30 300'
+)
+
+@test "a commit run under timeout, piped before trash of its message file, is denied" {
+  decide 'timeout 300 git commit --file /tmp/m.md | tail -3 && trash /tmp/m.md'
+  [ "$DECISION" = DENY ]
+  [[ "$TEXT" == *"[commit-status-masked-by-pipe]"* ]]
+  [[ "$TEXT" == *'`git commit --file /tmp/m.md | tail -3` exits with the status of `tail`, not of git commit,'* ]]
+  [ "$(next_command)" = 'timeout 300 git commit --file /tmp/m.md && trash /tmp/m.md' ]
+}
+
+@test "a commit under timeout with -s, -k, and long options is denied and the timeout kept" {
+  local p
+  for p in "${TIMEOUT_OPTION_PREFIXES[@]}"; do
+    decide "$p git commit --file /tmp/m.md 2>&1 | tail -3 && trash /tmp/m.md"
+    [ "$DECISION" = DENY ] || { echo "not denied: $p"; false; }
+    [ "$(next_command)" = "$p git commit --file /tmp/m.md && trash /tmp/m.md" ] || { echo "bad rebuild: $p"; false; }
+  done
+}
+
+@test "sd-commit-doc run under timeout, piped before trash of its message file, is denied" {
+  decide 'timeout 300 sd-commit-doc /tmp/m.md workflow-issues/x.md | tail -3 && trash /tmp/m.md'
+  [ "$DECISION" = DENY ]
+  [[ "$TEXT" == *'`sd-commit-doc /tmp/m.md workflow-issues/x.md | tail -3` exits with the status of `tail`, not of sd-commit-doc,'* ]]
+  [ "$(next_command)" = 'timeout 300 sd-commit-doc /tmp/m.md workflow-issues/x.md && trash /tmp/m.md' ]
+}
+
+@test "sd-commit-doc under timeout with -s, -k, and long options is denied and the timeout kept" {
+  local p
+  for p in "${TIMEOUT_OPTION_PREFIXES[@]}"; do
+    decide "$p sd-commit-doc /tmp/m.md a/x.md | tail -3 && trash /tmp/m.md"
+    [ "$DECISION" = DENY ] || { echo "not denied: $p"; false; }
+    [ "$(next_command)" = "$p sd-commit-doc /tmp/m.md a/x.md && trash /tmp/m.md" ] || { echo "bad rebuild: $p"; false; }
+  done
+}
+
+@test "an unpiped commit under timeout before trash of its message file is allowed" {
+  decide 'timeout -s INT -k 30 300 git commit --file /tmp/m.md && trash /tmp/m.md'
+  [ "$DECISION" = ALLOW ]
+  decide 'timeout 300 sd-commit-doc /tmp/m.md a/x.md && trash /tmp/m.md'
+  [ "$DECISION" = ALLOW ]
+}
+
+@test "a timeout that wraps no submission is allowed" {
+  decide 'timeout 300 git status | tail -3 && trash /tmp/m.md'
+  [ "$DECISION" = ALLOW ]
+  decide 'timeout 300 git commit -m wip | tail -3 && trash /tmp/m.md'
   [ "$DECISION" = ALLOW ]
 }
 

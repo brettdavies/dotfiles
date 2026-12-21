@@ -199,7 +199,10 @@ object with a stack number, separate from the local branch chain.
 one named in a single all-or-nothing operation: each PR squashes into the base under its own `<title> (#n)` subject and
 body, so a provenance guard that requires the `(#n)` reference still passes, and a failure on any one PR merges none of
 them. Only open/not-draft state is checked client-side; branch protection and rulesets are evaluated server-side when
-the merge runs, and bypassing merge requirements is not supported for stacks.
+the merge runs, and bypassing merge requirements is not supported for stacks. The `gh` wrapper reads the stack's trunk
+first and refuses a stack into `main` or `master`, which Brett merges in the GitHub web UI, so name the top PR, and set
+`GH_REPO=<owner>/<repo>` in a clone with more than one remote; `gh-merge-guard.sh` denies a command that names a merge
+unless the whole command is one plain `gh` call.
 
 Prefer it, because merging one PR at a time is quadratic in CI. GitHub restacks every tracked branch above each merge,
 and a workflow triggered on `pull_request` with no path filter cannot tell that the restacked trees are byte-identical,
@@ -246,10 +249,15 @@ workflows with the lower PR's before calling it green; the usual cause is an unl
 
 Merge the lowest unmerged PR with `gh stack merge <pr> --squash --yes`, then read what GitHub did before touching
 anything locally. It deletes the merged head branch, retargets the next PR to the base, and restacks every branch above
-onto the new tip with the trees preserved and itself as committer. The local side only needs
-`git branch -f <branch> origin/<branch>` per branch (or `git reset --hard origin/<branch>` in a checkout); never
-force-push over GitHub's rewrite, and never delete a branch by hand. Then wait for the restacked heads' CI, which is the
-only gate on a repo whose workflows trigger on `pull_request` alone, and repeat.
+onto the new tip with the trees preserved and itself as committer. A local branch with nothing unpushed or uncommitted
+needs only `git branch -f <branch> origin/<branch>` (or `git reset --hard origin/<branch>` in a checkout). Both drop
+every commit that was never pushed, and the reset also discards uncommitted edits, so a branch holding either follows
+the carry-over recipe instead, which commits the edits, replays only the unpushed commits onto GitHub's head from a
+backup, and checks that nothing was lost before pushing:
+`docs/solutions/workflow-issues/carry-unpushed-commits-onto-a-branch-github-restacked-and-drop-the-save-branch-before-pushing.md`.
+Never force-push over GitHub's rewrite, and never delete a pushed branch by hand; a local branch an agent made, such as
+that recipe's backup, may be deleted once its commits are verified in a pushed head. Then wait for the restacked heads'
+CI, which is the only gate on a repo whose workflows trigger on `pull_request` alone, and repeat.
 
 The restack happens only while GitHub still tracks the stack. A pair stacked by base branch alone, or removed from the
 stack before the lower PR merges (both timelines show `removed_from_stack`), is retargeted to the base and left as it
@@ -259,21 +267,10 @@ and check that the resolved diff's `git patch-id --stable` matches the upper PR'
 `git merge-tree --write-tree` over the planned squash order shows beforehand which PRs will need this. Steps and
 caveats: `docs/solutions/workflow-issues/resolve-stacked-pr-after-base-squash-merge-and-verify-by-patch-id.md`.
 
-Without the extension, the equivalent is the asynchronous merge endpoint. GitHub refuses the synchronous
+Without the extension, install it (`gh extension install github/gh-stack`). The `gh` wrapper refuses every `gh api` call
+that merges a PR, the asynchronous `pulls/<n>/merge-async` endpoint included, and GitHub refuses the synchronous
 `PUT .../pulls/<n>/merge` for any PR it tracks as part of a stack, including one it rebased itself after the PR below
-merged, so do not retry through it:
-
-```bash
-gh pr view <n> --json body -q .body > <scratchpad>/pr<n>-merge-msg.md      # trash after the merge
-gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge-async \
-  -f merge_method=squash -f merge_action=direct_merge -f sha=<full-head-sha> \
-  -f commit_title="<pr title> (#<n>)" -F commit_message=@<scratchpad>/pr<n>-merge-msg.md
-gh api repos/<owner>/<repo>/pulls/<n>/merge-async/<uuid>                   # poll until status is "merged"
-```
-
-The 202 response carries `details.uuid`; poll until `status` is `merged` or `failed`. Pass `commit_title` and
-`commit_message` explicitly so the squash keeps the web UI's `<title> (#n)` + body shape. This endpoint also merges
-every PR up to and including the one named, so call it on the lowest unmerged PR.
+merged. A merge into `main` or `master` is Brett's, in the GitHub web UI.
 
 ### Bookkeeping: link, adopt, inspect, detach
 
@@ -330,15 +327,15 @@ repo has its own prose-linting pipeline.
    discussion, thread replies); on PR bodies and release notes it's a lighter pass — those stay technical with only
    slight softening. When a draft gets meaningfully rewritten, append the LLM-draft → Brett-rewrite swap in `voice.md`
    with a one-line "why" so the next draft starts closer.
-3. **Submit via file flag, then delete the tmp file.** `gh pr create --body-file <path>`, `gh pr edit --body-file ...`,
-   `gh pr comment --body-file ...`, `gh issue create --body-file ...`, `gh release create --notes-file ...`,
-   `git commit --file ...`. Never inline the body via `--body "..."`, `-m "..."`, or a `--body "$(cat <<'EOF' ... EOF)"`
-   heredoc. **As soon as the `gh` (or `git commit`) call returns success, delete the tmp file with `trash <path>`.** The
-   file is single-use; leaving it around invites accidental reuse with stale content on the next turn and clutters
-   `/tmp/`. If the submit fails, keep the file, fix, resubmit, then delete on success. Chain the delete on the submit's
-   own status: `git commit --file "$MSG" && trash "$MSG"`. Piping the submit's output first
-   (`git commit --file "$MSG" | tail -2 && trash "$MSG"`) makes the pipeline exit with `tail`'s status, so a failed
-   commit still deletes the message; read the output in a later step instead.
+3. **Submit via file flag, then delete the tmp file.** `gh pr create --draft --body-file <path>`,
+   `gh pr edit --body-file ...`, `gh pr comment --body-file ...`, `gh issue create --body-file ...`,
+   `gh release create --notes-file ...`, `git commit --file ...`. Never inline the body via `--body "..."`, `-m "..."`,
+   or a `--body "$(cat <<'EOF' ... EOF)"` heredoc. **As soon as the `gh` (or `git commit`) call returns success, delete
+   the tmp file with `trash <path>`.** The file is single-use; leaving it around invites accidental reuse with stale
+   content on the next turn and clutters `/tmp/`. If the submit fails, keep the file, fix, resubmit, then delete on
+   success. Chain the delete on the submit's own status: `git commit --file "$MSG" && trash "$MSG"`. Piping the submit's
+   output first (`git commit --file "$MSG" | tail -2 && trash "$MSG"`) makes the pipeline exit with `tail`'s status, so
+   a failed commit still deletes the message; read the output in a later step instead.
 
 Typical flow (PR body):
 
@@ -348,8 +345,9 @@ BRANCH=$(git rev-parse --abbrev-ref HEAD | tr / -)
 BODY=/tmp/pr-body-${REPO}.${BRANCH}.md
 $EDITOR "$BODY"                                  # one logical line per paragraph
 /unslop "$BODY"                                  # mandatory scrub pass
-gh pr create --base dev --title "type(scope): description" --body-file "$BODY"
+gh pr create --draft --base dev --title "type(scope): description" --body-file "$BODY"
 trash "$BODY"                                    # delete after successful submit
+gh pr ready <number>                             # only once every review is done, its fixes are in, and each verdict is in a PR comment
 ```
 
 Typical flow (commit message):
@@ -386,6 +384,15 @@ without the pipe. The submissions it reads are `git commit -F`/`--file`, `sd-com
 `gh pr (create|edit|comment|review)` and `gh issue (create|edit|comment)` with `-F`/`--body-file`, and
 `gh release (create|edit)` with `-F`/`--notes-file`. `set -o pipefail` before the submission, with only `&&` from the
 pipe to that step, passes. Tests: `bats tests/piped-commit-guard.bats`.
+
+**Enforcement.** Every PR a session opens starts as a draft, and `gh pr ready <number>` ends the draft once every review
+the PR needs is done, its fixes are in, and each verdict is in a PR comment. The `~/.claude/pr-draft-guard.sh`
+PreToolUse Bash hook rejects `gh pr create` (and its alias `gh pr new`) unless the last `--draft`/`-d` on it is true,
+and `gh stack submit` without `--auto` or with `--open`: `--auto` creates new PRs as drafts, while the interactive
+editor and `--open` create them ready. Its deny carries the whole command rebuilt with the PR opened as a draft. The
+hook reads only the command typed, so text that names `gh pr create` (an `rg`, an `echo`, a heredoc body, a commit
+message), `gh pr create --help`, and a script that runs `gh` itself, such as `scripts/sync-dev-after-release.sh`, pass.
+Tests: `bats tests/pr-draft-guard.bats`.
 
 Why hook + docs (not docs alone): inline heredoc into `--body` produces wrapped-and-escape-trapped text that lands in
 the PR body AND in the squash-merge commit message. Cleanup after the fact requires either re-submitting via

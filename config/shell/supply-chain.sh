@@ -5,7 +5,8 @@
 # keys vary in accepted unit (days, minutes, hours, absolute timestamp);
 # _sc_hours, _sc_minutes, and a derived date string are computed from _sc_days.
 #
-# bun — no env-var support; configured via stow/bun/dot-bunfig.toml (~/.bunfig.toml)
+# bun — no env-var support; stow/bun/dot-bunfig.toml (~/.bunfig.toml) repeats the
+# window in seconds, and tests/supply-chain-gate.bats fails when the two differ.
 #
 # npm and pnpm both consume the shared `npm_config_*` env-var namespace, but
 # the release-age feature lives under different keys in each tool:
@@ -18,9 +19,18 @@
 # export is gated on (a) the tool being installed and (b) for npm, the version
 # supporting the feature.
 
-_sc_days=7
+_sc_days=3
 _sc_hours=$((_sc_days * 24))
 _sc_minutes=$((_sc_hours * 60))
+
+# Homebrew — no release-age setting of its own. `bu` (shell-functions) holds back
+# a third-party tap's formula whose file changed on this machine within this many
+# days, and scripts/upgrade/brew.sh refuses to run without it.
+export BREW_TAP_COOLDOWN_DAYS="$_sc_days"
+
+# yazi plugin pins — scripts/upgrade/yazi-pins.sh takes an upstream commit only
+# once it has been on its branch this many days, and refuses to run without it.
+export YAZI_PINS_COOLDOWN_DAYS="$_sc_days"
 
 # uv/uvx/uv run — native relative duration (v0.9.17+)
 export UV_EXCLUDE_NEWER="${_sc_days} days"
@@ -66,8 +76,27 @@ if command -v uv >/dev/null 2>&1; then
 fi
 
 # npm — native relative age in days (v11.10.0+)
+#
+# `npm --version` boots node only to print the version in npm's own package.json,
+# so in the <prefix>/bin/npm + <prefix>/lib/node_modules/npm layout that Homebrew,
+# Linuxbrew, and nvm share the version is read from that file. Any other layout,
+# or a file with no version line, falls back to `npm --version`.
 if command -v npm >/dev/null 2>&1; then
-  _sc_npm_ver=$(npm --version 2>/dev/null)
+  _sc_npm_pkg=$(command -v npm)
+  _sc_npm_pkg=${_sc_npm_pkg%/bin/npm}/lib/node_modules/npm/package.json
+  _sc_npm_ver=
+  if [ -f "$_sc_npm_pkg" ]; then
+    while IFS= read -r _sc_line; do
+      case $_sc_line in
+        '  "version": "'*)
+          _sc_npm_ver=${_sc_line#*: \"}
+          _sc_npm_ver=${_sc_npm_ver%%\"*}
+          break
+          ;;
+      esac
+    done <"$_sc_npm_pkg"
+  fi
+  [ -n "$_sc_npm_ver" ] || _sc_npm_ver=$(npm --version 2>/dev/null)
   _sc_npm_major=${_sc_npm_ver%%.*}
   _sc_npm_rest=${_sc_npm_ver#*.}
   _sc_npm_minor=${_sc_npm_rest%%.*}
@@ -75,7 +104,7 @@ if command -v npm >/dev/null 2>&1; then
     || { [ "${_sc_npm_major:-0}" -eq 11 ] && [ "${_sc_npm_minor:-0}" -ge 10 ]; }; then
     export npm_config_min_release_age="$_sc_days"
   fi
-  unset _sc_npm_ver _sc_npm_major _sc_npm_minor _sc_npm_rest
+  unset _sc_npm_pkg _sc_line _sc_npm_ver _sc_npm_major _sc_npm_minor _sc_npm_rest
 fi
 
 # pnpm — minimumReleaseAge in minutes (v10.16.0+); env var maps to .npmrc key

@@ -1,0 +1,23 @@
+[Unit]
+Description=Run search presence for a new anc.dev production release
+ConditionHost=bigdaddy
+
+[Service]
+Type=oneshot
+Environment=PATH=/home/linuxbrew/.linuxbrew/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# The monitor sets the unit's status text through systemd-notify, which is not the main process, and the failed-units
+# notice at session start shows that text beside the unit's name.
+NotifyAccess=all
+# --crawler-hints is the anc.dev zone's Crawler Hints state (docs/runbooks/search-presence-monitor.md#crawler-hints).
+ExecStart=%h/.local/bin/search-presence-monitor release --site-repo %h/dev/agentnative-site --repo brettdavies/agentnative-site --crawler-hints on
+TimeoutStartSec=2h
+# 75: another run holds the monitor lock or the submission lock, and the next tick retries.
+SuccessExitStatus=75
+# The monitor writes only its errors and alert lines to stderr, so every journal line it leaves is one of those. The
+# summary on stdout is dropped: SyslogLevel= would log it as an error too.
+StandardOutput=null
+StandardError=journal
+SyslogLevel=err
+
+# Hardening
+NoNewPrivileges=true

@@ -89,30 +89,20 @@ setup() {
 # ---------------------------------------------------------------------------
 
 @test "macOS: Ghostty config is a symlink" {
-  if [ "$(uname -s)" != "Darwin" ]; then
-    skip "macOS only"
-  fi
+  load lib/platform
+  require_macos "Ghostty is a desktop package"
   [ -L "$HOME/.config/ghostty/config" ] || [ -f "$HOME/.config/ghostty/config" ]
 }
 
-@test "macOS: markdownlint config is a symlink" {
-  if [ "$(uname -s)" != "Darwin" ]; then
-    skip "macOS only"
-  fi
+@test "markdownlint config is a symlink" {
   [ -L "$HOME/.markdownlint-cli2.yaml" ]
 }
 
-@test "macOS: editorconfig is a symlink" {
-  if [ "$(uname -s)" != "Darwin" ]; then
-    skip "macOS only"
-  fi
+@test "editorconfig is a symlink" {
   [ -L "$HOME/.editorconfig" ]
 }
 
-@test "macOS: gitattributes template is a symlink" {
-  if [ "$(uname -s)" != "Darwin" ]; then
-    skip "macOS only"
-  fi
+@test "gitattributes template is a symlink" {
   [ -L "$HOME/.claude/templates/gitattributes" ]
 }
 
@@ -126,7 +116,9 @@ setup() {
 }
 
 @test "git signing program is op-ssh-sign-wrapper" {
-  program=$(git config --get gpg.ssh.program 2>/dev/null || true)
+  # The global file, not the effective value: run-tests points gpg.ssh.program
+  # at its signing guard for every test.
+  program=$(git config --global --get gpg.ssh.program 2>/dev/null || true)
   [ "$program" = "op-ssh-sign-wrapper" ]
 }
 

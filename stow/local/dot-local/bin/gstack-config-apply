@@ -21,9 +21,11 @@ CONFIG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/gstack/bin/gstack-config"
 
 # Every off-machine sink `gstack-egress grants` names, the review path that
 # ships diffs to a second vendor, the hooks gstack would otherwise register
-# into the shared settings.json, the per-project CLAUDE.md routing append,
-# the local answer log, the update path (announce and pull), and three
-# first-run prompts and style choices answered here so a fresh host never asks.
+# into the shared settings.json, the local answer log, the update path
+# (announce and pull), three first-run prompts and style choices answered here
+# so a fresh host never asks, and the opt-in review skills the global rules
+# call for. skill_includes stays last: gstack-config rejects a skill name its
+# packs lack, and `set -e` ends the loop there.
 MANAGED='
 telemetry off
 artifacts_sync_mode off
@@ -37,13 +39,14 @@ gstack_contributor false
 timeline_stop_hook no
 update_check true
 auto_upgrade true
-routing_declined true
 plan_tune_hooks no
+destructive_guard off
 cross_project_learnings true
 question_tuning false
 founder_resources false
 workspace_root null
 explain_level terse
+skill_includes devex-review,plan-devex-review
 '
 
 mode="${1:-apply}"

@@ -49,7 +49,7 @@ apply() { run env CLAUDE_CONFIG_DIR="$FAKE" "$SCRIPT" "$@"; }
   run "$SCRIPT" --list
   [ "$status" -eq 0 ]
   [ -n "$output" ]
-  run bash -c 'grep -vcE "^[a-z_]+ [a-z_]+$"' <<<"$output"
+  run bash -c 'grep -vcE "^[a-z_]+ [a-z_,-]+$"' <<<"$output"
   [ "$output" = "0" ]
 }
 
@@ -106,8 +106,37 @@ apply() { run env CLAUDE_CONFIG_DIR="$FAKE" "$SCRIPT" "$@"; }
   [ -z "$output" ]
 }
 
+@test "destructive_guard stays off" {
+  run "$SCRIPT" --list
+  grep -qxF 'destructive_guard off' <<<"$output"
+  seed_all
+  printf 'destructive_guard=on\n' >>"$STATE"
+  apply --check
+  [ "$status" -eq 1 ]
+  [ "$output" = "destructive_guard: on (want off)" ]
+  apply
+  [ "$status" -eq 0 ]
+  [ "$output" = "destructive_guard: on -> off" ]
+  [ "$(cat "$SETLOG")" = "set destructive_guard off" ]
+}
+
+@test "skill_includes keeps the two opt-in review skills" {
+  run "$SCRIPT" --list
+  grep -qxF 'skill_includes devex-review,plan-devex-review' <<<"$output"
+  seed_all
+  printf 'skill_includes=devex-review\n' >>"$STATE"
+  apply --check
+  [ "$status" -eq 1 ]
+  [ "$output" = "skill_includes: devex-review (want devex-review,plan-devex-review)" ]
+  apply
+  [ "$status" -eq 0 ]
+  [ "$output" = "skill_includes: devex-review -> devex-review,plan-devex-review" ]
+  [ "$(cat "$SETLOG")" = "set skill_includes devex-review,plan-devex-review" ]
+}
+
 # ---------------------------------------------------------------------------
 # Against the installed gstack (skipped where it is absent, e.g. CI)
+# GSTACK_STATE_ROOT outranks GSTACK_HOME, so every call here clears it.
 # ---------------------------------------------------------------------------
 
 @test "live: every key gstack-egress grants names is managed" {
@@ -128,23 +157,25 @@ apply() { run env CLAUDE_CONFIG_DIR="$FAKE" "$SCRIPT" "$@"; }
   [ -x "$REAL_CONFIG" ] || skip "gstack not installed"
   home="$(mktemp -d)"
   managed | while read -r k _; do
-    GSTACK_HOME="$home" "$REAL_CONFIG" get "$k" >/dev/null || { echo "gstack-config does not know: $k"; exit 1; }
+    env -u GSTACK_STATE_ROOT GSTACK_HOME="$home" "$REAL_CONFIG" get "$k" >/dev/null || { echo "gstack-config does not know: $k"; exit 1; }
   done
   rm -rf "$home"
-  run env GSTACK_HOME="$home" "$REAL_CONFIG" get definitely_not_a_key
+  run env -u GSTACK_STATE_ROOT GSTACK_HOME="$home" "$REAL_CONFIG" get definitely_not_a_key
   [ "$status" -eq 1 ]
 }
 
 @test "live: converges a fresh GSTACK_HOME and the values survive gstack's validators" {
   [ -x "$REAL_CONFIG" ] || skip "gstack not installed"
   home="$(mktemp -d)"
-  run env GSTACK_HOME="$home" "$SCRIPT"
+  # A skill_includes write makes gstack-config relink the installed skills from
+  # whatever GSTACK_HOME holds; GSTACK_SETUP_RUNNING stops the relink.
+  run env -u GSTACK_STATE_ROOT GSTACK_HOME="$home" GSTACK_SETUP_RUNNING=1 "$SCRIPT"
   [ "$status" -eq 0 ]
   managed | while read -r k v; do
-    got=$(GSTACK_HOME="$home" "$REAL_CONFIG" get "$k")
+    got=$(env -u GSTACK_STATE_ROOT GSTACK_HOME="$home" "$REAL_CONFIG" get "$k")
     [ "$got" = "$v" ] || { echo "$k: got '$got', want '$v'"; exit 1; }
   done
-  run env GSTACK_HOME="$home" "$SCRIPT" --check
+  run env -u GSTACK_STATE_ROOT GSTACK_HOME="$home" "$SCRIPT" --check
   rm -rf "$home"
   [ "$status" -eq 0 ]
 }

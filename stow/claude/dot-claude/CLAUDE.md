@@ -67,11 +67,12 @@ review starts and when it ends, each time with a line in its `## Review log`; wh
 
 **Code reviews:** run the reviews a change needs, not every one: none for a trivial change, with the reason in the PR
 body; `ce-code-review` for code or prose; add `/devex-review` for a new or changed command, flag, output, or setup step;
-add `/cso` for credentials, auth, egress, or untrusted input. One round per PR, and a second only to review round 1's P0
-and P1 fixes. Every review runs on Opus, and each verdict goes in a PR comment. When the task has a plan doc, log each
-review in its `## Review log`, committed and pushed when the review starts and when it ends; a slot also tells its
-coordinating prime both times. The table and the effort per review → the agent-slot skill's `references/slot-rules.md`
-§ Reviews.
+for credentials, auth, egress, or untrusted input, add a security audit: a headless Opus session in the throwaway review
+clone, given a plain prompt, never a slash command, to audit the diff for security problems. One round per PR, and a
+second only to review round 1's P0 and P1 fixes. Every review runs on Opus, and each verdict goes in a PR comment. When
+the task has a plan doc, log each review in its `## Review log`, committed and pushed when the review starts and when it
+ends; a slot also tells its coordinating prime both times. The table and the effort per review → the agent-slot skill's
+`references/slot-rules.md` § Reviews.
 
 **Smallest change:** build the smallest change that meets the task. Add no verb, flag, option, config key, abstraction,
 or harness it does not name; a reviewer's suggestion of one goes under "Not in scope". When a fix would widen the
@@ -94,8 +95,8 @@ and a whole type scale silently fell back to body size because the token it name
 
 **Query solutions first:** before answering, diagnosing, researching, or proposing, run
 `qmd query "<topic>" --collection solutions` to surface prior decisions. Applies to all interactions, and **explicitly
-to `/investigate` and every gstack debugging skill** — their `gstack-learnings-search` does NOT reach `docs/solutions/`,
-so query the corpus yourself during symptom-collection, before the first hypothesis.
+to every gstack debugging skill** — their `gstack-learnings-search` does NOT reach `docs/solutions/`, so query the
+corpus yourself during symptom-collection, before the first hypothesis.
 
 **Subagent worktree base:** when dispatching via the `Agent` tool with `isolation: "worktree"`, verify
 `git rev-parse HEAD` against `git rev-parse origin/<base>` before any work — the harness can cut the worktree from a
@@ -142,10 +143,14 @@ or use a `<placeholder>` — quoting the value to show what happened re-leaks it
 `~/.claude/guides/writing-safety.md`.
 
 **Never send Brett's email address to an outside service:** not in a `User-Agent` header, any other request header, a
-query string, or a payload. An API's etiquette that asks for a contact in the `User-Agent` (crates.io, MusicBrainz,
-Wikipedia) does not override this; identify the client by tool name and repo URL instead, e.g.
-`xurl-rs-release-check (+https://github.com/brettdavies/xurl-rs)`. The address is for git authorship and for finding his
-own work, nothing else.
+query string, or a payload. An API's etiquette that asks for a contact in the `User-Agent` (crates.io, Wikipedia) does
+not override this. No request's `User-Agent` identifies Brett or the tool acting for him. The default is Googlebot's,
+sent in place of the tool's own: `Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)`. A service
+that blocks or misreads Googlebot gets a plain desktop Chrome string,
+`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36`, or Bingbot's,
+`Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)`. No request carries anything else about him
+either: not his name, accounts, repos, or projects, nor what he is doing or working on, beyond what the request itself
+needs. The address is for git authorship and for finding his own work, nothing else.
 
 **Enforcement.** The `~/.claude/never-send-guard.sh` PreToolUse hook runs on every tool call, MCP tools and subagents'
 calls included, and blocks the call when the hook itself cannot run. It denies a call whose input, as written or
