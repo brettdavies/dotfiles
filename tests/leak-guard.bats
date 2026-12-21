@@ -81,6 +81,15 @@ orphan_probe() {
   none_in_cwd
 }
 
+@test "the guard fails a test that leaves a process without BATS_TEST_TMPDIR working in its directory, and stops it" {
+  probe "cd \"\$BATS_TEST_TMPDIR\" && (env -u BATS_TEST_TMPDIR setsid sleep 32 </dev/null >/dev/null 2>&1 3>&- &)"
+  nested "$BATS_TEST_TMPDIR/probe.bats"
+  [ "$status" -eq 1 ]
+  [[ $output == *"processes this test started were still running after teardown, and were killed:"*"sleep 32"* ]]
+  pid=$(grep -oE '[0-9]+ sleep 32' <<<"$output" | cut -d' ' -f1)
+  run ! kill -0 "$pid"
+}
+
 @test "a spawned process is stopped with what it started, even once that has a new parent" {
   probe "spawn bash -c '(sleep 30 &); exec sleep 31'; until [ \"\$(pgrep -c -x -s \$! sleep)\" -ge 2 ]; do sleep 0.1; done"
   nested "$BATS_TEST_TMPDIR/probe.bats"
@@ -165,33 +174,7 @@ orphan_probe() {
   LEAK_GUARD_PROBE=$BATS_TEST_TMPDIR BATS_TEST_TIMEOUT=2 \
     run --separate-stderr "$BATS_TEST_DIRNAME/../scripts/run-tests" "$CWD/hung.bats"
   [ "$status" -eq 1 ]
-  [[ $output == *"not ok 1 hang # timeout after 2s"* ]]
+  [[ $output == *"not ok 1 hang # in "*" ms # timeout after 2 s"* ]]
   [[ $stderr == *"processes $CWD/hung.bats started were still running after bats exited, and were killed:"*"sleep 31"* ]]
   [ -z "$(processes_with "LEAK_GUARD_PROBE=$BATS_TEST_TMPDIR")" ]
-}
-
-# The release suite starts a process in two places: the stand-in agent that `agent` spawns, with its hook child, its
-# background job, and the release it runs as its own Bash tool command; and the teardown that `agent-slot release`
-# detaches into a session of its own. These tests cover each, so nesting the whole suite adds time and no other way a
-# process starts. The teardown's cwd is /, so only the nested suite's own guard, through the exit status, sees it leak.
-RELEASE_PROCESS_TESTS=(
-  "such as a hook, is no job"
-  "never its own shell"
-  "starts the teardown in its own session"
-  "waits for the agent to go idle, then removes a finished slot"
-)
-
-@test "the release suite's process-starting tests, run from a scratch directory, leave no process behind with that directory as its cwd" {
-  local name flags=(--filter "$(IFS='|' && echo "${RELEASE_PROCESS_TESTS[*]}")")
-  # Its tests run concurrently, as scripts/run-tests runs a suite that declares `# run-tests: parallel`.
-  if command -v flock >/dev/null 2>&1; then flags+=(--jobs "${#RELEASE_PROCESS_TESTS[@]}" --no-parallelize-across-files); fi
-  nested "$BATS_TEST_DIRNAME/agent-slot-release.bats" "${flags[@]}"
-  [ "$status" -eq 0 ]
-  for name in "${RELEASE_PROCESS_TESTS[@]}"; do
-    grep -qE "^ok [0-9]+ .*$name" <<<"$output" || {
-      echo "no passing release test matches '$name'" >&2
-      return 1
-    }
-  done
-  none_in_cwd
 }

@@ -105,14 +105,17 @@ REPO="$BATS_TEST_DIRNAME/.."
   run jaq -c '["SessionStart", "UserPromptSubmit", "PostToolUse", "PermissionRequest", "Elicitation", "PreToolUse",
       "Notification", "Stop", "StopFailure", "SessionEnd"]
     - [.hooks | to_entries[]
-       | select(any(.value[]; any(.hooks[]; .command == "~/.claude/slot-status.sh" and .async == true)))
+       | select(any(.value[];
+           any(.hooks[]; .command == "~/.claude/agent-slot-hook.sh slot-status.sh" and .async == true)))
        | .key]' "$SETTINGS"
   echo "events without an async slot-status.sh: $output"
   [ "$output" = "[]" ]
-  run jaq -c '[.hooks.PreToolUse[] | select(any(.hooks[]; .command == "~/.claude/slot-status.sh")) | .matcher]' \
+  run jaq -c '[.hooks.PreToolUse[]
+    | select(any(.hooks[]; .command == "~/.claude/agent-slot-hook.sh slot-status.sh")) | .matcher]' \
     "$SETTINGS"
   [ "$output" = '["AskUserQuestion"]' ]
-  run jaq -c '[.hooks.SessionStart[] | .hooks[] | select(.command == "~/.claude/slot-context.sh")] | length' "$SETTINGS"
+  run jaq -c '[.hooks.SessionStart[] | .hooks[] | select(.command == "~/.claude/agent-slot-hook.sh slot-context.sh")]
+    | length' "$SETTINGS"
   [ "$output" = 1 ]
 }
 
@@ -123,7 +126,8 @@ REPO="$BATS_TEST_DIRNAME/.."
 @test "slot-unattended.sh answers each dialog a slot raises, and a failed run leaves the dialog to show" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
   run jaq -c '[.hooks | to_entries[] | .key as $event | .value[]
-    | {event: $event, matcher: (.matcher // ""), hook: (.hooks[] | select(.command == "~/.claude/slot-unattended.sh"))}
+    | {event: $event, matcher: (.matcher // ""),
+       hook: (.hooks[] | select(.command == "~/.claude/agent-slot-hook.sh slot-unattended.sh"))}
     | {event, matcher, async: (.hook.async // false), onFailure: (.hook.onFailure // "unset")}] | sort_by(.event)' \
     "$SETTINGS"
   echo "slot-unattended.sh registrations: $output"
@@ -133,15 +137,21 @@ REPO="$BATS_TEST_DIRNAME/.."
 }
 
 # slot-review-cap.sh counts a slot's ce-code-review calls, made as a Skill call or as `claude -p` from a Bash call, so it
-# sits on those two tools alone. It is synchronous, since its answer is its output, and sets no onFailure: a hook that
-# fails leaves the call allowed rather than denying every Skill and Bash call on the host.
+# sits on those two tools alone. The PreToolUse entry denies a review call past the cap. The two post-call entries charge
+# a round only once a review call has run, and a Bash call that exits non-zero fires only PostToolUseFailure, so both are
+# registered. Each entry is synchronous, since the hook's answer is its output, and sets no onFailure: a hook that fails
+# leaves the call allowed rather than denying every Skill and Bash call on the host.
 @test "slot-review-cap.sh runs on the Skill and Bash tools only and lets the call through when it fails" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
   run jaq -c '[.hooks | to_entries[] | .key as $event | .value[]
-    | {event: $event, matcher: (.matcher // ""), hook: (.hooks[] | select(.command == "~/.claude/slot-review-cap.sh"))}
-    | {event, matcher, async: (.hook.async // false), onFailure: (.hook.onFailure // "unset")}]' "$SETTINGS"
+    | {event: $event, matcher: (.matcher // ""),
+       hook: (.hooks[] | select(.command == "~/.claude/agent-slot-hook.sh slot-review-cap.sh"))}
+    | {event, matcher, async: (.hook.async // false), onFailure: (.hook.onFailure // "unset")}] | sort_by(.event)' \
+    "$SETTINGS"
   echo "slot-review-cap.sh registrations: $output"
-  [ "$output" = '[{"event":"PreToolUse","matcher":"Skill|Bash","async":false,"onFailure":"unset"}]' ]
+  [ "$output" = '[{"event":"PostToolUse","matcher":"Skill|Bash","async":false,"onFailure":"unset"},'\
+'{"event":"PostToolUseFailure","matcher":"Skill|Bash","async":false,"onFailure":"unset"},'\
+'{"event":"PreToolUse","matcher":"Skill|Bash","async":false,"onFailure":"unset"}]' ]
 }
 
 # slot-scope-guard.sh judges a slot's `git push`, so it sits on the Bash tool alone. It is synchronous, since its answer
@@ -150,7 +160,8 @@ REPO="$BATS_TEST_DIRNAME/.."
 @test "slot-scope-guard.sh runs on the Bash tool only and lets the call through when it fails" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
   run jaq -c '[.hooks | to_entries[] | .key as $event | .value[]
-    | {event: $event, matcher: (.matcher // ""), hook: (.hooks[] | select(.command == "~/.claude/slot-scope-guard.sh"))}
+    | {event: $event, matcher: (.matcher // ""),
+       hook: (.hooks[] | select(.command == "~/.claude/agent-slot-hook.sh slot-scope-guard.sh"))}
     | {event, matcher, async: (.hook.async // false), onFailure: (.hook.onFailure // "unset")}]' "$SETTINGS"
   echo "slot-scope-guard.sh registrations: $output"
   [ "$output" = '[{"event":"PreToolUse","matcher":"Bash","async":false,"onFailure":"unset"}]' ]
@@ -171,47 +182,28 @@ REPO="$BATS_TEST_DIRNAME/.."
   [ "$status" -eq 0 ]
 }
 
-# agent-slot takes its verb as the first argument, so `agent-slot sweep *`
-# catches every flag order after it, and the bare verb too. An ask rule still
-# prompts in bypass permissions mode, which every slot's Claude starts in, so
-# these rules are what stop a slot's agent from deleting slots, or reopening a
-# torn-down slot's conversation, unasked.
-@test "agent-slot sweep, finish, and reopen ask first" {
+# Every agent-slot verb runs unprompted. The verb is the first argument, so `agent-slot *` covers each verb in any flag
+# order, and agent-slot-rex needs its own rule because the word boundary before the `*` keeps the first from matching it.
+# grant-scope and grant-review refuse a call from inside a slot on their own (scope-grant-from-slot,
+# review-grant-from-slot), so neither needs a rule to keep a slot's agent from granting itself.
+@test "every agent-slot and agent-slot-rex command is allowed" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -r '.permissions.ask // [] | .[]' "$SETTINGS"
+  run jaq -r '.permissions.allow // [] | .[]' "$SETTINGS"
   [ "$status" -eq 0 ]
-  grep -qxF 'Bash(agent-slot sweep *)' <<<"$output"
-  grep -qxF 'Bash(agent-slot finish *)' <<<"$output"
-  grep -qxF 'Bash(agent-slot reopen *)' <<<"$output"
+  grep -qxF 'Bash(agent-slot *)' <<<"$output"
+  grep -qxF 'Bash(agent-slot-rex *)' <<<"$output"
 }
 
-# grant-review runs without asking, so a coordinating prime can grant a slot a review round. The verb itself refuses a
-# slot's own request, from its directory or any slot pane on the slot tmux server.
-@test "agent-slot grant-review runs without asking, so a prime can grant" {
+# An ask rule prompts even in bypass permissions mode, which every slot's Claude starts in, and a deny rule stops the
+# call outright. A finish or sweep teardown deletes only a clone that agent-slot check passes, with nothing missing from
+# origin, so no rule on any agent-slot or agent-slot-rex verb is needed to guard it.
+@test "no ask or deny rule names agent-slot" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -r '.permissions.ask // [] | .[]' "$SETTINGS"
+  run jaq -r '[.permissions.ask // [], .permissions.deny // []] | add | .[] | select(test("agent-slot"))' "$SETTINGS"
+  echo "ask and deny rules naming agent-slot:"
+  echo "$output"
   [ "$status" -eq 0 ]
-  [[ $output != *'agent-slot grant-review'* ]]
-}
-
-# grant-scope asks first too, so a slot's agent cannot grant its own PR a path outside its brief; the verb also needs a
-# person at a terminal, which no agent's Bash tool has.
-@test "agent-slot grant-scope asks first" {
-  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -r '.permissions.ask // [] | .[]' "$SETTINGS"
-  [ "$status" -eq 0 ]
-  grep -qxF 'Bash(agent-slot grant-scope *)' <<<"$output"
-}
-
-# agent-slot-rex runs on the same host as the slots, so its finish and sweep run
-# agent-slot finish --yes and sweep --yes here. They ask first for the same
-# reason agent-slot's own verbs do.
-@test "agent-slot-rex finish and sweep ask first" {
-  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -r '.permissions.ask // [] | .[]' "$SETTINGS"
-  [ "$status" -eq 0 ]
-  grep -qxF 'Bash(agent-slot-rex finish *)' <<<"$output"
-  grep -qxF 'Bash(agent-slot-rex sweep *)' <<<"$output"
+  [ -z "$output" ]
 }
 
 # agent-slot starts every slot's Claude with --dangerously-skip-permissions.
@@ -233,26 +225,6 @@ REPO="$BATS_TEST_DIRNAME/.."
   [ "$status" -eq 0 ]
 }
 
-@test "agent-slot's read-only verbs run without a prompt" {
-  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -r '.permissions.allow // [] | .[]' "$SETTINGS"
-  [ "$status" -eq 0 ]
-  local verb
-  for verb in repos list whoami check doctor schema; do
-    grep -qxF "Bash(agent-slot $verb *)" <<<"$output" || { echo "missing allow rule: $verb"; false; }
-  done
-}
-
-# adopt changes only a slot's record and its Claude session's name, so it runs
-# without a prompt; an ask rule on it would prompt even in bypass mode.
-@test "agent-slot adopt runs without a prompt, and nothing asks first" {
-  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  run jaq -r '.permissions.allow // [] | .[]' "$SETTINGS"
-  grep -qxF 'Bash(agent-slot adopt *)' <<<"$output"
-  run jaq -r '.permissions.ask // [] | .[]' "$SETTINGS"
-  [[ $output != *'agent-slot adopt'* ]]
-}
-
 # A slot closes its own probes through agent-slot close-probe, whose checks stand in for the prompt. Raw gh pr close keeps
 # its ask rule, which nobody can answer in a slot, and an ask rule on either verb would stop it there the same way.
 @test "gh pr close asks, and nothing asks before agent-slot probe or close-probe" {
@@ -270,6 +242,15 @@ REPO="$BATS_TEST_DIRNAME/.."
   [ "$status" -eq 0 ]
 }
 
+# Left unset, Claude Code tells every session to end commits with a Co-Authored-By trailer and PR bodies with a
+# "Generated with Claude Code" line; empty strings switch both off at the source. In cloud and Remote Control sessions
+# it also asks for a Claude-Session trailer and a session link, which only sessionUrl false switches off.
+@test "Claude Code adds no attribution to commits or pull requests" {
+  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
+  run jaq -e '.attribution == {"commit": "", "pr": "", "sessionUrl": false}' "$SETTINGS"
+  [ "$status" -eq 0 ]
+}
+
 # Without onFailure "block", a guard that crashes, hangs, or is missing lets
 # the call through. Hooks that only advise or report must not stop a call
 # when they fail, so they are the exemptions.
@@ -280,8 +261,9 @@ REPO="$BATS_TEST_DIRNAME/.."
   # shellcheck disable=SC2088 # settings.json names hooks by the literal ~ path
   # slot-unattended.sh denies only in a slot, and a failed run there leaves the dialog to show; slot-review-cap.sh denies
   # only in a slot, and a failed run there leaves the call allowed; slot-scope-guard.sh likewise.
-  local exempt=('~/.claude/slot-status.sh' '~/.claude/skills/1password/hooks/op-skill-nudge.sh'
-    '~/.claude/slot-unattended.sh' '~/.claude/slot-review-cap.sh' '~/.claude/slot-scope-guard.sh')
+  local exempt=('~/.claude/agent-slot-hook.sh slot-status.sh' '~/.claude/skills/1password/hooks/op-skill-nudge.sh'
+    '~/.claude/agent-slot-hook.sh slot-unattended.sh' '~/.claude/agent-slot-hook.sh slot-review-cap.sh'
+    '~/.claude/agent-slot-hook.sh slot-scope-guard.sh')
   local cmd missing=()
   while IFS= read -r cmd; do
     [ -n "$cmd" ] || continue
@@ -291,9 +273,11 @@ REPO="$BATS_TEST_DIRNAME/.."
   echo "add \"onFailure\": \"block\" to each, or add it to this test's exemptions if it never denies or is meant"
   echo "to leave the call to its dialog when it fails"
   [ "${#missing[@]}" -eq 0 ]
-  run jaq -r '.hooks.PreToolUse[].hooks[] | select(.command == "~/.claude/slot-status.sh"
-    or .command == "~/.claude/skills/1password/hooks/op-skill-nudge.sh" or .command == "~/.claude/slot-unattended.sh"
-    or .command == "~/.claude/slot-review-cap.sh" or .command == "~/.claude/slot-scope-guard.sh")
+  run jaq -r '.hooks.PreToolUse[].hooks[] | select(.command == "~/.claude/agent-slot-hook.sh slot-status.sh"
+    or .command == "~/.claude/skills/1password/hooks/op-skill-nudge.sh"
+    or .command == "~/.claude/agent-slot-hook.sh slot-unattended.sh"
+    or .command == "~/.claude/agent-slot-hook.sh slot-review-cap.sh"
+    or .command == "~/.claude/agent-slot-hook.sh slot-scope-guard.sh")
     | .onFailure // "unset"' "$SETTINGS"
   [ "$(sort -u <<<"$output")" = unset ]
 }
@@ -331,8 +315,25 @@ REPO="$BATS_TEST_DIRNAME/.."
   [ "${#blocking[@]}" -eq 0 ]
 }
 
-# Slots and primes run the reviews their briefs name: ce-code-review, gstack /devex-review and /cso. The skills below
-# overlap those or send code to another model, so no agent may run them.
+# Claude Code hands a hook a socket on fd 0. On Linux, opening /dev/stdin on a socket fails with ENXIO, so
+# `$(</dev/stdin)` reads nothing: a script without errexit carries on with an empty payload and allows the call, and one
+# under `set -e` exits 1. `cat` reads fd 0 directly and works on both platforms. grep -a keeps a line that holds a byte
+# that is not valid UTF-8 from passing as binary, and `$(...)` collects the hits because bash's read drops such a line.
+@test "no script the claude package ships opens /dev/stdin" {
+  local file lines hits=""
+  for file in "$REPO"/stow/claude/dot-claude/*; do
+    [[ -f $file && -x $file ]] || continue
+    lines=$(grep -anE '/dev/stdin' "$file" | grep -avE '^[0-9]+:[[:space:]]*#' || true)
+    [ -z "$lines" ] || hits+="${file##*/}: $lines"$'\n'
+  done
+  echo "scripts that open /dev/stdin, which fails with ENXIO on a socket:"
+  echo "${hits:-none}"
+  echo "Fix: read the payload with \$(cat)."
+  [ -z "$hits" ]
+}
+
+# Slots and primes run the reviews their briefs name: ce-code-review, gstack /devex-review, and a plain security audit.
+# The skills below overlap those or send code to another model, so no agent may run them.
 @test "the review skills that overlap the named reviews are denied" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
   local skill

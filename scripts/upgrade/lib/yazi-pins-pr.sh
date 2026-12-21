@@ -12,12 +12,12 @@ yazi_pins_messages() {
     list+="- \`${entry%% *}\`: $(sed -E 's/^[^ ]+ ([^|]+)\|[^ ]* -> ([^ ]+) .*/\1 -> \2/' <<<"$entry")"$'\n'
   done < <(tr ';' '\n' <<<"$changes")
   printf '%s\n\n%s\n\n%s' "fix(yazi): pin plugins for yazi $ver" \
-    "Homebrew upgraded yazi to $ver. The pins below move to each upstream repo's newest commit that reached its default branch at least seven days ago, and yazi $ver ran them with no failed fetcher." \
+    "Homebrew upgraded yazi to $ver. The pins below move to each upstream repo's newest commit that reached its default branch at least $YAZI_PINS_COOLDOWN_DAYS days ago, and yazi $ver ran them with no failed fetcher." \
     "$list" >"$dir/commit-msg"
   cat >"$dir/pr-body" <<EOF
 ## Summary
 
-Homebrew upgraded yazi to $ver on the Linux server. The daily brew job (\`scripts/upgrade/yazi-pins.sh\`) moved the pins in \`stow/yazi/dot-config/yazi/package.toml\` to each upstream repo's newest commit that reached its default branch at least seven days ago, by GitHub's push time, and recorded the hashes \`ya pkg install\` computed for them.
+Homebrew upgraded yazi to $ver on the Linux server. The daily brew job (\`scripts/upgrade/yazi-pins.sh\`) moved the pins in \`stow/yazi/dot-config/yazi/package.toml\` to each upstream repo's newest commit that reached its default branch at least $YAZI_PINS_COOLDOWN_DAYS days ago, by GitHub's push time, and recorded the hashes \`ya pkg install\` computed for them.
 
 $list
 ## Changelog

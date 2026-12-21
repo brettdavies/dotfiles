@@ -112,23 +112,27 @@ cd ~/dotfiles/stow
 
 # macOS (shared + desktop). The Linux-only packages are omitted: stow-deploy
 # skips rclone, obsidian, codex-proxy, and cargo on Darwin.
-# --ignore drops the systemd units that cross-platform packages carry, the Linux
-# server's Rex start-up step and tab-number watcher, and the .DS_Store Finder
-# leaves in a package, which collides with ~/.DS_Store.
+# --ignore drops the systemd units that cross-platform packages carry, and the
+# .DS_Store Finder leaves in a package, which collides with ~/.DS_Store.
 stow --dotfiles --no-folding --target="$HOME" --ignore='\.(service|timer)$' \
-  --ignore='(^|/)(slot-startup|tab-numbers)\.lua$' --ignore='\.DS_Store$' \
+  --ignore='\.DS_Store$' \
   secrets shell zsh bash git ssh gh github local claude codex opencode pip bun brew \
-  rust tmux lazygit micro yazi qmd caddy gogcli ghostty cursor launchagent rex hex
+  rust tmux lazygit micro yazi qmd caddy gogcli ghostty cursor launchagent rex \
+  agent-slot-config hex
 
 # Headless (shared only)
 stow --dotfiles --no-folding --target="$HOME" \
   secrets shell zsh bash git ssh gh github local claude codex opencode pip bun brew \
   cargo rust tmux lazygit micro yazi rclone qmd obsidian caddy \
-  gogcli codex-proxy rex
+  gogcli codex-proxy rex agent-slot-config
 ```
 
 `ollama` is deliberately absent from both lists: it targets `/etc`, not `$HOME` (see
 [stow/ollama/README.md](stow/ollama/README.md)).
+
+The `claude` package's `settings.json` runs agent-slot's five slot hooks, which agent-slot's own install links
+([Agent slots](#agent-slots)), through `~/.claude/agent-slot-hook.sh`. On a host where `~/.local/bin/agent-slot` does not
+exist, the wrapper exits 0 and the hooks do not run.
 
 ### Restow After Changes
 
@@ -136,8 +140,8 @@ stow --dotfiles --no-folding --target="$HOME" \
 cd ~/dotfiles && scripts/stow-deploy --only <package>
 ```
 
-`stow-deploy` applies each platform's ignores, such as the Linux-only units and Rex start-up step it leaves off the Mac,
-in one place; a hand-run `stow -R` skips them.
+`stow-deploy` applies each platform's ignores, such as the Linux-only units it leaves off the Mac, in one place; a
+hand-run `stow -R` skips them.
 
 ## Install Packages from Brewfile
 
@@ -216,6 +220,25 @@ bash ~/dotfiles/scripts/launchd-user-path.sh --apply   # prompts for sudo
 
 `scripts/stow-deploy` runs the same script without `--apply` on every deploy and prints the fix if the value drifts.
 
+### Touch ID for sudo
+
+`config/pam.d/sudo_local` holds the one line that lets Touch ID approve `sudo`. macOS 14 and later include
+`/etc/pam.d/sudo_local` from `/etc/pam.d/sudo` and keep it across OS updates. Install the file once per Mac:
+
+```bash
+bash ~/dotfiles/scripts/pam-sudo-local.sh --apply   # prompts for sudo
+```
+
+A bad PAM line can lock sudo out, so keep the first terminal open after `--apply`, and from a second terminal run
+`sudo -k; sudo true`. Close the first terminal only after that prompt takes Touch ID or your password. If the test
+fails, run `sudo rm /etc/pam.d/sudo_local` in the first terminal right away, while the sudo credential from `--apply` is
+still cached, then test again from the second. A second terminal would meet the same broken PAM stack.
+
+The script installs the repo file whole, with the owner, group and mode of `/etc/pam.d/sudo_local.template`, and
+replaces whatever else `/etc/pam.d/sudo_local` held. It refuses to run unless the repo file is exactly that one line.
+`scripts/stow-deploy` runs the same script without `--apply` on every deploy and prints the fix if the file is missing
+or different. Inside tmux, Touch ID does not reach `sudo`, which asks for the password there.
+
 ### Ghostty Application Support Symlink
 
 Ghostty checks both `~/.config/ghostty/` (created by stow) and `~/Library/Application Support/com.mitchellh.ghostty/`:
@@ -290,6 +313,21 @@ bash ~/dotfiles/scripts/rectangle-defaults.sh
 Hotkeys after setup: `⌃⌥←/→/↑/↓` for halves, `⌃⌥U/I/J/K` for quarters, `⌃⌥↵` maximize, `⌃⌥⌫` restore previous size.
 Repeat the same arrow to cycle 1/2 → 2/3 → 1/3 width.
 
+### Rex app preferences
+
+The defaults script writes every Rex app preference that differs from Rex's defaults, including MesloLGSDZ Nerd Font
+Mono at 12 pt, ligatures off, font smoothing on, Display P3 off, a yellow edge on the focused pane, inactive panes
+faded, remote control and developer mode on, and the 1Password SSH agent. Rex reads them at launch.
+
+```bash
+bash ~/dotfiles/scripts/rex-defaults.sh   # idempotent; quit and reopen Rex afterwards
+```
+
+Rex has no setting to tint unfocused panes. `config/shell/rex-focus-tint.zsh`, sourced from `.zshrc`, paints a pane dark
+amber while it is unfocused and zsh sits at the prompt. It reads the amber from the `window-style` line of the `tmux`
+package's `base.conf` and stays off when that file is missing. Focus reports are off while a command, a Ctrl-R search, or
+a completion menu runs, so a focus change then does not move the tint until the next one.
+
 ### cswap auto-switching (launchd)
 
 The `launchagent` package ships `com.user.cswap-auto.plist`, which runs the same minutely check as the Linux timer.
@@ -317,9 +355,13 @@ unnoticed. The gate records each success in `~/.local/state/dotfiles/<job>.last-
 the next fire run.
 
 Their scripts in `scripts/upgrade/` load `config/shell/*.sh` because launchd reads no startup file, so the brew run
-keeps the shell's analytics opt-out and cache location, and the uv run refuses to start unless the release cooldown from
-`config/shell/supply-chain.sh` is set. After `bu`, the brew run also installs the yazi plugins `package.toml` pins
-([yazi plugin pins](#yazi-plugin-pins)); bumping the pins is the Linux server's job. Load both once:
+keeps the shell's analytics opt-out and cache location, and each run refuses to start unless the release cooldown from
+`config/shell/supply-chain.sh` is set. Homebrew has no cooldown of its own, so `bu` holds back a formula from a
+third-party tap (any tap but `brettdavies/tap`) until that many days after `brew update` wrote its formula file into the
+tap's clone, along with any formula that depends on it, and prints a `Holding <formula>: …` line for each; homebrew/core
+formulae are never held. Running `brew upgrade <formula>` by hand takes a held release early. After `bu`, the brew run
+also installs the yazi plugins `package.toml` pins ([yazi plugin pins](#yazi-plugin-pins)); bumping the pins is the
+Linux server's job. Load both once:
 
 ```bash
 cd ~/dotfiles/stow && stow --dotfiles --no-folding --ignore='\.DS_Store$' --target="$HOME" launchagent
@@ -357,12 +399,12 @@ AppCleaner), which would otherwise close mid-session. A manual `bu` still upgrad
 
 ### Rex config and agent slots
 
-The `rex` package deploys `~/.config/rex/init.lua`, `layout.lua` (the dev layout actions), and `agent-slots.lua` (the
-agent-slot actions and keys) to both machines, and on the Linux server also `slot-startup.lua`, the start-up step that
-restores the operator's own tabs with rexurrect and then gives every live slot and running prime its tab. Without that
-file, as on the Mac, `init.lua` runs `rexurrect auto-restore` itself. Rex reads `init.lua` only when it starts and on
-`rex config reload`, so `scripts/stow-deploy` runs `rex config reload` after it stows the package; with no rex CLI
-found, or Rex not running, it says so and the deploy still succeeds.
+The `rex` package deploys `~/.config/rex/init.lua` and `layout.lua` (the dev layout actions) to both machines.
+agent-slot's own Lua comes from its install ([Agent slots](#agent-slots)): where it linked `slot-startup.lua`,
+`init.lua` loads `agent-slots.lua` and the start-up step, which restores the operator's own tabs with rexurrect and then
+gives every live slot and running prime its tab; elsewhere `init.lua` runs `rexurrect auto-restore` itself. Rex reads
+`init.lua` only when it starts and on `rex config reload`, so `scripts/stow-deploy` runs `rex config reload` after it
+stows the package; with no rex CLI found, or Rex not running, it says so and the deploy still succeeds.
 
 Stow does not replace a plain file with a link, so move hand-written copies aside before the first deploy:
 
@@ -374,37 +416,36 @@ cd ~/dotfiles && scripts/stow-deploy rex
 
 Left in place, the plain files are adopted: `stow-deploy` moves each one into `stow/rex/dot-config/rex/` over the repo's
 version, links it back, and prints the diff (with `--headless`, it restores the repo's version itself). The reload that
-follows then loads the old files, which define no agent-slot actions. To recover, run `git checkout -- stow/rex/` in
-`~/dotfiles`, then `rex config reload` from a Rex terminal.
+follows then loads the old files. To recover, run `git checkout -- stow/rex/` in `~/dotfiles`, then `rex config reload`
+from a Rex terminal.
 
 Every slot and every repo session lives on the Linux server's Rex server, and Rex.app and the Rex iOS app connect to it
 through the Rex login server. On the Linux server, `scripts/stow-deploy --headless --all` deploys the package, and
-`bash scripts/host-jobs-enable.sh` enables and starts the units that run the slot layer:
+`bash scripts/host-jobs-enable.sh` enables and starts the units that run the Rex side of the slot layer:
 
-- `rex-server.service` keeps the account's Rex server running with no client connected.
-- `rex-tab-numbers.service` keeps each tab's position number at the start of its label.
-- `agent-slot-reconcile.timer` matches slot tabs to the live slots every minute.
+- `rex-server.service` keeps the account's Rex server running with no client connected, and saves the operator's own
+  tabs each time it stops, except at host shutdown.
+- `rexurrect-save.timer` saves the operator's own tabs every 2 minutes, once the start-up step has restored them.
 
-Then run the checklist, which names each missing piece with the command that adds it:
+agent-slot's install links and enables the reconcile timer that matches slot tabs to the live slots
+([Agent slots](#agent-slots)).
+
+`scripts/rexurrect-deploy.sh` installs the pinned rexurrect and its zsh recorder, after checking the release's SHA-256
+and GitHub attestation.
+
+A planned restart of the Rex server, such as applying a new preview, needs no save first: `rex-server.service` saves the
+operator's own tabs as it stops, and the start-up step restores them when the server starts again. While the save fails
+because rexurrect never restored into the running server, which the failed-units notice at each Claude session start
+names as `rexurrect-save.service`, the restart brings back the newest snapshot instead, and a tab opened after it does
+not come back:
 
 ```bash
-agent-slot-rex doctor
+systemctl --user restart rex-server.service
 ```
 
-Before a planned restart of the Rex server, such as applying a new preview, save the operator's own tabs first, so a tab
-opened since the last automatic save is not lost; the start-up step restores them when the server starts again:
-
-```bash
-rexurrect save && systemctl --user restart rex-server.service
-```
-
-`cmd+alt+n` opens the session's repo prime or starts an agent on the repo in a new tab (README.md, "Keys and tab
-labels"), `cmd+alt+r` gives every live slot and running prime its tab back, and `cmd+alt+f` finishes the focused tab's
-task. On the Mac each forwards to the Linux server's helper through the ssh alias the `ssh` package defines for it;
-`AGENT_SLOT_REX_SERVER` names another. The Mac's dev ports reach the Linux server through the `com.user.bd-tunnel`
-LaunchAgent, which `launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.user.bd-tunnel.plist` loads. The
-helper logs to `~/.local/state/agent-slot-rex/` on the server: `restore.log` holds the start-up step Rex runs when it
-loads, and `reconcile.log` one line for each pass over the tabs.
+agent-slot's README covers its keys ("Keys and tab labels") and the logs its Rex helper writes under
+`~/.local/state/agent-slot-rex/`. The Mac's dev ports reach the Linux server through the `com.user.bd-tunnel`
+LaunchAgent, which `launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.user.bd-tunnel.plist` loads.
 
 ### Hex dictation settings
 
@@ -628,23 +669,59 @@ both as success, so the failed-unit list stays meaningful.
 
 ### Agent slots
 
-`agent-slot` hands out clones of a repo for parallel Claude agents ([README](README.md#parallel-agents)). After the
-`tmux` and `local` packages are deployed, enable the slot tmux server's prune timer, check the prerequisites, and trust
-the slot paths of the repos you start agents on. `warm` trusts slot paths only for a repo whose prime checkout you have
-already trusted in Claude, which the new-agent key's first press in the repo's Rex session lets you do, by opening its
-prime and showing Claude's trust dialog:
+agent-slot hands out clones of a repo for parallel Claude agents ([README](README.md#parallel-agents)). It lives in a
+repo of its own, and its checkout at `~/dev/agent-slot` is the live install. Clone it there from GitHub on the Linux
+server, or from the Mac's own hub on the work Mac, after the dotfiles packages are deployed, since its `slots.conf`
+sources the `tmux` package's `base.conf` and its commands read `~/.config/agent-slot/` from `agent-slot-config`:
 
 ```bash
-systemctl --user daemon-reload
-systemctl --user enable --now tmux-prune-orphans-slots.timer
+git clone git@github.com:brettdavies/agent-slot.git ~/dev/agent-slot   # the Linux server
+git clone ~/git/agent-slot.git ~/dev/agent-slot                        # the work Mac
+```
+
+The work Mac's hub is the bare repository it keeps at `~/git/agent-slot.git`; a Mac without one clones from GitHub, as
+the Linux server does.
+
+On the Linux server, agent-slot also needs `lsof`:
+
+```bash
+sudo apt install lsof
+```
+
+Then run its install, which links the two commands into `~/.local/bin`, the five slot hooks into `~/.claude/`, the Rex
+Lua into `~/.config/rex/`, `slots.conf` into `~/.config/tmux/`, and the skill into `~/.claude/skills/agent-slot`. It
+leaves alone any path that already holds something else and names it (`path-foreign`); `--check` changes nothing and
+reports what is not in place:
+
+```bash
+~/dev/agent-slot/scripts/install
+~/dev/agent-slot/scripts/install --check
+```
+
+Rex loads the Lua it linked at its next config reload. `cd ~/dotfiles && scripts/stow-deploy rex` runs one and finds the
+rex CLI on either machine; on the Mac, where that CLI is not on `PATH`, a bare `rex config reload` works only from a Rex
+terminal.
+
+`stow/claude/dot-claude/settings.json` already holds the slot hooks' entries and `skipDangerousModePermissionPrompt`,
+and `init.lua` already requires the two modules, so the install's closing reminders about both need nothing more here.
+Update with `git -C ~/dev/agent-slot pull --ff-only`, then `~/dev/agent-slot/scripts/install --check`, and run the
+install again after a pull that adds a file. On the Linux server, run `systemctl --user daemon-reload` after a pull that
+changes one of agent-slot's units.
+
+On the Linux server, the install also links agent-slot's systemd user units into `~/.config/systemd/user/` and enables
+their timers: the reconcile, sweep, and warm passes, and the daily prune of orphaned clients on the `agent-slots` tmux
+server. Then check the prerequisites, and trust the slot paths of the repos you start agents on. `warm` trusts slot
+paths only for a repo whose prime checkout you have already trusted in Claude, which the new-agent key's first press in
+the repo's Rex session lets you do, by opening its prime and showing Claude's trust dialog:
+
+```bash
 agent-slot doctor
+agent-slot-rex doctor
 agent-slot warm <repo>
 ```
 
-The timer prunes orphaned clients on the `agent-slots` tmux server daily, as `tmux-prune-orphans.timer` does for the
-default server. `agent-slot doctor` names anything else that is missing, each with the command that fixes it. The Rex
-layer that gives each slot its tab, on this server, and the Mac's forwarding keys are under
-[Rex config and agent slots](#rex-config-and-agent-slots).
+Each doctor names what else is missing, with the command that fixes it, and `~/dev/agent-slot/scripts/install --check`
+names any of agent-slot's timers that is not running.
 
 ### Scheduled brew and uv upgrades (systemd)
 
@@ -701,7 +778,8 @@ the version the pins were last proven on (`~/.local/state/dotfiles/yazi-pins-pro
 `scripts/upgrade/yazi-pins.sh`, which:
 
 1. Clones `dev` into a scratch directory and, for each upstream repo, takes the newest commit that reached its default
-   branch at least seven days ago by GitHub's push time, never moving a pin backwards.
+   branch at least `YAZI_PINS_COOLDOWN_DAYS` days ago by GitHub's push time, never moving a pin backwards.
+   `config/shell/supply-chain.sh` sets that to the release cooldown every package manager on the machine uses.
 2. Installs those revisions into a scratch HOME, where `ya` records their hashes, and runs yazi on them in a private
    tmux server: the git sign must render, no fetcher may fail or stay pending, and a Markdown file must preview through
    piper.
@@ -723,6 +801,7 @@ journalctl --user -t brew-upgrade -o cat | jaq -Rc 'fromjson? | select(.event ==
 | `failed`     | `check-failed`                                                                                 | No pins passed, and nothing newer is upstream; the saved screen is in `~/.local/state/dotfiles/yazi-pins-check.txt` |
 | `failed`     | `ci-failed`, `ci-timeout`, `merge-failed`, `pr-open`                                           | The PR's checks, merge, or ownership; `next_step` names the `gh` command to inspect it                              |
 | `failed`     | `upstream-unreachable`, `git-failed`, `gh-failed`, `hash-failed`, `bad-output`, `script-error` | A step failed before a PR existed, or the job ended mid-bump; the next daily run retries                            |
+| `failed`     | `cooldown-unset`                                                                               | Whatever started the bump never loaded `config/shell/supply-chain.sh`; `next_step` reruns it with that file         |
 
 Only `bumped` and `not-needed` write the stamp, so every other outcome retries on the next daily run. The bump also runs
 by hand, with the same output and exit codes (0 done, 75 waiting, 1 failed):

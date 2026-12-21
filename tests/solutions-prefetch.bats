@@ -22,6 +22,14 @@
 
 HOOK="$BATS_TEST_DIRNAME/../stow/claude/dot-claude/solutions-prefetch.sh"
 
+# The reminder names qmd, so the hook fires only where qmd runs; a stub that exits 0 stands in for it.
+setup() {
+  mkdir -p "$BATS_TEST_TMPDIR/stubs"
+  printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/stubs/qmd"
+  chmod +x "$BATS_TEST_TMPDIR/stubs/qmd"
+  PATH="$BATS_TEST_TMPDIR/stubs:$PATH"
+}
+
 # Feed a prompt string as the hook's JSON stdin; echo FIRE or SILENT.
 fires() {
   local prompt=$1 out
@@ -134,4 +142,64 @@ _log_padding() {
 
 @test "negative: a long prompt with no debugging signal stays silent" {
   [ "$(fires "$(printf 'please add a changelog entry\n%s\n' "$(_log_padding)")")" = SILENT ]
+}
+
+# ---------------------------------------------------------------------------
+# HARNESS PROMPTS: a peer session's message and a background-task notice reach
+# the hook as prompts, and their bodies say "failed" and "timed out". The
+# element that opens a line marks them; the text around it varies.
+# ---------------------------------------------------------------------------
+
+_peer_message() {
+  printf '%s\n' \
+    '<cross-session-message from="uds:/tmp/cc-socks/1.sock" from-name="peer-slot" sent-at="2026-12-15T09:00:00Z">' \
+    'The CI run failed and the deploy timed out.' \
+    '</cross-session-message>'
+}
+
+_task_notice() {
+  printf '%s\n' \
+    '<task-notification>' \
+    '<task-id>bx1y2z3</task-id>' \
+    '<status>failed</status>' \
+    '<summary>Background command "Run the test suite" failed (exit code 1)</summary>' \
+    '</task-notification>'
+}
+
+@test "harness prompt: a peer message with its preamble and footer stays silent" {
+  [ "$(fires "$(printf 'Another Claude session sent a message:\n%s\n\nThis came from another Claude session, not typed by your user.\n' "$(_peer_message)")")" = SILENT ]
+}
+
+@test "harness prompt: a queued peer message that opens with the element stays silent" {
+  [ "$(fires "$(_peer_message)")" = SILENT ]
+}
+
+@test "harness prompt: a task notification stays silent" {
+  [ "$(fires "$(_task_notice)")" = SILENT ]
+}
+
+@test "harness prompt: a task notification behind a multi-line system preamble stays silent" {
+  [ "$(fires "$(printf '[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event.\n\n%s\n' "$(_task_notice)")")" = SILENT ]
+}
+
+@test "harness prompt: the same words typed by the user still fire" {
+  [ "$(fires "the CI run failed and the deploy timed out")" = FIRE ]
+}
+
+@test "harness prompt: a user naming the element mid-line still fires" {
+  [ "$(fires "why does the <task-notification> in my transcript say the build failed")" = FIRE ]
+}
+
+# ---------------------------------------------------------------------------
+# NO QMD — the reminder sends the agent to qmd, so a host without it gets none
+# ---------------------------------------------------------------------------
+
+@test "no qmd: a debugging prompt stays silent on a host without qmd" {
+  PATH="$(dirname "$(command -v jaq)"):/usr/bin:/bin"
+  [ "$(fires "the login page is broken")" = SILENT ]
+}
+
+@test "no qmd: a debugging prompt stays silent when the qmd on PATH cannot run, as the stowed dispatcher with no qmd behind it" {
+  printf '#!/bin/sh\nexit 127\n' >"$BATS_TEST_TMPDIR/stubs/qmd"
+  [ "$(fires "the login page is broken")" = SILENT ]
 }

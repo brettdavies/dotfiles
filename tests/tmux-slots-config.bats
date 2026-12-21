@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # Tests for the tmux configuration split: base.conf holds the settings both
-# servers share, tmux.conf adds the plugins for the operator's default server,
-# and slots.conf configures the dedicated `agent-slots` server that agent-slot
-# sessions run on.
+# servers share, and tmux.conf adds the plugins for the operator's default
+# server. agent-slot's own slots.conf, which its install links beside them,
+# configures the `agent-slots` server and sources base.conf from there.
 #
 # Run: bats tests/tmux-slots-config.bats
 #
@@ -17,7 +17,6 @@ bats_require_minimum_version 1.5.0
 TMUX_CONF_DIR="$BATS_TEST_DIRNAME/../stow/tmux/dot-config/tmux"
 BASE_CONF="$TMUX_CONF_DIR/base.conf"
 TMUX_CONF="$TMUX_CONF_DIR/tmux.conf"
-SLOTS_CONF="$TMUX_CONF_DIR/slots.conf"
 
 setup() {
   # A unix socket path is capped near 104 bytes, which a long TMPDIR under
@@ -80,9 +79,8 @@ assert_shared_settings() {
 # File shape (runs without tmux)
 # ---------------------------------------------------------------------------
 
-@test "tmux.conf and slots.conf source base.conf from beside themselves" {
+@test "tmux.conf sources base.conf from beside itself" {
   grep -qxF "source-file -F '#{d:current_file}/base.conf'" "$TMUX_CONF"
-  grep -qxF "source-file -F '#{d:current_file}/base.conf'" "$SLOTS_CONF"
 }
 
 @test "base.conf carries no plugin or reload binding, and no hook but the two focus hooks" {
@@ -98,23 +96,6 @@ assert_shared_settings() {
   grep -qF "set -g @plugin 'tmux-plugins/tmux-resurrect'" "$TMUX_CONF"
   grep -qF "set -g @plugin 'tmux-plugins/tmux-continuum'" "$TMUX_CONF"
   [ "$(grep -v '^[[:space:]]*$' "$TMUX_CONF" | tail -1)" = "run '~/.tmux/plugins/tpm/tpm'" ]
-}
-
-@test "slots.conf loads no plugin and sources nothing but base.conf" {
-  run grep -nE '@plugin|@resurrect|@continuum|tpm|^[[:space:]]*run[[:space:]]' "$SLOTS_CONF"
-  [ "$status" -eq 1 ]
-  run grep -nE '^[[:space:]]*source' "$SLOTS_CONF"
-  [ "$status" -eq 0 ]
-  [ "${#lines[@]}" -eq 1 ]
-  [[ "${lines[0]}" == *"/base.conf'" ]]
-}
-
-@test "slots.conf overrides the slot settings and sets the replay and prune hooks" {
-  grep -qx 'set -g detach-on-destroy on' "$SLOTS_CONF"
-  grep -qx 'set -g set-titles off' "$SLOTS_CONF"
-  grep -qx 'set -g allow-passthrough all' "$SLOTS_CONF"
-  grep -qxF "set-hook -g client-attached \"run-shell -b '~/.claude/slot-status.sh --replay #{socket_path}'\"" "$SLOTS_CONF"
-  grep -qxF "set-hook -g client-detached \"run-shell -b '~/dotfiles/scripts/tmux/prune-orphans.sh -L agent-slots'\"" "$SLOTS_CONF"
 }
 
 # ---------------------------------------------------------------------------
@@ -144,31 +125,6 @@ assert_shared_settings() {
     run tm list-keys -T prefix I
     [[ "$output" == *"tpm/bindings/install_plugins"* ]]
   fi
-}
-
-# ---------------------------------------------------------------------------
-# The slot server (slots.conf)
-# ---------------------------------------------------------------------------
-
-@test "a slot server loads slots.conf with the shared settings and the slot overrides" {
-  start_server agent-slots "$SLOTS_CONF"
-
-  [ "$(tm display-message -p '#{socket_path}')" = "$SOCK_DIR/tmux-$(id -u)/agent-slots" ]
-  assert_shared_settings
-  assert_options -g detach-on-destroy=on set-titles=off allow-passthrough=all
-}
-
-@test "a slot server replays status on attach and prunes its own orphans on detach" {
-  start_server agent-slots "$SLOTS_CONF"
-
-  run tm show-hooks -g client-attached
-  [[ "$output" == *"run-shell -b"*"/.claude/slot-status.sh --replay #{socket_path}"* ]]
-
-  run tm show-hooks -g client-detached
-  [[ "$output" == *"run-shell -b"*"/scripts/tmux/prune-orphans.sh -L agent-slots"* ]]
-
-  run tm list-keys -T prefix r
-  [[ "$output" == *"source-file "*"/.config/tmux/slots.conf "* ]]
 }
 
 # wait_window_style VALUE: the probe window's own window-active-style reads back VALUE within five seconds.
@@ -201,24 +157,8 @@ focus_round_trip() {
   exec 7>&-
 }
 
-@test "on both servers, a terminal that loses focus tints the whole view amber, and regaining focus restores it" {
+@test "a terminal that loses focus tints the whole view amber, and regaining focus restores it" {
   load lib/platform
   require_linux "the client attaches through util-linux script -c; under BSD script(1), started in the background, it never attaches"
   focus_round_trip "$TMUX_CONF" focus-operator
-  focus_round_trip "$SLOTS_CONF" focus-slots
-}
-
-@test "a slot server loads none of tmux.conf's plugins" {
-  start_server agent-slots "$SLOTS_CONF"
-
-  run tm show-options -g
-  [ "$status" -eq 0 ]
-  run grep -E '^@(plugin|resurrect-|continuum-)' <<<"$output"
-  [ "$status" -eq 1 ]
-
-  run tm list-keys
-  [ "$status" -eq 0 ]
-  [[ "$output" != *tpm* ]]
-  [[ "$output" != *resurrect* ]]
-  [[ "$output" != *continuum* ]]
 }

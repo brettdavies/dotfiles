@@ -5,8 +5,9 @@
 # nearest-neighbors with no "no match" signal — so the agent runs a FOCUSED
 # `qmd query` with its own phrasing, which retrieves far better.
 #
-# Closes the gap where /investigate's own history search (gstack-learnings-search)
-# queries the gstack brain, not the shared docs/solutions corpus.
+# Closes the gap where a gstack debugging skill's history search
+# (gstack-learnings-search) queries the gstack brain, not the shared
+# docs/solutions corpus.
 #
 # Triggers are tuned for RECALL: a miss repeats the failure we're preventing; a
 # false fire is one harmless reminder line. The only words held back are ones
@@ -14,12 +15,18 @@
 # standalone numbers) — caught only in unambiguous shapes (ALL-CAPS ERROR,
 # PascalCase *Error/*Exception, "Error:" prefix, "NNN error/status").
 #
-# Fail-open + zero latency (two greps, no subprocess to qmd).
+# Fail-open. A prompt that matches neither pattern never starts qmd; a match runs
+# `qmd --version` once, to check that qmd can run.
 set -uo pipefail
 
 input=$(cat)
 prompt=$(printf '%s' "$input" | jaq -r '.prompt // ""' 2>/dev/null || true)
 [ -z "$prompt" ] && exit 0
+
+# A peer session's message and a background-task notice arrive as prompts, and their bodies quote failures. The element
+# opens a line whatever text introduces it, so the opening tag is the marker rather than the wording around it.
+HARNESS='^<(task-notification|cross-session-message)[ >]'
+grep -qE "$HARNESS" <<<"$prompt" && exit 0
 
 # A) Debug intent + failure state + "it worked before" (case-insensitive).
 #    `.?` stands in for an apostrophe (avoids single-quote escaping).
@@ -34,7 +41,10 @@ LOG='\bFATAL\b|\bERROR\b|\bException\b|\bTraceback\b|\b[A-Z][A-Za-z]{2,}(Error|E
 # the match into a non-zero pipeline — reading a long debugging prompt as no
 # match at all, which is the one case this hook exists for.
 if grep -qiE "$CONV" <<<"$prompt" || grep -qE "$LOG" <<<"$prompt"; then
+  # The reminder sends the agent to qmd, so a host where qmd cannot run gets none. Only a run tells: the qmd stow package
+  # puts its dispatcher on every host's PATH, including one with no qmd checkout behind it.
+  qmd --version >/dev/null 2>&1 || exit 0
   # shellcheck disable=SC2016  # backticks are literal markdown in the reminder text, not command substitution
-  printf 'Debugging task: before investigating, run `qmd query "<focused: component + error>" --collection solutions`. A documented root cause/fix may already exist; /investigate does NOT search the docs/solutions corpus. Use focused keywords, not the raw log (raw pastes mis-rank).\n'
+  printf 'Debugging task: before investigating, run `qmd query "<focused: component + error>" --collection solutions`. A documented root cause/fix may already exist; gstack debugging skills do NOT search the docs/solutions corpus. Use focused keywords, not the raw log (raw pastes mis-rank).\n'
 fi
 exit 0

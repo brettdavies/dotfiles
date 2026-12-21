@@ -1,7 +1,7 @@
 # The job id `shellcheck` is a required status check in both rulesets under
-# .github/rulesets/, so it stays as-is even though the job now covers workflow
-# linting too. Splitting actionlint into its own job would mean registering a
-# new required context; folding it in here keeps it blocking without that.
+# .github/rulesets/, so it stays as-is even though the job also covers workflow
+# and markdown linting. Splitting either into its own job would mean registering
+# a new required context; folding it in here keeps it blocking without that.
 name: ShellCheck
 
 on:
@@ -57,3 +57,13 @@ jobs:
         # shellcheck for `run:` blocks, and without it those checks are skipped
         # silently rather than failing.
         run: ./scripts/lint-workflows --all
+
+      - name: Install markdownlint-cli2
+        uses: ./.github/actions/setup-markdownlint-cli2
+
+      - name: Lint markdown
+        # scripts/lint-markdown owns which files are covered and lints them as
+        # copies, because the repo's config sets `fix: true`. .githooks/pre-push
+        # runs this exact command and .githooks/pre-commit runs the same script
+        # over staged paths.
+        run: ./scripts/lint-markdown --all

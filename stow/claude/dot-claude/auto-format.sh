@@ -4,13 +4,14 @@
 # Each formatter uses `|| true` so failures never block Claude's file writes
 set -e
 
-file=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty')
+input=$(cat)
+file=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"$input")
 
 [[ -z "$file" ]] && exit 0
 [[ ! -f "$file" ]] && exit 0
 
 # Every formatter below can load code from the tree it runs in, and a foreign head's tree has not been reviewed
-# (scripts/agent-slot/lib/foreign.sh). The slot's record decides, so this holds whatever started this Claude.
+# (agent-slot's lib/foreign.sh). The slot's record decides, so this holds whatever started this Claude.
 in_foreign_head() {
   local git_dir
   git_dir=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
@@ -111,6 +112,40 @@ rust_edition_for() {
     }
     END { if (!done) settle() }
   ' "${manifests[@]}" 2>/dev/null || true
+}
+
+# Prints the 1-based, inclusive line ranges of $2 that an Edit or MultiEdit in the hook payload $1 wrote,
+# as "3-5,9-9", merged so the list stays short, and nothing for an edit with no text to find: a deletion,
+# text the file no longer holds, or a new_string the file holds more than once without replace_all, since
+# the file cannot say which copy that edit wrote. A range runs from a new_string's first non-blank
+# character to its last, so a leading "\n\n" that only ends the paragraph above does not pull that
+# paragraph in.
+written_line_ranges() {
+  jq -r --rawfile text "$2" '
+    def newlines: if . == "" then 0 else (split("\n") | length) - 1 end;
+    def spans($s; $all):
+      ($s | match("\\A\\s*").length) as $lead
+      | ($s | match("\\s*\\z").length) as $trail
+      | ($text | split($s)) as $parts
+      | select(($s | length) > $lead + $trail and ($all or ($parts | length) == 2))
+      | ($s | newlines) as $own
+      | ($s[:$lead] | newlines) as $skipped
+      | ($s[$lead:($s | length) - $trail] | newlines) as $span
+      | foreach $parts[:-1][] as $gap (-$own; . + $own + ($gap | newlines); . + $skipped + 1)
+      | [., . + $span];
+    [ (if .tool_name == "MultiEdit" then .tool_input.edits // []
+       elif .tool_name == "Edit" then [.tool_input]
+       else [] end)[]
+      | (.new_string // "") as $s
+      | select($s != "")
+      | spans($s; .replace_all // false) ]
+    | sort
+    | reduce .[] as [$lo, $hi] ([];
+        if length > 0 and $lo <= .[-1][1] + 1 then .[-1][1] |= ([., $hi] | max)
+        else . + [[$lo, $hi]] end)
+    | map("\(.[0])-\(.[1])")
+    | join(",")
+  ' <<<"$1"
 }
 
 case "$ext" in
@@ -237,13 +272,23 @@ case "$ext" in
     # Read the configured line width from the config the walk above selected,
     # falling back to the global one when that tree declares none.
     max_len=$md013_default
+    md060_style=""
     if command -v yq &>/dev/null; then
+      md_config=""
       if [[ -f .markdownlint-cli2.yaml ]]; then
-        max_len=$(yq ".config.MD013.line_length // $md013_default" .markdownlint-cli2.yaml)
+        md_config=.markdownlint-cli2.yaml
       elif [[ -f .markdownlint.yaml ]]; then
-        max_len=$(yq ".config.MD013.line_length // $md013_default" .markdownlint.yaml)
+        md_config=.markdownlint.yaml
       elif [[ -f "$global_config" ]]; then
-        max_len=$(yq ".config.MD013.line_length // $md013_default" "$global_config")
+        md_config=$global_config
+      fi
+      if [[ -n "$md_config" ]]; then
+        max_len=$(yq ".config.MD013.line_length // $md013_default" "$md_config")
+        # The table style is the one the lint step applies: the global config with the local one merged over it.
+        md060_base=$md_config
+        [[ -f "$global_config" ]] && md060_base=$global_config
+        md060_style=$(yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1) | .config.MD060.style // ""' \
+          "$md060_base" "$md_config")
       fi
     fi
 
@@ -255,15 +300,36 @@ case "$ext" in
       exit 0
     fi
 
-    if [[ -x "$md_wrap" ]]; then
-      python3 "$md_wrap" -i -w "$max_len" "$file" 2>/dev/null || true
+    # An Edit or MultiEdit wraps only the blocks it wrote into, so paragraphs it left alone keep the
+    # shape they have; a Write is all new text. No range to wrap means no md-wrap run: without
+    # --lines it would wrap the whole file.
+    wrap_args=(-i -w "$max_len")
+    wrap_file=1
+    case "$(jq -r '.tool_name // empty' <<<"$input" 2>/dev/null)" in
+      Edit | MultiEdit)
+        written=$(written_line_ranges "$input" "$file" 2>/dev/null) || written=""
+        if [[ -n "$written" ]]; then
+          wrap_args+=(--lines "$written")
+        else
+          wrap_file=0
+        fi
+        ;;
+    esac
+    if [[ -x "$md_wrap" ]] && ((wrap_file)); then
+      python3 "$md_wrap" "${wrap_args[@]}" "$file" 2>/dev/null || true
     fi
 
     # --- Step 2: align GFM tables (MD060 autofix; upstream gap tracked at
     # DavidAnson/markdownlint#1980). Script uses a `uv run --script` shebang so
     # PEP 723 inline metadata drives its own interpreter resolution. ---
-    if [[ -x "$md_align" ]] && command -v uv &>/dev/null; then
-      "$md_align" "$file" 2>/dev/null || true
+    # Under a compact or tight MD060 style the lint step re-compacts the cell rows but keeps the delimiter row's
+    # dashes, so aligning there leaves every table with a padded divider.
+    # MD060's default style, any, already accepts a table that is consistently compact or tight, so outside a repo
+    # that sets aligned the aligner leaves such tables as written.
+    align_style=any
+    [[ "$md060_style" == aligned ]] && align_style=aligned
+    if [[ "$md060_style" != compact && "$md060_style" != tight ]] && [[ -x "$md_align" ]] && command -v uv &>/dev/null; then
+      "$md_align" --style "$align_style" "$file" 2>/dev/null || true
     fi
 
     # --- Step 3: run markdownlint ---

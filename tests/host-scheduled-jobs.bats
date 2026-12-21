@@ -1,11 +1,11 @@
 #!/usr/bin/env bats
-# The Linux server's scheduled jobs: the vault agent-workspace sync and its health check, the GitHub stars sync, the
-# daily brew and uv tool upgrades, the automatic agent slot sweep, and the agent slot tab reconcile. They run as systemd
-# user timers shipped in shared stow packages, so every unit carries ConditionHost=bigdaddy: stow-deploy restarts every
-# timer a package ships on each Linux deploy, and `restart` starts a timer whether or not it was enabled.
-# scripts/host-jobs-enable.sh enables them on that host and retires the crontab lines they replace. The same script
-# enables the host's long-running user services: the Rex server that keeps the account's tabs up with no client
-# connected.
+# The Linux server's scheduled jobs: the GitHub stars sync, the daily brew and uv tool upgrades, the save of the
+# operator's own Rex tabs, the daily NVIDIA check, the daily watch for the 620-server NVIDIA driver, and the weekly and
+# post-release runs of the search presence monitor. They run as systemd user timers shipped in shared stow packages, so
+# every unit carries ConditionHost=bigdaddy and does nothing on any other host that deploys them. stow-deploy restarts
+# only the timers a host has enabled. scripts/host-jobs-enable.sh enables them on that host, all but the search presence
+# monitor's two, and retires the crontab lines they replace. The same script enables the host's long-running user
+# services: the Rex server that keeps the account's tabs up with no client connected.
 #
 # Run: bats tests/host-scheduled-jobs.bats
 
@@ -14,27 +14,27 @@ OBS_UNITS="$REPO_ROOT/stow/obsidian/dot-config/systemd/user"
 LOCAL_UNITS="$REPO_ROOT/stow/local/dot-config/systemd/user"
 ENABLE="$REPO_ROOT/scripts/host-jobs-enable.sh"
 REX_SERVER="$LOCAL_UNITS/rex-server.service"
-NUMBERS="$LOCAL_UNITS/rex-tab-numbers.service"
 
 HOST_JOBS=(
-  "$OBS_UNITS/vault-agent-sync"
-  "$OBS_UNITS/vault-agent-sync-check"
   "$LOCAL_UNITS/github-stars"
   "$LOCAL_UNITS/github-stars-clone"
   "$LOCAL_UNITS/brew-upgrade"
   "$LOCAL_UNITS/uv-tools-upgrade"
-  "$LOCAL_UNITS/agent-slot-sweep"
-  "$LOCAL_UNITS/agent-slot-reconcile"
   "$LOCAL_UNITS/skill-listing-refresh"
+  "$LOCAL_UNITS/rexurrect-save"
+  "$LOCAL_UNITS/nvidia-gpu-verify"
+  "$LOCAL_UNITS/nvidia-lts-watch"
+  "$LOCAL_UNITS/search-presence-weekly"
+  "$LOCAL_UNITS/search-presence-release"
 )
-RECONCILE="$LOCAL_UNITS/agent-slot-reconcile"
+SAVE="$LOCAL_UNITS/rexurrect-save"
 
 setup() {
   STUBS="$BATS_TEST_TMPDIR/stubs"
   mkdir -p "$STUBS"
   export SYSTEMCTL_LOG="$BATS_TEST_TMPDIR/systemctl.log"
   export CRON_FILE="$BATS_TEST_TMPDIR/crontab"
-  export STUB_OS=Linux STUB_HOST=bigdaddy
+  export STUB_UNAME=Linux STUB_HOST=bigdaddy
   export OP_SKILL="$STUBS/op-skill" OP_LOG="$BATS_TEST_TMPDIR/op.log"
   export STARS_ENV="$BATS_TEST_TMPDIR/home/.config/github-stars/env"
   mkdir -p "$OP_SKILL"
@@ -45,10 +45,8 @@ printf '%s\n' "$*" >>"$OP_LOG"
 printf 'stub-token'
 EOF
   chmod +x "$OP_SKILL/read_field.sh"
-  cat >"$STUBS/uname" <<'EOF'
-#!/bin/sh
-printf '%s\n' "$STUB_OS"
-EOF
+  load lib/platform
+  stub_uname "$STUBS"
   cat >"$STUBS/hostname" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$STUB_HOST"
@@ -128,19 +126,6 @@ EOF
   done
 }
 
-@test "vault sync mirrors the agent workspace from the vault's scripts hourly" {
-  grep -qx 'ExecStart=%h/obsidian-vault/scripts/sync-to-pool.sh' "$OBS_UNITS/vault-agent-sync.service"
-  grep -qx 'OnCalendar=\*-\*-\* \*:00:00' "$OBS_UNITS/vault-agent-sync.timer"
-}
-
-@test "vault sync check runs the repo's check at five past, appending to its log and alerting through the journal" {
-  grep -qx 'ExecStart=%h/dotfiles/scripts/vault-agent-sync-check.sh' "$OBS_UNITS/vault-agent-sync-check.service"
-  grep -qx 'StandardOutput=append:%h/.openclaw/logs/pool-sync-check.log' "$OBS_UNITS/vault-agent-sync-check.service"
-  grep -qx 'StandardError=journal' "$OBS_UNITS/vault-agent-sync-check.service"
-  grep -qx 'SyslogLevel=err' "$OBS_UNITS/vault-agent-sync-check.service"
-  grep -qx 'OnCalendar=\*-\*-\* \*:05:00' "$OBS_UNITS/vault-agent-sync-check.timer"
-}
-
 @test "stars sync runs hourly and the clone pass at quarter hours, both randomized" {
   grep -qx 'ExecStart=%h/.local/bin/github-stars -j 8' "$LOCAL_UNITS/github-stars.service"
   grep -qx 'ExecStart=%h/.local/bin/github-stars --clone-only -j 8' "$LOCAL_UNITS/github-stars-clone.service"
@@ -180,6 +165,40 @@ EOF
   done
 }
 
+@test "the NVIDIA check runs daily, is bounded, and may set its unit's status text for the failed-units notice" {
+  local unit="$LOCAL_UNITS/nvidia-gpu-verify"
+  [ "$(_unit_key "$unit.service" Service ExecStart)" = '%h/.local/bin/nvidia-gpu-verify' ]
+  [ "$(_unit_key "$unit.service" Service NotifyAccess)" = all ]
+  [ "$(_unit_key "$unit.service" Service TimeoutStartSec)" = 5min ]
+  [ "$(_unit_key "$unit.timer" Timer OnCalendar)" = daily ]
+}
+
+@test "the NVIDIA LTS watch runs daily and may set its unit's status text for the failed-units notice" {
+  local unit="$LOCAL_UNITS/nvidia-lts-watch"
+  [ "$(_unit_key "$unit.service" Service ExecStart)" = '%h/.local/bin/nvidia-lts-watch' ]
+  [ "$(_unit_key "$unit.service" Service NotifyAccess)" = all ]
+  [ "$(_unit_key "$unit.timer" Timer OnCalendar)" = daily ]
+}
+
+@test "the search presence monitor runs weekly and per release, and may set its unit's status text for the notice" {
+  local weekly="$LOCAL_UNITS/search-presence-weekly" release="$LOCAL_UNITS/search-presence-release"
+  local run_monitor='%h/.local/bin/search-presence-monitor' site='--site-repo %h/dev/agentnative-site'
+  [ "$(_unit_key "$weekly.service" Service ExecStart)" = "$run_monitor weekly $site" ]
+  [[ "$(_unit_key "$release.service" Service ExecStart)" == \
+    "$run_monitor release $site --repo brettdavies/agentnative-site --crawler-hints "@(on|off) ]]
+  [ "$(_unit_key "$weekly.service" Service NotifyAccess)" = all ]
+  [ "$(_unit_key "$release.service" Service NotifyAccess)" = all ]
+  # SyslogLevel=err covers stdout too, so a summary line left there would read as an error every release tick.
+  [ "$(_unit_key "$weekly.service" Service StandardOutput)" = null ]
+  [ "$(_unit_key "$release.service" Service StandardOutput)" = null ]
+  [ "$(_unit_key "$weekly.service" Service TimeoutStartSec)" = 3h ]
+  [ "$(_unit_key "$release.service" Service TimeoutStartSec)" = 2h ]
+  # 75 is a release run that found another run holding a lock; the next tick retries it.
+  [ "$(_unit_key "$release.service" Service SuccessExitStatus)" = 75 ]
+  [ "$(_unit_key "$weekly.timer" Timer OnCalendar)" = 'Mon *-*-* 09:30:00 UTC' ]
+  [ "$(_unit_key "$release.timer" Timer OnCalendar)" = '*:0/30' ]
+}
+
 # --- the Rex server -----------------------------------------------------------
 
 @test "the Rex server unit runs rex server run with no quit-when-empty, reporting ready to systemd, on its host" {
@@ -193,6 +212,53 @@ EOF
   [ "$(_unit_key "$REX_SERVER" Service Restart)" = always ]
   [ "$(_unit_key "$REX_SERVER" Service RestartSec)" = 10s ]
   [ "$(_unit_key "$REX_SERVER" Unit StartLimitIntervalSec)" = 0 ]
+}
+
+@test "the Rex server unit stops and survives an OOM kill as the Rex package's own user unit does" {
+  local pkg=/usr/lib/systemd/user/rex.service key
+  [ "$(_unit_key "$REX_SERVER" Service KillMode)" = mixed ]
+  [ "$(_unit_key "$REX_SERVER" Service OOMPolicy)" = continue ]
+  [ "$(_unit_key "$REX_SERVER" Service Delegate)" = yes ]
+  [ "$(_unit_key "$REX_SERVER" Service DelegateSubgroup)" = server ]
+  [ "$(_unit_key "$REX_SERVER" Service Environment)" = REX_CGROUP_DELEGATED=1 ]
+  [ -r "$pkg" ] || return 0
+  for key in KillMode OOMPolicy Delegate DelegateSubgroup; do
+    [ "$(_unit_key "$REX_SERVER" Service "$key")" = "$(_unit_key "$pkg" Service "$key")" ]
+  done
+  _unit_key "$pkg" Service Environment | grep -qx REX_CGROUP_DELEGATED=1
+}
+
+@test "a stop of the Rex server saves the operator's tabs first, unless the user manager answers that it is stopping" {
+  local line script home=$BATS_TEST_TMPDIR/home bin=$BATS_TEST_TMPDIR/bin saves=$BATS_TEST_TMPDIR/saves
+  line=$(_unit_key "$REX_SERVER" Service ExecStop)
+  [[ $line == "-/bin/sh -c '"*"'" ]]
+  script=${line#"-/bin/sh -c '"}
+  script=${script%"'"}
+  script=${script//'$$'/'$'}
+  script=${script//%h/$home}
+  script=${script//\/usr\/bin\/systemctl/$bin/systemctl}
+  script=${script//\/usr\/bin\/timeout/$bin/timeout}
+  mkdir -p "$home/.local/bin" "$bin"
+  mkdir -p "$home/dotfiles/scripts"
+  printf '#!/bin/sh\necho "save $*" >>"%s"\n' "$saves" >"$home/dotfiles/scripts/rexurrect-save.sh"
+  printf '#!/bin/sh\n[ "$*" = "--user is-system-running" ] && echo "$STUB_MANAGER_STATE"\n' >"$bin/systemctl"
+  printf '#!/bin/sh\n[ -z "$STUB_TIMED_OUT" ] || exit 124\nshift\nexec "$@"\n' >"$bin/timeout"
+  chmod 755 "$home/dotfiles/scripts/rexurrect-save.sh" "$bin/systemctl" "$bin/timeout"
+  STUB_MANAGER_STATE=degraded sh -c "$script"
+  [ "$(cat "$saves")" = "save " ]
+  : >"$saves"
+  STUB_MANAGER_STATE=stopping sh -c "$script"
+  [ ! -s "$saves" ]
+  STUB_MANAGER_STATE=stopping STUB_TIMED_OUT=1 sh -c "$script"
+  [ "$(cat "$saves")" = "save " ]
+}
+
+@test "the save service gives up on a save that outlasts the timer's interval" {
+  [ "$(_unit_key "$SAVE.service" Service TimeoutStartSec)" = 2min ]
+}
+
+@test "a timer save that would start while the Rex server stops waits for the stop to finish" {
+  [ "$(_unit_key "$SAVE.service" Unit After)" = rex-server.service ]
 }
 
 @test "the Rex server unit sets no sandboxing, which every program its tabs run would inherit" {
@@ -210,59 +276,27 @@ EOF
   [[ $output != *"rex-server.service:"* ]]
 }
 
-@test "the reconcile timer runs the helper's timer pass every minute, and catches up after downtime" {
-  [ "$(_unit_key "$RECONCILE.service" Service ExecStart)" = '%h/.local/bin/agent-slot-rex restore --by poll --output json' ]
-  [ "$(_unit_key "$RECONCILE.timer" Timer OnCalendar)" = 'minutely' ]
-  [ "$(_unit_key "$RECONCILE.timer" Timer AccuracySec)" = 1s ]
-  [ "$(_unit_key "$RECONCILE.timer" Timer Persistent)" = true ]
-}
-
-@test "the reconcile and sweep services set no sandboxing, which the slots their passes resume would inherit" {
-  local unit
-  for unit in "$RECONCILE.service" "$LOCAL_UNITS/agent-slot-sweep.service"; do
-    run grep -nE '^(PrivateTmp|ProtectHome|PrivateDevices|NoNewPrivileges)=' "$unit"
-    [ "$status" -eq 1 ] || { echo "$unit: $output"; return 1; }
-  done
-}
-
-@test "systemd accepts the reconcile units" {
-  command -v systemd-analyze >/dev/null 2>&1 || skip "systemd-analyze not installed"
-  # verify fails a unit whose ExecStart names a missing file, and the service runs the stowed helper.
-  [ -x "$HOME/.local/bin/agent-slot-rex" ] || skip "agent-slot-rex not deployed"
-  local runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-  [ -d "$runtime" ] || skip "no user runtime directory"
-  run env XDG_RUNTIME_DIR="$runtime" systemd-analyze --user verify "$RECONCILE.service" "$RECONCILE.timer"
-  [ "$status" -eq 0 ]
-  [[ $output != *"agent-slot-reconcile."* ]]
-}
-
-@test "the tab-number watcher runs with the Rex server, restarting every 5 s with no start limit" {
-  [ "$(_unit_key "$NUMBERS" Unit After)" = rex-server.service ]
-  [ "$(_unit_key "$NUMBERS" Unit BindsTo)" = rex-server.service ]
-  [ "$(_unit_key "$NUMBERS" Install WantedBy)" = rex-server.service ]
-  [ "$(_unit_key "$NUMBERS" Unit StartLimitIntervalSec)" = 0 ]
-  [ "$(_unit_key "$NUMBERS" Unit ConditionHost)" = bigdaddy ]
-  [ "$(_unit_key "$NUMBERS" Service Restart)" = always ]
-  [ "$(_unit_key "$NUMBERS" Service RestartSec)" = 5s ]
-  [ "$(_unit_key "$NUMBERS" Service ExecStart)" = '/usr/bin/rex --autostart=false do --all %h/.config/rex/tab-numbers.lua' ]
-  run grep -nE '^(PrivateTmp|ProtectHome|PrivateDevices|NoNewPrivileges)=' "$NUMBERS"
+@test "the save timer runs the gated rexurrect save every 2 minutes, with no sandboxing" {
+  [ "$(_unit_key "$SAVE.service" Service ExecStart)" = '%h/dotfiles/scripts/rexurrect-save.sh' ]
+  [ "$(_unit_key "$SAVE.timer" Timer OnCalendar)" = '*:0/2' ]
+  run grep -nE '^(PrivateTmp|ProtectHome|PrivateDevices|NoNewPrivileges)=' "$SAVE.service"
   [ "$status" -eq 1 ]
 }
 
-@test "systemd accepts the tab-number watcher unit" {
+@test "systemd accepts the save units" {
   command -v systemd-analyze >/dev/null 2>&1 || skip "systemd-analyze not installed"
-  [ -x /usr/bin/rex ] || skip "rex not installed"
+  [ -x "$HOME/dotfiles/scripts/rexurrect-save.sh" ] || skip "rexurrect-save.sh not in ~/dotfiles"
   local runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
   [ -d "$runtime" ] || skip "no user runtime directory"
-  run env XDG_RUNTIME_DIR="$runtime" systemd-analyze --user verify "$REX_SERVER" "$NUMBERS"
+  run env XDG_RUNTIME_DIR="$runtime" systemd-analyze --user verify "$SAVE.service" "$SAVE.timer"
   [ "$status" -eq 0 ]
-  [[ $output != *"rex-tab-numbers.service:"* ]]
+  [[ $output != *"rexurrect-save."* ]]
 }
 
 # --- enable script ------------------------------------------------------------
 
 @test "enable script does nothing off Linux" {
-  STUB_OS=Darwin _enable
+  STUB_UNAME=Darwin _enable
   [ "$status" -eq 0 ]
   [[ "$output" == *"Linux-only"* ]]
   [ ! -e "$SYSTEMCTL_LOG" ]
@@ -311,11 +345,12 @@ _mode() {
   grep -qx -- '--user enable --now github-stars.timer' "$SYSTEMCTL_LOG"
 }
 
-@test "enable script reloads systemd and enables every host-job timer on its host" {
+@test "enable script reloads systemd and enables every host-job timer but the search presence monitor's" {
   _enable
   [ "$status" -eq 0 ]
   grep -qx -- '--user daemon-reload' "$SYSTEMCTL_LOG"
   for job in "${HOST_JOBS[@]}"; do
+    [[ "$job" == */search-presence-* ]] && continue
     grep -qx -- "--user enable --now $(basename "$job").timer" "$SYSTEMCTL_LOG" || { cat "$SYSTEMCTL_LOG"; return 1; }
   done
 }
@@ -340,8 +375,7 @@ EOF
   _enable
   [ "$status" -eq 0 ]
   grep -qx -- '--user enable --now --no-block rex-server.service' "$SYSTEMCTL_LOG"
-  grep -qx -- '--user enable --now --no-block rex-tab-numbers.service' "$SYSTEMCTL_LOG"
-  grep -qE -- '^--user list-units .*rex-server\.service rex-tab-numbers\.service' "$SYSTEMCTL_LOG"
+  grep -qE -- '^--user list-units .*rex-server\.service' "$SYSTEMCTL_LOG"
 }
 
 @test "enable script retires exactly the crontab lines the timers replace" {

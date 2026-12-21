@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # The yazi pin bump: scripts/upgrade/yazi-pins.sh moves package.toml to the newest upstream revisions past the
-# seven-day gate, proves them, and lands them through a merged PR.
+# release cooldown, proves them, and lands them through a merged PR.
 #
 # Run: bats tests/yazi-pins.bats
 # run-tests: parallel
@@ -9,7 +9,7 @@ bats_require_minimum_version 1.5.0
 
 REPO_ROOT="$BATS_TEST_DIRNAME/.."
 BUMP="$REPO_ROOT/scripts/upgrade/yazi-pins.sh"
-# 2026-11-02T00:00:00Z: the seven-day cutoff is 2026-10-26T00:00:00Z.
+# 2026-11-02T00:00:00Z: under the 3-day cooldown setup exports, the cutoff is 2026-10-30T00:00:00Z.
 NOW=1793577600
 
 # ---------------------------------------------------------------------------
@@ -23,33 +23,38 @@ _pins() { # <rev for plugins> <rev for the flavor>: a package.toml in ya's layou
   printf '[[flavor.deps]]\nuse = "yazi-rs/flavors:catppuccin-mocha"\nrev = "%s"\nhash = "h-catppuccin-mocha-%s"\n' "$2" "$2"
 }
 
-setup() {
-  T=$BATS_TEST_TMPDIR
-  mkdir -p "$T/stub" "$T/bin" "$T/state" "$T/seed/stow/yazi/dot-config/yazi"
-  export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
+# The origin, the host checkout, the default stub answers and the stubs are built
+# once. Each test copies the first three; the checkout's origin URL is the only
+# absolute path they hold, once the origin's own remote and the checkout's reflogs
+# are gone. The stubs find the test's directory through T.
+setup_file() {
+  local F=$BATS_FILE_TMPDIR
+  local B=$F/bin Y=$F/template
+  mkdir -p "$B" "$Y/stub" "$Y/state" "$F/seed/stow/yazi/dot-config/yazi"
+  export GIT_CONFIG_GLOBAL="$F/gitconfig" GIT_CONFIG_NOSYSTEM=1
   git config --file "$GIT_CONFIG_GLOBAL" user.name fixture
   git config --file "$GIT_CONFIG_GLOBAL" user.email fixture@example.com
   git config --file "$GIT_CONFIG_GLOBAL" commit.gpgsign false
   git config --file "$GIT_CONFIG_GLOBAL" core.hooksPath /dev/null
-  cp "$REPO_ROOT/stow/yazi/dot-config/yazi/"* "$T/seed/stow/yazi/dot-config/yazi/"
-  _pins aaaaaaa bbbbbbb >"$T/seed/stow/yazi/dot-config/yazi/package.toml"
-  git init -q -b dev "$T/seed"
-  git -C "$T/seed" add -A
-  git -C "$T/seed" commit -q -m seed
-  git clone -q --bare "$T/seed" "$T/origin.git"
-  git clone -q -b dev "$T/origin.git" "$T/checkout"
+  cp "$REPO_ROOT/stow/yazi/dot-config/yazi/"* "$F/seed/stow/yazi/dot-config/yazi/"
+  _pins aaaaaaa bbbbbbb >"$F/seed/stow/yazi/dot-config/yazi/package.toml"
+  git init -q -b dev "$F/seed"
+  git -C "$F/seed" add -A
+  git -C "$F/seed" commit -q -m seed
+  git clone -q --bare "$F/seed" "$Y/origin.git"
+  git --git-dir="$Y/origin.git" remote remove origin
+  git clone -q -b dev "$Y/origin.git" "$Y/checkout"
+  # The clone's reflogs name the path it cloned from, which a copy must not hold.
+  rm -rf "$Y/checkout/.git/logs"
 
   # Upstream: plugins reached ccccccc before the cutoff and ddddddd after it; the flavor has stayed at bbbbbbb.
   printf '%s\n' "2026-11-01T00:00:00Z dddddddddddddddddddddddddddddddddddddddd" \
-    "2026-10-20T00:00:00Z cccccccccccccccccccccccccccccccccccccccc" >"$T/stub/activity-yazi-rs_plugins"
-  echo "2026-09-29T00:00:00Z bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" >"$T/stub/activity-yazi-rs_flavors"
-  echo "green @head" >"$T/stub/ci-states"
+    "2026-10-20T00:00:00Z cccccccccccccccccccccccccccccccccccccccc" >"$Y/stub/activity-yazi-rs_plugins"
+  echo "2026-09-29T00:00:00Z bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" >"$Y/stub/activity-yazi-rs_flavors"
+  echo "green @head" >"$Y/stub/ci-states"
 
-  cat >"$T/bin/gh" <<EOF
+  cat >"$B/gh" <<'EOF'
 #!/usr/bin/env bash
-T="$T"
-EOF
-  cat >>"$T/bin/gh" <<'EOF'
 printf '%s\n' "$*" >>"$T/gh.log"
 head_sha() { git --git-dir="$T/origin.git" for-each-ref --format='%(objectname)' 'refs/heads/fix/*' | head -n 1; }
 case $1 in
@@ -63,7 +68,14 @@ case $1 in
           if [ "$a" = "$b" ]; then s=identical; elif [ "$b" = main ]; then s=ahead; else s=behind; fi
         fi
         echo "$s" ;;
-      *"/commits?path="*) d=${2#*path=}; d=${d%%&*}; cat "$T/stub/newer-$d" 2>/dev/null || echo 0 ;;
+      *"/commits?path="*)
+        d=${2#*path=}; d=${d%%&*}
+        if [ -e "$T/stub/api-fails-$d" ]; then
+          printf '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/commits/commits#list-commits","status":"404"}'
+          echo "gh: Not Found (HTTP 404)" >&2
+          exit 1
+        fi
+        cat "$T/stub/newer-$d" 2>/dev/null || echo 0 ;;
       repos/*/commits/*) cat "$T/stub/merge-parent" 2>/dev/null || echo false ;;
       repos/*) echo main ;;
     esac ;;
@@ -87,11 +99,8 @@ case $1 in
     esac ;;
 esac
 EOF
-  cat >"$T/bin/ya" <<EOF
+  cat >"$B/ya" <<'EOF'
 #!/usr/bin/env bash
-T="$T"
-EOF
-  cat >>"$T/bin/ya" <<'EOF'
 printf '%s HOME=%s\n' "$*" "$HOME" >>"$T/ya.log"
 f=$HOME/.config/yazi/package.toml
 case $HOME in */yazi-pins.*) ;; *) exit 0 ;; esac
@@ -100,11 +109,8 @@ awk '/^use *=/ { u = $0; sub(/^use *= *"[^:]*:/, "", u); sub(/".*/, "", u) }
      /^hash *= *""/ { $0 = "hash = \"h-" u "-" r "\"" } { print }' "$f" >"$f.new"
 cat "$f.new" >"$f"
 EOF
-  cat >"$T/bin/check" <<EOF
+  cat >"$B/check" <<'EOF'
 #!/usr/bin/env bash
-T="$T"
-EOF
-  cat >>"$T/bin/check" <<'EOF'
 mkdir -p "$2"
 echo listing >"$2/listing.txt"
 echo tasks >"$2/tasks.txt"
@@ -115,14 +121,21 @@ for bad in $(cat "$T/stub/bad-revs" 2>/dev/null); do
 done
 echo ok
 EOF
-  printf '#!/bin/sh\nprintf "Yazi\\n    Version: 26.10.1 (Homebrew 2026-10-30)\\n"\n' >"$T/bin/yazi"
-  chmod +x "$T/bin/"*
-  export YAZI_PINS_STATE_DIR="$T/state" YAZI_PINS_CHECK_CMD="$T/bin/check" YAZI_PINS_POLL_S=0 YAZI_PINS_NOW=$NOW
+  printf '#!/bin/sh\nprintf "Yazi\\n    Version: 26.10.1 (Homebrew 2026-10-30)\\n"\n' >"$B/yazi"
+  chmod 555 "$B/"*
+}
+
+setup() {
+  export T=$BATS_TEST_TMPDIR
+  cp -R "$BATS_FILE_TMPDIR/template/." "$T/"
+  git -C "$T/checkout" remote set-url origin "$T/origin.git"
+  export YAZI_PINS_STATE_DIR="$T/state" YAZI_PINS_CHECK_CMD="$BATS_FILE_TMPDIR/bin/check" YAZI_PINS_POLL_S=0 YAZI_PINS_NOW=$NOW \
+    YAZI_PINS_COOLDOWN_DAYS=3
 }
 
 _bump() {
   BUMP_STATUS=0
-  PATH="$T/bin:$PATH" "$BUMP" --base dev --repo "$T/origin.git" --gh-repo fixture/dotfiles --checkout "$T/checkout" "$@" \
+  PATH="$BATS_FILE_TMPDIR/bin:$PATH" "$BUMP" --base dev --repo "$T/origin.git" --gh-repo fixture/dotfiles --checkout "$T/checkout" "$@" \
     >"$T/bump.out" 2>"$T/bump.err" || BUMP_STATUS=$?
   BUMP_ERR=$(cat "$T/bump.err")
   OUT=$(tail -n 1 "$T/bump.out")
@@ -170,6 +183,7 @@ _branch_pins() { # the package.toml on the pushed bump branch
   [ "$(cat "$T/checkout/stow/yazi/dot-config/yazi/package.toml")" = "$(_pins ccccccc bbbbbbb)" ]
   [ "$(grep -v "HOME=.*/yazi-pins\." "$T/ya.log")" = "pkg install --discard HOME=$HOME" ]
   grep -qF 'To install them at once: `git -C ~/dotfiles pull --ff-only && ya pkg install --discard`' "$T/pr-body"
+  grep -qF 'reached its default branch at least 3 days ago, by GitHub' "$T/pr-body"
   [ "$(cat "$T/state/yazi-pins-proven")" = 26.10.1 ]
   [ ! -e "$T/state/yazi-pins-pr" ]
 }
@@ -295,6 +309,36 @@ _branch_pins() { # the package.toml on the pushed bump branch
   [ "$(_field '[.outcome, .reason] | tostring')" = '["failed","check-failed"]' ]
   run grep -c 'pr create' "$T/gh.log"
   [ "$output" = 0 ]
+}
+
+@test "when no pins pass and the upstream lookup fails, the bump reports it and does not count it as a change" {
+  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
+  printf '%s\n' ccccccc aaaaaaa >"$T/stub/bad-revs"
+  touch "$T/stub/api-fails-git.yazi"
+  _bump
+  [ "$BUMP_STATUS" -eq 1 ]
+  [ "$(_field '[.outcome, .reason, .exit_code, .value, .next_step.action] | tostring')" = \
+    '["failed","upstream-unreachable",1,"yazi-rs/plugins","rerun"]' ]
+  msg=$(_field .message)
+  [[ "$msg" == *"check: failed-fetchers (pane $T/state/yazi-pins-check.txt)"* ]]
+  [[ "$msg" == *"git.yazi cannot be checked for changes since 2026-10-30T00:00:00Z"* ]]
+  [[ "$BUMP_ERR" == *"gh: Not Found (HTTP 404)"* ]]
+  [ ! -e "$T/state/yazi-pins-proven" ]
+  run grep -c 'pr create' "$T/gh.log"
+  [ "$output" = 0 ]
+}
+
+@test "the bump moves no pin when the shell that started it leaves the release cooldown unset" {
+  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
+  unset YAZI_PINS_COOLDOWN_DAYS
+  _bump
+  [ "$BUMP_STATUS" -eq 1 ]
+  [ "$(_field '[.outcome, .reason, .exit_code, .next_step.action] | tostring')" = \
+    '["failed","cooldown-unset",1,"rerun"]' ]
+  root=$(cd "$REPO_ROOT" && pwd)
+  [ "$(_field .next_step.command)" = "bash -c '. \"\$1\" && exec \"\$2\"' _ $root/config/shell/supply-chain.sh $root/scripts/upgrade/yazi-pins.sh" ]
+  [ ! -e "$T/gh.log" ]
+  [ ! -e "$T/state/yazi-pins-proven" ]
 }
 
 @test "an unknown argument is a usage error that names the flags" {

@@ -15,17 +15,18 @@ UNITS="$REPO_ROOT/stow/local/dot-config/systemd/user"
 AGENTS="$REPO_ROOT/stow/launchagent/Library/LaunchAgents"
 
 load lib/processes
+load lib/platform
 
 teardown() {
   stop_spawned
   assert_no_leaks
 }
 
-setup() {
-  STUBS="$BATS_TEST_TMPDIR/stubs"
+# The stubs every test starts with are written once and read-only. Each one reads its log and state paths from
+# variables that setup exports per test. A test adds or overrides a stub in its own $STUBS, which comes first on PATH.
+setup_file() {
+  local STUBS="$BATS_FILE_TMPDIR/stubs"
   mkdir -p "$STUBS"
-  export UV_LOG="$BATS_TEST_TMPDIR/uv.log" BREW_LOG="$BATS_TEST_TMPDIR/brew.log" SYSTEMCTL_LOG="$BATS_TEST_TMPDIR/systemctl.log"
-  export STUB_BREW_PREFIX="$BATS_TEST_TMPDIR/prefix"
   cat >"$STUBS/uv" <<'EOF'
 #!/bin/sh
 case "$*" in
@@ -44,10 +45,16 @@ esac
 EOF
   cat >"$STUBS/brew" <<'EOF'
 #!/bin/sh
-printf '%s|%s\n' "$*" "${HOMEBREW_NO_ANALYTICS-}" >>"$BREW_LOG"
+printf '%s|%s\n' "$*" "${HOMEBREW_NO_ANALYTICS-}${HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK:+|nodeps}" >>"$BREW_LOG"
 case "$*" in
   --version) echo "Homebrew 5.0.0" ;;
   --prefix) echo "$STUB_BREW_PREFIX" ;;
+  "outdated --formula --verbose") printf '%s' "${STUB_BREW_OUTDATED-}" ;;
+  "uses --installed --recursive "*) printf '%s' "${STUB_BREW_USES-}" ;;
+  "formula "*)
+    tap=${2%/*}
+    echo "$STUB_TAPS/${tap%%/*}/homebrew-${tap#*/}/Formula/${2##*/}.rb"
+    ;;
   "list --versions")
     if grep -q '^upgrade' "$BREW_LOG"; then
       case "${STUB_BREW_LIST_FAIL-}" in after | both) echo "Error: list failed" >&2; exit 1 ;; esac
@@ -86,7 +93,6 @@ EOF
   # The daily gate's connectivity probe always answers, so no test reaches the network.
   printf '#!/bin/sh\nexit 0\n' >"$STUBS/curl"
   # Records whether bu had finished (its cleanup step logged) when ya ran, and fails on STUB_YA_FAIL.
-  export YA_LOG="$BATS_TEST_TMPDIR/ya.log"
   cat >"$STUBS/ya" <<'EOF'
 #!/bin/sh
 after=no
@@ -96,11 +102,6 @@ echo "Deploying package \`git.yazi\`"
 [ -n "${STUB_YA_FAIL-}" ] && { echo "Error: failed to fetch yazi-rs/plugins" >&2; exit 1; }
 echo "Done!"
 EOF
-  # The pins are proven on the stub yazi's version, so a run bumps nothing unless a test changes the stamp; the bump
-  # stub logs that it ran, prints a line of progress, and prints STUB_PINS_OUT as its outcome.
-  export YAZI_PINS_STATE_DIR="$BATS_TEST_TMPDIR/state" PINS_LOG="$BATS_TEST_TMPDIR/pins.log"
-  mkdir -p "$YAZI_PINS_STATE_DIR"
-  echo 26.10.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
   printf '#!/bin/sh\nprintf "Yazi\\n    Version: 26.10.1 (Homebrew 2026-10-30)\\n"\n' >"$STUBS/yazi"
   cat >"$STUBS/yazi-pins" <<'EOF'
 #!/bin/sh
@@ -108,8 +109,34 @@ echo ran >>"$PINS_LOG"
 echo "yazi-pins: checking the candidates" >&2
 printf '%s\n' "${STUB_PINS_OUT-}"
 EOF
-  export YAZI_PINS_CMD="$STUBS/yazi-pins"
-  chmod +x "$STUBS"/*
+  chmod 555 "$STUBS"/*
+}
+
+setup() {
+  STUBS="$BATS_TEST_TMPDIR/stubs"
+  mkdir -p "$STUBS"
+  PATH="$BATS_FILE_TMPDIR/stubs:$PATH"
+  export UV_LOG="$BATS_TEST_TMPDIR/uv.log" BREW_LOG="$BATS_TEST_TMPDIR/brew.log" SYSTEMCTL_LOG="$BATS_TEST_TMPDIR/systemctl.log"
+  export STUB_BREW_PREFIX="$BATS_TEST_TMPDIR/prefix" STUB_TAPS="$BATS_TEST_TMPDIR/taps"
+  # What supply-chain.sh exports, for the runs that load shell-functions alone.
+  export BREW_TAP_COOLDOWN_DAYS=3
+  export YA_LOG="$BATS_TEST_TMPDIR/ya.log"
+  # The pins are proven on the stub yazi's version, so a run bumps nothing unless a test changes the stamp; the bump
+  # stub logs that it ran, prints a line of progress, and prints STUB_PINS_OUT as its outcome.
+  export YAZI_PINS_STATE_DIR="$BATS_TEST_TMPDIR/state" PINS_LOG="$BATS_TEST_TMPDIR/pins.log"
+  mkdir -p "$YAZI_PINS_STATE_DIR"
+  echo 26.10.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
+  export YAZI_PINS_CMD="$BATS_FILE_TMPDIR/stubs/yazi-pins"
+}
+
+# brew_job_on_linux [VAR=value...]: run the brew job as on Linux, where it bumps the yazi pins. It loads only
+# shell-functions, since the other helpers in config/shell ask uname too and take their Linux branch on any host.
+brew_job_on_linux() {
+  local linux="$BATS_TEST_TMPDIR/linux" helpers="$BATS_TEST_TMPDIR/bu-only"
+  stub_uname "$linux"
+  mkdir -p "$helpers"
+  ln -sf "$REPO_ROOT/config/shell/shell-functions" "$helpers/"
+  run env DOTFILES_SHELL_DIR="$helpers" STUB_UNAME=Linux "$@" PATH="$linux:$STUBS:$PATH" bash "$BREW_JOB"
 }
 
 # Every line is one JSON object carrying the fields an agent filters on, and the last is the run's run.end.
@@ -148,11 +175,11 @@ _assert_run_log() {
 }
 
 @test "bu upgrades greedily, and --no-greedy leaves self-updating casks alone" {
-  run env PATH="$STUBS:$PATH" bash -c '. "$1"; bu' _ "$REPO_ROOT/config/shell/shell-functions"
+  run env -u BREW_TAP_COOLDOWN_DAYS PATH="$STUBS:$PATH" bash -c '. "$1"; bu' _ "$REPO_ROOT/config/shell/shell-functions"
   [ "$status" -eq 0 ]
   [ "$(cut -d'|' -f1 "$BREW_LOG")" = "$(printf 'update\nupgrade --greedy -y\ncleanup')" ]
   : >"$BREW_LOG"
-  run env PATH="$STUBS:$PATH" bash -c '. "$1"; bu --no-greedy' _ "$REPO_ROOT/config/shell/shell-functions"
+  run env -u BREW_TAP_COOLDOWN_DAYS PATH="$STUBS:$PATH" bash -c '. "$1"; bu --no-greedy' _ "$REPO_ROOT/config/shell/shell-functions"
   [ "$status" -eq 0 ]
   [ "$(cut -d'|' -f1 "$BREW_LOG")" = "$(printf 'update\nupgrade -y\ncleanup')" ]
 }
@@ -173,6 +200,69 @@ _assert_run_log() {
     "$(cut -d'|' -f1 "$BATS_TEST_TMPDIR/bu.log")" ]
   run grep -v '|1$' "$BREW_LOG"
   [ "$status" -eq 1 ]
+}
+
+# The window comes from supply-chain.sh, so the third-party tap's formula files last changed on this machine six hours
+# inside it and six hours past it, a margin wider than a DST shift in `touch -t`'s local time. needs-young is past the
+# window but depends on young. The first-party tap, homebrew/core, and a formula pinned by hand take no age check.
+@test "brew job holds a tap formula received inside the cooldown and what depends on it, and upgrades the rest" {
+  local days tap="$STUB_TAPS/acme/homebrew-tools" now f t stamp
+  days=$(env -u BREW_TAP_COOLDOWN_DAYS bash -c '. "$1"; printf %s "$BREW_TAP_COOLDOWN_DAYS"' _ \
+    "$REPO_ROOT/config/shell/supply-chain.sh")
+  [ -n "$days" ]
+  now=$(date +%s)
+  mkdir -p "$tap/Formula"
+  for f in old:$((now - days * 86400 - 21600)) young:$((now - days * 86400 + 21600)) \
+    needs-young:$((now - days * 86400 - 21600)); do
+    t=${f#*:}
+    stamp=$(date -r "$t" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$t" +%Y%m%d%H%M.%S)
+    : >"$tap/Formula/${f%%:*}.rb"
+    touch -t "$stamp" "$tap/Formula/${f%%:*}.rb"
+  done
+  export STUB_BREW_OUTDATED='acme/tools/young (1.0) < 1.1
+acme/tools/old (1.0) < 1.1
+acme/tools/needs-young (1.0) < 1.1
+brettdavies/tap/mine (1.0) < 1.1
+uv (0.11.19) < 0.11.20
+pinned-by-hand (1.0) < 2.0 [pinned at 1.0]
+' STUB_BREW_USES='acme/tools/needs-young
+not-outdated
+'
+  run env -u DOTFILES_SHELL_DIR -u BREW_TAP_COOLDOWN_DAYS PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  [ "$status" -eq 0 ]
+  _assert_run_log brew-upgrade
+  [ "$(cut -d'|' -f1 "$BREW_LOG" | grep -v -e '^list ' -e '^--version' -e '^--prefix')" = "$(printf '%s\n' update \
+    'outdated --formula --verbose' 'formula acme/tools/young' 'formula acme/tools/old' 'formula acme/tools/needs-young' \
+    'uses --installed --recursive acme/tools/young' 'upgrade -y --formula acme/tools/old brettdavies/tap/mine uv' \
+    'upgrade -y --cask' cleanup)" ]
+  grep -qFx 'upgrade -y --formula acme/tools/old brettdavies/tap/mine uv|1|nodeps' "$BREW_LOG"
+  printf '%s\n' "$output" | jaq -c --arg d "$days" 'select(.event == "output" and .level == "info"
+    and (.line | startswith("Holding acme/tools/young: its tap'"'"'s change reached this machine "))
+    and (.line | contains(", inside the \($d)-day release cooldown; it upgrades in ")))' | grep -q .
+  printf '%s\n' "$output" | jaq -c 'select(.event == "output" and .level == "info"
+    and .line == "Holding acme/tools/needs-young: it depends on a formula held back in this run")' | grep -q .
+  [ "$(printf '%s\n' "$output" | head -n 1 | jaq -r '.settings.BREW_TAP_COOLDOWN_DAYS')" = "$days" ]
+  [ "$(printf '%s' "$END" | jaq -c '[.outcome, .reason]')" = '["success","ok"]' ]
+  # Plain `brew upgrade` keeps going past one failing item, so a failed formula upgrade still lets casks upgrade.
+  : >"$BREW_LOG"
+  run env STUB_BREW_FAIL=upgrade PATH="$STUBS:$PATH" bash -c '. "$1"; bu --no-greedy' _ \
+    "$REPO_ROOT/config/shell/shell-functions"
+  [ "$status" -eq 1 ]
+  [ "$(cut -d'|' -f1 "$BREW_LOG" | grep -c '^upgrade ')" -eq 2 ]
+  run grep -q '^cleanup' "$BREW_LOG"
+  [ "$status" -ne 0 ]
+}
+
+@test "brew job upgrades nothing when the shell helpers leave the tap cooldown unset" {
+  mkdir -p "$BATS_TEST_TMPDIR/bu-only"
+  ln -s "$REPO_ROOT/config/shell/shell-functions" "$BATS_TEST_TMPDIR/bu-only/"
+  run env -u BREW_TAP_COOLDOWN_DAYS DOTFILES_SHELL_DIR="$BATS_TEST_TMPDIR/bu-only" PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  [ "$status" -eq 1 ]
+  _assert_run_log brew-upgrade
+  [ "$(printf '%s' "$END" | jaq -c '[.outcome, .exit_code, .reason, .next_step.action]')" = \
+    '["failure",1,"cooldown-unset","inspect-config"]' ]
+  run grep -E '^(update|upgrade)' "$BREW_LOG"
+  [ "$status" -ne 0 ]
 }
 
 @test "whatever a shell helper prints while loading goes to stderr, keeping the run log JSON" {
@@ -255,7 +345,7 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
 
 @test "a Linux run whose yazi differs from the version the pins were proven on runs the bump and records its outcome" {
   echo 26.9.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
-  run env -u DOTFILES_SHELL_DIR STUB_PINS_OUT="$PINS_BUMPED" PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  brew_job_on_linux STUB_PINS_OUT="$PINS_BUMPED"
   [ "$status" -eq 0 ]
   _assert_run_log brew-upgrade
   [ "$(cat "$PINS_LOG")" = ran ]
@@ -267,12 +357,12 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
 
 @test "a missing stamp runs the bump, and a matching one skips it" {
   rm -f "$YAZI_PINS_STATE_DIR/yazi-pins-proven"
-  run env -u DOTFILES_SHELL_DIR STUB_PINS_OUT="$PINS_BUMPED" PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  brew_job_on_linux STUB_PINS_OUT="$PINS_BUMPED"
   [ "$status" -eq 0 ]
   [ "$(cat "$PINS_LOG")" = ran ]
   : >"$PINS_LOG"
   echo 26.10.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
-  run env -u DOTFILES_SHELL_DIR STUB_PINS_OUT="$PINS_BUMPED" PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  brew_job_on_linux STUB_PINS_OUT="$PINS_BUMPED"
   [ "$status" -eq 0 ]
   _assert_run_log brew-upgrade
   [ ! -s "$PINS_LOG" ]
@@ -281,7 +371,7 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
 
 @test "a bump that waits is one warning naming its outcome, and the run still succeeds" {
   echo 26.9.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
-  run env -u DOTFILES_SHELL_DIR STUB_PINS_OUT="$PINS_WAITING" PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  brew_job_on_linux STUB_PINS_OUT="$PINS_WAITING"
   [ "$status" -eq 0 ]
   _assert_run_log brew-upgrade
   printf '%s\n' "$output" | jaq -c --arg l "Warning: the yazi pin bump ended waiting (cooldown); run.end yazi_pins holds the next step" \
@@ -291,7 +381,7 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
 
 @test "a bump that prints no outcome object is recorded as failed with reason bad-output" {
   echo 26.9.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
-  run env -u DOTFILES_SHELL_DIR STUB_PINS_OUT="not json" PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  brew_job_on_linux STUB_PINS_OUT="not json"
   [ "$status" -eq 0 ]
   _assert_run_log brew-upgrade
   [ "$(printf '%s' "$END" | jaq -c '[.yazi_pins.outcome, .yazi_pins.reason, .yazi_pins.next_step.action]')" = \
@@ -303,7 +393,7 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
   echo 26.9.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
   printf '#!/bin/sh\ncase "$*" in *yazi-pins-log*) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v mktemp)" >"$STUBS/mktemp"
   chmod +x "$STUBS/mktemp"
-  run env -u DOTFILES_SHELL_DIR PATH="$STUBS:$PATH" bash "$BREW_JOB"
+  brew_job_on_linux
   [ "$status" -ne 0 ]
   _assert_run_log brew-upgrade
   [ "$(printf '%s' "$END" | jaq -c '[.reason, .yazi_pins.outcome, .yazi_pins.reason, .yazi_pins.yazi_version]')" = \
@@ -313,11 +403,10 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
 @test "on macOS the brew job never runs the bump" {
   darwin="$BATS_TEST_TMPDIR/darwin"
   mkdir -p "$darwin" "$BATS_TEST_TMPDIR/bu-only"
-  printf '#!/bin/sh\n[ "$1" = -s ] && echo Darwin || exec %s "$@"\n' "$(command -v uname)" >"$darwin/uname"
-  chmod +x "$darwin/uname"
+  stub_uname "$darwin"
   ln -s "$REPO_ROOT/config/shell/shell-functions" "$BATS_TEST_TMPDIR/bu-only/"
   echo 26.9.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
-  run env DOTFILES_SHELL_DIR="$BATS_TEST_TMPDIR/bu-only" STUB_PINS_OUT="$PINS_BUMPED" PATH="$darwin:$STUBS:$PATH" bash "$BREW_JOB"
+  run env DOTFILES_SHELL_DIR="$BATS_TEST_TMPDIR/bu-only" STUB_PINS_OUT="$PINS_BUMPED" STUB_UNAME=Darwin PATH="$darwin:$STUBS:$PATH" bash "$BREW_JOB"
   [ "$status" -eq 0 ]
   _assert_run_log brew-upgrade
   [ ! -e "$PINS_LOG" ]
@@ -328,10 +417,9 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
   darwin="$BATS_TEST_TMPDIR/darwin"
   mkdir -p "$darwin" "$BATS_TEST_TMPDIR/bu-only"
-  printf '#!/bin/sh\n[ "$1" = -s ] && echo Darwin || exec %s "$@"\n' "$(command -v uname)" >"$darwin/uname"
-  chmod +x "$darwin/uname"
+  stub_uname "$darwin"
   ln -s "$REPO_ROOT/config/shell/shell-functions" "$BATS_TEST_TMPDIR/bu-only/"
-  run env DOTFILES_SHELL_DIR="$BATS_TEST_TMPDIR/bu-only" PATH="$darwin:$STUBS:$PATH" bash "$BREW_JOB"
+  run env DOTFILES_SHELL_DIR="$BATS_TEST_TMPDIR/bu-only" STUB_UNAME=Darwin PATH="$darwin:$STUBS:$PATH" bash "$BREW_JOB"
   [ "$status" -eq 0 ]
   _assert_run_log brew-upgrade
   [ "$(printf '%s\n' "$output" | head -n 1 | jaq -r .os)" = Darwin ]
@@ -360,15 +448,29 @@ PINS_WAITING='{"outcome":"waiting","reason":"cooldown","exit_code":75,"message":
     '["failure","script-error",null,"rerun"]' ]
 }
 
+@test "a run through the agent's chain says launchd, though macOS resets XPC_SERVICE_NAME to 0 in the job's children" {
+  command -v jaq >/dev/null 2>&1 || skip "jaq not available"
+  logs=$BATS_TEST_TMPDIR/Logs
+  mkdir -p "$logs"
+  # launchd names the job only in the job's own process, which the wrapper and the gate exec into; the job script is the
+  # gate's child and starts with 0. Only a real launchd makes that reset, so the inner env stands in for it.
+  run env -u DOTFILES_SHELL_DIR -u INVOCATION_ID XPC_SERVICE_NAME=com.user.uv-tools-upgrade PATH="$STUBS:$PATH" \
+    LAUNCHD_LOG_DIR="$logs" UPGRADE_STATE_DIR="$BATS_TEST_TMPDIR/state" \
+    "$REPO_ROOT/scripts/launchd-run.sh" uv-tools-upgrade.jsonl \
+    "$REPO_ROOT/scripts/upgrade/daily-gate.sh" uv-tools-upgrade env XPC_SERVICE_NAME=0 bash "$UV_JOB"
+  [ "$status" -eq 0 ]
+  [ "$(head -n 1 "$logs/uv-tools-upgrade.jsonl" | jaq -r .trigger)" = launchd ]
+}
+
 @test "run.start names what started the run" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
   run env -u DOTFILES_SHELL_DIR INVOCATION_ID=0123abcd PATH="$STUBS:$PATH" bash "$UV_JOB"
   [ "$(printf '%s\n' "$output" | head -n 1 | jaq -c '[.trigger, .run_id]')" = '["systemd","0123abcd"]' ]
-  run env -u DOTFILES_SHELL_DIR -u INVOCATION_ID XPC_SERVICE_NAME=com.user.uv-tools-upgrade PATH="$STUBS:$PATH" \
+  run env -u DOTFILES_SHELL_DIR -u INVOCATION_ID LAUNCHD_JOB_LABEL=com.user.uv-tools-upgrade PATH="$STUBS:$PATH" \
     bash "$UV_JOB"
   [ "$(printf '%s\n' "$output" | head -n 1 | jaq -r .trigger)" = launchd ]
-  run env -u DOTFILES_SHELL_DIR -u INVOCATION_ID XPC_SERVICE_NAME=application.com.mitchellh.ghostty.1 \
-    PATH="$STUBS:$PATH" bash "$UV_JOB"
+  run env -u DOTFILES_SHELL_DIR -u INVOCATION_ID LAUNCHD_JOB_LABEL=com.user.brew-upgrade PATH="$STUBS:$PATH" \
+    bash "$UV_JOB"
   [ "$(printf '%s\n' "$output" | head -n 1 | jaq -r .trigger)" = manual ]
 }
 
@@ -680,14 +782,14 @@ _assert_systemd_stop_ends_log() { # <script>
   log=$BATS_TEST_TMPDIR/journal.jsonl
   linux="$BATS_TEST_TMPDIR/linux"
   mkdir -p "$linux"
-  printf '#!/bin/sh\n[ "$1" = -s ] && echo Linux || exec %s "$@"\n' "$(command -v uname)" >"$linux/uname"
+  stub_uname "$linux"
   printf '#!/bin/sh\necho "==> upgraded"\n' >"$STUBS/stalled-tool"
   printf '#!/bin/sh\nshift\nexec "$@"\n' >"$STUBS/timeout"
   printf '#!/bin/sh\necho "yazi-pins: checking" >&2\n: >"$BUMP_STARTED"\nexec sleep 30\n' >"$STUBS/stalled-bump"
-  chmod +x "$STUBS"/* "$linux/uname"
+  chmod +x "$STUBS"/*
   echo 26.9.1 >"$YAZI_PINS_STATE_DIR/yazi-pins-proven"
 
-  spawn env PATH="$linux:$STUBS:$PATH" "$BREW_JOB" >"$log" 2>/dev/null 3>&-
+  spawn env STUB_UNAME=Linux PATH="$linux:$STUBS:$PATH" "$BREW_JOB" >"$log" 2>/dev/null 3>&-
   job=$!
   deadline=$((SECONDS + 30))
   until [ -e "$BUMP_STARTED" ] || ((SECONDS > deadline)); do sleep 0.1; done
