@@ -41,6 +41,10 @@ _osc7_report_directory() {
 # only by interactive bash and zsh, both of which accept the name.
 ollama-update() { curl -fsSL https://ollama.com/install.sh | sudo sh; }
 
+# cdc: continue the most recent Claude Code session in this directory with
+# permission prompts off. Extra arguments go to claude.
+cdc() { claude --dangerously-skip-permissions --continue "$@"; }
+
 # bu: bring Homebrew fully current — refresh the formula index, upgrade every
 # formula and cask, then reclaim the disk the superseded versions held.
 #

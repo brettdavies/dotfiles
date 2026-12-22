@@ -83,12 +83,24 @@ CONFIG_DIR="$BATS_TEST_DIRNAME/../config/shell"
 # silently dropped in an edit, still leaves the file syntactically valid.
 @test "sourcing shell-functions defines every interactive helper" {
   run bash -c '. "$1" || exit 1
-    for fn in y _osc7_report_directory ollama-update bu; do
+    for fn in y _osc7_report_directory ollama-update bu cdc; do
       typeset -f "$fn" >/dev/null || { echo "not defined: $fn"; exit 1; }
     done
     echo OK' _ "$CONFIG_DIR/shell-functions"
   [ "$status" -eq 0 ]
   [ "$output" = "OK" ]
+}
+
+# claude is stubbed as a function, not a file on PATH: startup files and
+# BASH_ENV move ~/.local/bin to the front of PATH, which would run the real one.
+@test "cdc continues the last claude session with permission prompts off, in bash and zsh" {
+  local script='claude() { printf "%s|" "$@"; }; . "$1"; cdc --model opus "two words"'
+  run env -u BASH_ENV bash -c "$script" _ "$CONFIG_DIR/shell-functions"
+  [ "$status" -eq 0 ]
+  [ "$output" = "--dangerously-skip-permissions|--continue|--model|opus|two words|" ]
+  run zsh -f -c "$script" _ "$CONFIG_DIR/shell-functions"
+  [ "$status" -eq 0 ]
+  [ "$output" = "--dangerously-skip-permissions|--continue|--model|opus|two words|" ]
 }
 
 # Regression: macOS path_helper (run by /etc/zprofile) rebuilds PATH with the
