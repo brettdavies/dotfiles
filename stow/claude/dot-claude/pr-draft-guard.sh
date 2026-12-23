@@ -72,6 +72,13 @@ case "$CMD" in *create* | *new* | *submit*) ;; *) exit 0 ;; esac
 # (value with quotes removed), R redirection with its target, P pipe, L list
 # operator, O group or substitution opener, C closer. A word glued to a `$(` or
 # a backtick gets \001 in its value, since its expansion is unknown here.
+#
+# The One True AWK measures the whole string a substr is given, so reading a
+# long command a character at a time through substr(s, i, 1) costs the square of
+# its length there. win_at(p, k) is substr(s, p, k) read through a 256-byte
+# window inside a 16 KB window of s, win_find(p, ch) is index(substr(s, p), ch)
+# read the same way, and dup_len(p) is the length of the match of
+# /^([0-9]+-?|-)/ at p.
 # shellcheck disable=SC2016  # awk program; $0 and friends are awk's
 TOKENIZE='
 function emit(k, st, en, v) { gsub(/[\t\n]/, " ", v); printf "%s\t%d\t%d\t%s\n", k, st - 1, en - 1, v }
@@ -81,10 +88,40 @@ function flush() {
   have = 0; val = ""
 }
 function op(k, st, en, v) { flush(); if (rpend) { emit("R", rstart, ropend, ""); rpend = 0 } emit(k, st, en, v) }
+function win_at(p, k,   b, t) {
+  if (p < 1 || k < 0) return substr(s, p, k)
+  if (p >= w_ib && p + k <= w_ie) return substr(w_in, p - w_ib + 1, k)
+  if (k > 128) {
+    if (p >= w_ob && p + k <= w_oe) return substr(w_out, p - w_ob + 1, k)
+    return substr(s, p, k)
+  }
+  b = p < w_ib ? p + k - 224 : p - 32
+  if (b < 1) b = 1
+  if (b < w_ob || b + 256 > w_oe) {
+    t = p < w_ob ? b - 12288 : b - 2048
+    if (t < 1) t = 1
+    w_ob = t; w_out = substr(s, t, 16384)
+    w_oe = length(w_out) < 16384 ? 2147483647 : t + 16384
+  }
+  w_in = substr(w_out, b - w_ob + 1, 256); w_ib = b
+  w_ie = length(w_in) < 256 ? 2147483647 : b + 256
+  return substr(w_in, p - b + 1, k)
+}
+function win_find(p, ch,   w, r) {
+  for (w = 64; ; w *= 2) {
+    if ((r = index(win_at(p, w), ch))) return r
+    if (p + w > n) return 0
+  }
+}
+function dup_len(p,   k) {
+  for (k = p; win_at(k, 1) ~ /[0-9]/; k++);
+  if (win_at(k, 1) == "-") k++
+  return k - p
+}
 function heredoc_bodies(   k, e, line) {
   for (k = 1; k <= nhd; k++)
     while (i < n) {
-      e = index(substr(s, i + 1), "\n"); line = e ? substr(s, i + 1, e - 1) : substr(s, i + 1)
+      e = win_find(i + 1, "\n"); line = e ? win_at(i + 1, e - 1) : win_at(i + 1, n - i)
       i += e ? e : length(line); sub(/^[ \t]+/, "", line)
       if (line == hd[k] || !e) break
     }
@@ -94,15 +131,15 @@ function heredoc_bodies(   k, e, line) {
 END {
   n = length(s)
   for (i = 1; i <= n; i++) {
-    c = substr(s, i, 1); nx = substr(s, i + 1, 1)
-    if (c == "\047") { word(); j = index(substr(s, i + 1), "\047"); if (!j) j = n - i + 1; val = val substr(s, i + 1, j - 1); i += j; continue }
+    c = win_at(i, 1); nx = win_at(i + 1, 1)
+    if (c == "\047") { word(); j = win_find(i + 1, "\047"); if (!j) j = n - i + 1; val = val win_at(i + 1, j - 1); i += j; continue }
     if (c == "\"") {
       word()
-      for (i++; i <= n; i++) { c = substr(s, i, 1); if (c == "\\" && i < n) { i++; val = val substr(s, i, 1); continue } if (c == "\"") break; val = val c }
+      for (i++; i <= n; i++) { c = win_at(i, 1); if (c == "\\" && i < n) { i++; val = val win_at(i, 1); continue } if (c == "\"") break; val = val c }
       continue
     }
-    if (c == "\\") { if (nx == "\n") { i++; continue } word(); if (i < n) { i++; val = val substr(s, i, 1) } continue }
-    if (c == "#" && !have) { while (i < n && substr(s, i + 1, 1) != "\n") i++; continue }
+    if (c == "\\") { if (nx == "\n") { i++; continue } word(); if (i < n) { i++; val = val win_at(i, 1) } continue }
+    if (c == "#" && !have) { while (i < n && win_at(i + 1, 1) != "\n") i++; continue }
     if (c == " " || c == "\t") { flush(); continue }
     if (c == "\n") { op("L", i, i + 1, "\n"); heredoc_bodies(); continue }
     if (c == ";") { op("L", i, i + 1, ";"); continue }
@@ -112,32 +149,32 @@ END {
       continue
     }
     if (c == "&" && nx == "&") { op("L", i, i + 2, "&&"); i++; continue }
-    if (c == "&" && nx == ">") { flush(); rstart = i; i++; if (substr(s, i + 1, 1) == ">") i++; rpend = 1; ropend = i + 1; continue }
+    if (c == "&" && nx == ">") { flush(); rstart = i; i++; if (win_at(i + 1, 1) == ">") i++; rpend = 1; ropend = i + 1; continue }
     if (c == "&") { op("L", i, i + 1, "&"); continue }
-    if (c == "$" && nx == "{") { word(); j = index(substr(s, i), "}"); if (!j) j = n - i + 1; val = val substr(s, i, j); i += j - 1; continue }
-    if (c == "$" && nx == "(" && substr(s, i + 2, 1) == "(") {
+    if (c == "$" && nx == "{") { word(); j = win_find(i, "}"); if (!j) j = n - i + 1; val = val win_at(i, j); i += j - 1; continue }
+    if (c == "$" && nx == "(" && win_at(i + 2, 1) == "(") {
       word(); val = val "\001"
-      for (d = 0; i <= n; i++) { c = substr(s, i, 1); if (c == "(") d++; if (c == ")" && --d == 0) break }
+      for (d = 0; i <= n; i++) { c = win_at(i, 1); if (c == "(") d++; if (c == ")" && --d == 0) break }
       continue
     }
     if (c == "$" && nx == "(") { if (have) val = val "\001"; op("O", i, i + 2, "$("); i++; continue }
-    if (c == "`") { word(); val = val "\001"; j = index(substr(s, i + 1), "`"); i += j ? j : n - i; continue }
+    if (c == "`") { word(); val = val "\001"; j = win_find(i + 1, "`"); i += j ? j : n - i; continue }
     if (c == "(") { op("O", i, i + 1, "("); continue }
     if (c == ")") { op("C", i, i + 1, ")"); continue }
     if ((c == "<" || c == ">") && nx == "(") { op("O", i, i + 2, "("); i++; continue }
     if (c == "<" || c == ">") {
       if (have && val ~ /^[0-9]+$/) { rstart = wstart; have = 0; val = "" } else { flush(); rstart = i }
-      if (c == "<" && nx == "<" && substr(s, i + 2, 1) != "<") {
-        for (i += 2; substr(s, i, 1) ~ /[- \t]/; i++);
-        q = substr(s, i, 1); if (q == "\047" || q == "\"") i++; else q = ""
-        for (d = ""; i <= n && (c = substr(s, i, 1)) !~ (q != "" ? q : "[ \t\n;&|<>()]"); i++) d = d c
+      if (c == "<" && nx == "<" && win_at(i + 2, 1) != "<") {
+        for (i += 2; win_at(i, 1) ~ /[- \t]/; i++);
+        q = win_at(i, 1); if (q == "\047" || q == "\"") i++; else q = ""
+        for (d = ""; i <= n && (c = win_at(i, 1)) !~ (q != "" ? q : "[ \t\n;&|<>()]"); i++) d = d c
         hd[++nhd] = d; if (q == "") i--
         emit("R", rstart, i + 1, ""); continue
       }
-      while (substr(s, i + 1, 1) ~ /[<>|]/) i++
-      if (substr(s, i + 1, 1) == "&") {
+      while (win_at(i + 1, 1) ~ /[<>|]/) i++
+      if (win_at(i + 1, 1) == "&") {
         i++
-        if (match(substr(s, i + 1), /^([0-9]+-?|-)/)) { i += RLENGTH; emit("R", rstart, i + 1, ""); continue }
+        if ((j = dup_len(i + 1))) { i += j; emit("R", rstart, i + 1, ""); continue }
       }
       rpend = 1; ropend = i + 1; continue
     }
