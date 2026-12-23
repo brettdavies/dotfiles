@@ -4,7 +4,8 @@
 # merge` for their base, and refuses every `gh api` call that merges a PR or a
 # branch, since an API call has no base to read, and a gh alias that may stand for
 # a merge. All other gh commands (including a merge into a branch other than main
-# or master) pass through.
+# or master) pass through. One exception: `pr merge` of a PR that GitHub places in
+# MAIN_MERGE_REPO, never with --admin or --auto, passes whatever its base.
 
 self="${BASH_SOURCE[0]}"
 
@@ -304,11 +305,13 @@ is_pr_merge() {
 
 # Reads MERGE_ARGS against `gh pr merge`'s own flags, so a flag's value is never
 # taken for the pull request. Sets MERGE_SELECTOR and MERGE_REPO to what the lookup
-# must carry to resolve the PR the merge will resolve, and MERGE_HELP. A token it
-# cannot place, a flag from a later gh or a second PR, lands in MERGE_UNREADABLE.
+# must carry to resolve the PR the merge will resolve, MERGE_HELP, and MERGE_ADMIN
+# and MERGE_AUTO for the two flags that skip or defer a repository's merge
+# requirements. A token it cannot place, a flag from a later gh or a second PR, lands
+# in MERGE_UNREADABLE.
 read_merge_args() {
   local arg cluster flag value
-  MERGE_SELECTOR=() MERGE_REPO=() MERGE_HELP=false MERGE_UNREADABLE=''
+  MERGE_SELECTOR=() MERGE_REPO=() MERGE_HELP=false MERGE_ADMIN=false MERGE_AUTO=false MERGE_UNREADABLE=''
   set -- "${MERGE_ARGS[@]}"
   while (($#)); do
     arg=$1
@@ -319,7 +322,9 @@ read_merge_args() {
         break
         ;;
       --help) MERGE_HELP=true ;;
-      --admin | --auto | --delete-branch | --disable-auto | --merge | --rebase | --squash) ;;
+      --admin) MERGE_ADMIN=true ;;
+      --auto) MERGE_AUTO=true ;;
+      --delete-branch | --disable-auto | --merge | --rebase | --squash) ;;
       --repo | --subject | --body | --body-file | --author-email | --match-head-commit)
         value=${1-}
         shift
@@ -368,7 +373,10 @@ refuse_merge() {
   exit 1
 }
 
-brett_merges="Brett merges a pull request into main or master himself, in the GitHub web UI; the PR body is used as the squash commit message."
+# The one repository where `gh pr merge` may merge a PR into main or master. A literal,
+# so no environment variable or file an agent sets for one call can name another.
+readonly MAIN_MERGE_REPO='brettdavies/ad-astra-tv'
+brett_merges="Brett merges a pull request into main or master himself, in the GitHub web UI, except in $MAIN_MERGE_REPO, where gh pr merge without --admin or --auto merges one PR; the PR body is used as the squash commit message."
 stack_merge_form="GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"
 
 # gh api has no base branch to read, so a call that merges a pull request or a
@@ -626,21 +634,44 @@ check_alias() {
 check_alias "$@"
 strip_word api --version "$@" && check_api_merge "$@"
 
+# True when $1 is the URL of a pull request in MAIN_MERGE_REPO on github.com, as
+# GitHub spells it, with nothing before or after it. The repository is read from
+# GitHub's answer for the PR, never from the -R text, GH_REPO or a remote, and it is
+# compared whole, so a fork, a longer or shorter name, another case and another host
+# all differ.
+in_main_merge_repo() {
+  local number=${1#"https://github.com/$MAIN_MERGE_REPO/pull/"}
+  [[ -n $number && $number != "$1" && $number != *[!0123456789]* ]]
+}
+
 # The lookup asks real gh with the merge's own repository and selector, under the
-# same GH_REPO, so both resolve one PR. Its stdout alone is the base, because gh
-# writes notices to stderr even when it succeeds. Anything but a base that names
-# neither main nor master is refused.
+# same GH_REPO, so both resolve one PR; one call reads its base and its URL, the
+# base on the first line. Its stdout alone is the answer, because gh writes notices
+# to stderr even when it succeeds. A base that names main or master is refused,
+# unless GitHub places the PR in MAIN_MERGE_REPO; a PR there is also refused with
+# --admin, which skips its required check, and with --auto, which the guard cannot
+# show waits for it.
 if is_pr_merge "$@"; then
   read_merge_args
   [[ -z $MERGE_UNREADABLE ]] \
     || refuse_merge "cannot read '$MERGE_UNREADABLE' in this merge, so the guard cannot tell which pull request it names." \
       "Rerun with the flags gh pr merge reads: gh pr merge <number> -R <owner>/<repo>. $brett_merges"
   if ! $MERGE_HELP; then
-    base_branch=$("$real_gh" pr view "${MERGE_REPO[@]}" --json baseRefName --jq '.baseRefName' -- "${MERGE_SELECTOR[@]}") \
+    pr_answer=$("$real_gh" pr view "${MERGE_REPO[@]}" --json baseRefName,url --jq '.baseRefName, .url' -- "${MERGE_SELECTOR[@]}") \
+      && base_branch=${pr_answer%%$'\n'*} \
       && [[ -n $base_branch ]] \
       || refuse_merge "cannot determine this pull request's base branch, so it may be merging into main." \
-        "Name the PR and its repository (gh pr merge <number> -R <owner>/<repo>); a merge into main or master is Brett's, in the GitHub web UI."
-    if [[ $base_branch == main || $base_branch == master ]]; then
+        "Name the PR and its repository (gh pr merge <number> -R <owner>/<repo>). $brett_merges"
+    pr_url=''
+    [[ $pr_answer != *$'\n'* ]] || pr_url=${pr_answer#*$'\n'}
+    if in_main_merge_repo "$pr_url"; then
+      $MERGE_ADMIN \
+        && refuse_merge "--admin would merge a pull request of $MAIN_MERGE_REPO past its required check." \
+          "Merge without it, once the check has passed: gh pr merge <number> -R $MAIN_MERGE_REPO --squash. $brett_merges"
+      $MERGE_AUTO \
+        && refuse_merge "--auto may merge a pull request of $MAIN_MERGE_REPO before its required check has passed, and the guard cannot show that it waits." \
+          "Merge without it, once the check has passed: gh pr merge <number> -R $MAIN_MERGE_REPO --squash. $brett_merges"
+    elif [[ $base_branch == main || $base_branch == master ]]; then
       refuse_merge "merging into $base_branch requires human approval." "$brett_merges"
     fi
   fi

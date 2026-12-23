@@ -270,7 +270,9 @@ caveats: `docs/solutions/workflow-issues/resolve-stacked-pr-after-base-squash-me
 Without the extension, install it (`gh extension install github/gh-stack`). The `gh` wrapper refuses every `gh api` call
 that merges a PR, the asynchronous `pulls/<n>/merge-async` endpoint included, and GitHub refuses the synchronous
 `PUT .../pulls/<n>/merge` for any PR it tracks as part of a stack, including one it rebased itself after the PR below
-merged. A merge into `main` or `master` is Brett's, in the GitHub web UI.
+merged. A merge into `main` or `master` is Brett's, in the GitHub web UI, except one PR merged with `gh pr merge` in
+`brettdavies/ad-astra-tv`: the `gh` wrapper passes it when GitHub's own answer for the PR places it in that repository,
+and refuses it with `--admin` or `--auto`. A stack, a `gh api` merge, and every other repository stay Brett's.
 
 ### Bookkeeping: link, adopt, inspect, detach
 
