@@ -4,8 +4,9 @@
 # merge` for their base, and refuses every `gh api` call that merges a PR or a
 # branch, since an API call has no base to read, and a gh alias that may stand for
 # a merge. All other gh commands (including a merge into a branch other than main
-# or master) pass through. One exception: `pr merge` of a PR that GitHub places in
-# MAIN_MERGE_REPO, never with --admin or --auto, passes whatever its base.
+# or master) pass through. One exception: `pr merge` into main or master of a PR that
+# GitHub places in MAIN_MERGE_REPO, not from a fork, and reports CLEAN, never with
+# --admin or --auto.
 
 self="${BASH_SOURCE[0]}"
 
@@ -305,13 +306,13 @@ is_pr_merge() {
 
 # Reads MERGE_ARGS against `gh pr merge`'s own flags, so a flag's value is never
 # taken for the pull request. Sets MERGE_SELECTOR and MERGE_REPO to what the lookup
-# must carry to resolve the PR the merge will resolve, MERGE_HELP, and MERGE_ADMIN
-# and MERGE_AUTO for the two flags that skip or defer a repository's merge
-# requirements. A token it cannot place, a flag from a later gh or a second PR, lands
-# in MERGE_UNREADABLE.
+# must carry to resolve the PR the merge will resolve, MERGE_HELP, MERGE_ADMIN and
+# MERGE_AUTO for the two flags that skip or defer a repository's merge requirements,
+# and MERGE_PIN to the last --match-head-commit value, the one pflag keeps. A token it
+# cannot place, a flag from a later gh or a second PR, lands in MERGE_UNREADABLE.
 read_merge_args() {
   local arg cluster flag value
-  MERGE_SELECTOR=() MERGE_REPO=() MERGE_HELP=false MERGE_ADMIN=false MERGE_AUTO=false MERGE_UNREADABLE=''
+  MERGE_SELECTOR=() MERGE_REPO=() MERGE_HELP=false MERGE_ADMIN=false MERGE_AUTO=false MERGE_PIN=() MERGE_UNREADABLE=''
   set -- "${MERGE_ARGS[@]}"
   while (($#)); do
     arg=$1
@@ -329,9 +330,11 @@ read_merge_args() {
         value=${1-}
         shift
         [[ $arg != --repo ]] || MERGE_REPO=(--repo "$value")
+        [[ $arg != --match-head-commit ]] || MERGE_PIN=("$value")
         ;;
       --repo=*) MERGE_REPO=(--repo "${arg#--repo=}") ;;
-      --subject=* | --body=* | --body-file=* | --author-email=* | --match-head-commit=*) ;;
+      --match-head-commit=*) MERGE_PIN=("${arg#--match-head-commit=}") ;;
+      --subject=* | --body=* | --body-file=* | --author-email=*) ;;
       --*)
         MERGE_UNREADABLE=$arg
         return
@@ -376,7 +379,7 @@ refuse_merge() {
 # The one repository where `gh pr merge` may merge a PR into main or master. A literal,
 # so no environment variable or file an agent sets for one call can name another.
 readonly MAIN_MERGE_REPO='brettdavies/ad-astra-tv'
-brett_merges="Brett merges a pull request into main or master himself, in the GitHub web UI, except in $MAIN_MERGE_REPO, where gh pr merge without --admin or --auto merges one PR; the PR body is used as the squash commit message."
+brett_merges="Brett merges a pull request into main or master himself, in the GitHub web UI, except in $MAIN_MERGE_REPO, where gh pr merge without --admin or --auto merges one PR that is not from a fork and that GitHub reports CLEAN; the PR body is used as the squash commit message."
 stack_merge_form="GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"
 
 # gh api has no base branch to read, so a call that merges a pull request or a
@@ -644,26 +647,54 @@ in_main_merge_repo() {
   [[ -n $number && $number != "$1" && $number != *[!0123456789]* ]]
 }
 
+# Refuses a merge into main or master in MAIN_MERGE_REPO unless GitHub says the PR is
+# not from a fork ($1), whose branch anyone may write, and reports it CLEAN ($2) at the
+# head commit $3, and the call pins no other commit. gh itself stops only a BLOCKED,
+# BEHIND or DIRTY PR, so it sends an UNKNOWN one, and GitHub enforces no required check
+# on an account that may bypass the ruleset.
+require_own_clean_head() {
+  local fork=$1 state=$2 head=$3
+  [[ $fork == false ]] \
+    || refuse_merge "this pull request comes from a fork, or GitHub's answer does not say that it does not." \
+      "A pull request from a fork is Brett's to merge. $brett_merges"
+  [[ $state == CLEAN ]] \
+    || refuse_merge "GitHub reports merge state '$state', not CLEAN, for this pull request, so its required check may not have passed." \
+      "Wait for the check to pass on the PR's latest commit, then run the same command again; UNKNOWN clears in a few seconds. $brett_merges"
+  [[ ${#head} -eq 40 && $head != *[!0123456789abcdef]* ]] \
+    || refuse_merge "cannot read this pull request's head commit, so the merge cannot be held to the commit GitHub reports CLEAN." \
+      "Wait, then run the same command again. $brett_merges"
+  ((${#MERGE_PIN[@]} == 0)) || [[ ${MERGE_PIN[0]} == "$head" ]] \
+    || refuse_merge "--match-head-commit names '${MERGE_PIN[0]}', and the commit GitHub reports CLEAN is $head." \
+      "Leave the flag out: the wrapper pins the merge to that commit. $brett_merges"
+}
+
 # The lookup asks real gh with the merge's own repository and selector, under the
-# same GH_REPO, so both resolve one PR; one call reads its base and its URL, the
-# base on the first line. Its stdout alone is the answer, because gh writes notices
-# to stderr even when it succeeds. A base that names main or master is refused,
-# unless GitHub places the PR in MAIN_MERGE_REPO; a PR there is also refused with
-# --admin, which skips its required check, and with --auto, which the guard cannot
-# show waits for it.
+# same GH_REPO, so both resolve one PR; one call reads its base, URL, whether it is
+# from a fork, merge state and head commit, one to a line. Its stdout alone is the
+# answer, because gh writes notices to stderr even when it succeeds. A base that names
+# main or master is refused, unless GitHub places the PR in MAIN_MERGE_REPO; a PR there
+# is also refused with --admin, which skips its required check, and with --auto, which
+# the guard cannot show waits for it.
 if is_pr_merge "$@"; then
   read_merge_args
   [[ -z $MERGE_UNREADABLE ]] \
     || refuse_merge "cannot read '$MERGE_UNREADABLE' in this merge, so the guard cannot tell which pull request it names." \
       "Rerun with the flags gh pr merge reads: gh pr merge <number> -R <owner>/<repo>. $brett_merges"
   if ! $MERGE_HELP; then
-    pr_answer=$("$real_gh" pr view "${MERGE_REPO[@]}" --json baseRefName,url --jq '.baseRefName, .url' -- "${MERGE_SELECTOR[@]}") \
+    pr_answer=$("$real_gh" pr view "${MERGE_REPO[@]}" --json baseRefName,url,isCrossRepository,mergeStateStatus,headRefOid \
+      --jq '.baseRefName, .url, .isCrossRepository, .mergeStateStatus, .headRefOid' -- "${MERGE_SELECTOR[@]}") \
       && base_branch=${pr_answer%%$'\n'*} \
       && [[ -n $base_branch ]] \
       || refuse_merge "cannot determine this pull request's base branch, so it may be merging into main." \
         "Name the PR and its repository (gh pr merge <number> -R <owner>/<repo>). $brett_merges"
-    pr_url=''
-    [[ $pr_answer != *$'\n'* ]] || pr_url=${pr_answer#*$'\n'}
+    {
+      read -r _
+      IFS= read -r pr_url
+      IFS= read -r pr_fork
+      IFS= read -r pr_state
+    } <<<"$pr_answer"
+    # Whatever follows the fourth line, so an answer of any other shape is no commit.
+    pr_head=${pr_answer#"$base_branch"$'\n'"$pr_url"$'\n'"$pr_fork"$'\n'"$pr_state"$'\n'}
     if in_main_merge_repo "$pr_url"; then
       $MERGE_ADMIN \
         && refuse_merge "--admin would merge a pull request of $MAIN_MERGE_REPO past its required check." \
@@ -671,6 +702,11 @@ if is_pr_merge "$@"; then
       $MERGE_AUTO \
         && refuse_merge "--auto may merge a pull request of $MAIN_MERGE_REPO before its required check has passed, and the guard cannot show that it waits." \
           "Merge without it, once the check has passed: gh pr merge <number> -R $MAIN_MERGE_REPO --squash. $brett_merges"
+      if [[ $base_branch == main || $base_branch == master ]]; then
+        require_own_clean_head "$pr_fork" "$pr_state" "$pr_head"
+        # First and in one token: at the end, a trailing -t would take it as its value.
+        set -- "--match-head-commit=$pr_head" "$@"
+      fi
     elif [[ $base_branch == main || $base_branch == master ]]; then
       refuse_merge "merging into $base_branch requires human approval." "$brett_merges"
     fi

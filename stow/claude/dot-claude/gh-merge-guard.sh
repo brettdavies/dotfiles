@@ -236,7 +236,7 @@ else
   exit 0
 fi
 
-text="gh-merge-guard denied [$code]: $why. A merge into main or master is Brett's: he merges it himself, in the GitHub web UI, except in the one repository the gh wrapper names, where a plain gh pr merge without --admin or --auto passes it.
+text="gh-merge-guard denied [$code]: $why. A merge into main or master is Brett's: he merges it himself, in the GitHub web UI, except in the one repository the gh wrapper names, where a plain gh pr merge without --admin or --auto can pass it.
 next_step [rerun-as-plain-gh]: run it as a command of its own, with the first word gh and nothing else in the call: no ; & | \$ \` ( ) < > or newline anywhere in it.
   a pull request: gh pr merge <n> -R <owner>/<repo>
   a stack:        GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes

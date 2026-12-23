@@ -415,7 +415,7 @@ gh api graphql --input body.json'
   reason=$(jaq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out")
   echo "$reason"
   [[ $reason == "gh-merge-guard denied [merge-text-not-plain-gh]: this command names \`pr merge\` and is not one plain gh call"* ]]
-  [[ $reason == *"A merge into main or master is Brett's: he merges it himself, in the GitHub web UI, except in the one repository the gh wrapper names, where a plain gh pr merge without --admin or --auto passes it."* ]]
+  [[ $reason == *"A merge into main or master is Brett's: he merges it himself, in the GitHub web UI, except in the one repository the gh wrapper names, where a plain gh pr merge without --admin or --auto can pass it."* ]]
   [[ $reason == *"next_step [rerun-as-plain-gh]"* ]]
   [[ $reason == *"gh pr merge <n> -R <owner>/<repo>"* ]]
   [[ $reason == *"GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"* ]]
