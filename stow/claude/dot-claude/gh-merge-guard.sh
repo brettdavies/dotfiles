@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # PreToolUse Bash hook: deny a command whose text names a PR merge unless that
 # command is one plain `gh` call, which the gh wrapper (stow/gh/dot-local/bin/gh)
-# checks. The wrapper refuses a merge into main or master, and nothing else
-# reaches it: a gh named by a path, a gh inside a script, a variable, or an ssh
-# or `bash -c` body, and the gh-stack extension binary all skip it. A merge into
-# main or master is Brett's, in the GitHub web UI.
+# checks. The wrapper refuses a merge into main or master, except a `gh pr merge`
+# in the one repository it names (MAIN_MERGE_REPO), and nothing else reaches it: a
+# gh named by a path, a gh inside a script, a variable, or an ssh or `bash -c`
+# body, and the gh-stack extension binary all skip it. A merge into main or master
+# is Brett's, in the GitHub web UI, except in that repository.
 #
 # The whole command text is searched, quoted strings, nested scripts and URLs
 # included. A match is:
@@ -227,15 +228,15 @@ fi
 
 if [[ -n $cw ]]; then
   code=gh-command-word-by-path
-  why="\`$cw\` is a gh named by a path, or the gh-stack binary, and it skips the gh wrapper that refuses a merge into main or master${what:+; this command also names $what}"
+  why="\`$cw\` is a gh named by a path, or the gh-stack binary, and it skips the gh wrapper that refuses a merge into main or master, except in one repository${what:+; this command also names $what}"
 elif [[ -n $what ]] && ! plain_gh; then
   code=merge-text-not-plain-gh
-  why="this command names $what and is not one plain gh call, so the gh wrapper that refuses a merge into main or master cannot be the one to check it"
+  why="this command names $what and is not one plain gh call, so the gh wrapper that refuses a merge into main or master, except in one repository, cannot be the one to check it"
 else
   exit 0
 fi
 
-text="gh-merge-guard denied [$code]: $why. A merge into main or master is Brett's: he merges it himself, in the GitHub web UI.
+text="gh-merge-guard denied [$code]: $why. A merge into main or master is Brett's: he merges it himself, in the GitHub web UI, except in the one repository the gh wrapper names, where a plain gh pr merge without --admin or --auto can pass it.
 next_step [rerun-as-plain-gh]: run it as a command of its own, with the first word gh and nothing else in the call: no ; & | \$ \` ( ) < > or newline anywhere in it.
   a pull request: gh pr merge <n> -R <owner>/<repo>
   a stack:        GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes

@@ -415,7 +415,7 @@ gh api graphql --input body.json'
   reason=$(jaq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out")
   echo "$reason"
   [[ $reason == "gh-merge-guard denied [merge-text-not-plain-gh]: this command names \`pr merge\` and is not one plain gh call"* ]]
-  [[ $reason == *"A merge into main or master is Brett's: he merges it himself, in the GitHub web UI."* ]]
+  [[ $reason == *"A merge into main or master is Brett's: he merges it himself, in the GitHub web UI, except in the one repository the gh wrapper names, where a plain gh pr merge without --admin or --auto can pass it."* ]]
   [[ $reason == *"next_step [rerun-as-plain-gh]"* ]]
   [[ $reason == *"gh pr merge <n> -R <owner>/<repo>"* ]]
   [[ $reason == *"GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"* ]]
@@ -423,7 +423,7 @@ gh api graphql --input body.json'
   [[ $reason == *"Text that only mentions a merge"*"is denied too"*"one rewrite"* ]]
   [[ $reason == *'no ; & | $ ` ( ) < > or newline'* ]]
   [[ $reason == *'docs: ~/.claude/guides/git-and-github.md § "Stacked PRs"' ]]
-  [ "$(jaq -r '.systemMessage' <<<"$out")" = "gh-merge-guard denied [merge-text-not-plain-gh]: this command names \`pr merge\` and is not one plain gh call, so the gh wrapper that refuses a merge into main or master cannot be the one to check it" ]
+  [ "$(jaq -r '.systemMessage' <<<"$out")" = "gh-merge-guard denied [merge-text-not-plain-gh]: this command names \`pr merge\` and is not one plain gh call, so the gh wrapper that refuses a merge into main or master, except in one repository, cannot be the one to check it" ]
 }
 
 @test "a deny for a command word names its reason, the word, and the same statement and templates" {
@@ -431,7 +431,7 @@ gh api graphql --input body.json'
   reason=$(bash_payload 'sudo /x/gh api graphql --input f' | "$HOOK" | jaq -r '.hookSpecificOutput.permissionDecisionReason')
   echo "$reason"
   [[ $reason == "gh-merge-guard denied [gh-command-word-by-path]: \`/x/gh\` is a gh named by a path, or the gh-stack binary"* ]]
-  [[ $reason == *"A merge into main or master is Brett's"*"GitHub web UI."* ]]
+  [[ $reason == *"A merge into main or master is Brett's"*"GitHub web UI, except in the one repository the gh wrapper names"* ]]
   [[ $reason == *"gh pr merge <n> -R <owner>/<repo>"* ]]
   [[ $reason == *"GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"* ]]
 }

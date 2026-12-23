@@ -142,10 +142,19 @@ _require_timeout() {
 # standing for the current branch's PR, and a missing file is gh's "no pull
 # requests found". It writes to stderr on every lookup, as gh's update notice
 # does, so a guard that folds stderr into the base reads noise instead of `main`.
-# Every other call only records its arguments: nothing in this suite can merge.
+# It answers with the base, the PR's URL, which is
+# https://github.com/<repo>/pull/<number> in the repository it resolved, that it is not
+# from a fork, the merge state CLEAN and the head commit $HEAD_SHA.
+# $TMP/prs/<repo>/<selector>.<url, fork, state or head> holds another answer for that
+# field. The object holds only the --json fields asked for, and the --jq filter the
+# wrapper passed is applied to it. Every other call only records its arguments: nothing
+# in this suite can merge.
+HEAD_SHA=0123456789abcdef0123456789abcdef01234567
+
 _fake_gh_with_prs() {
+  command -v jaq >/dev/null || command -v jq >/dev/null || skip "neither jaq nor jq installed"
   REAL="$BATS_FILE_TMPDIR/real-prs"
-  export TMP
+  export TMP HEAD_SHA
 }
 
 _write_fake_gh_with_prs() {
@@ -156,12 +165,15 @@ if [[ "${1:-} ${2:-}" != "pr view" ]]; then
   exit 0
 fi
 shift 2
+jq_bin=$(command -v jaq || command -v jq)
 repo=${GH_REPO:-local/here}
 selector=current
+filter=. fields=''
 while (($#)); do
   case $1 in
     --repo) repo=${2:-${GH_REPO:-local/here}}; shift 2 ;;
-    --json | --jq) shift 2 ;;
+    --json) fields=${2:-}; shift 2 ;;
+    --jq) filter=${2:-.}; shift 2 ;;
     --) shift ;;
     *) selector=$1; shift ;;
   esac
@@ -171,13 +183,35 @@ if [[ $selector =~ ^https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)$ ]]; then
   selector=${BASH_REMATCH[2]}
 fi
 echo "A new release of gh is available" >&2
-cat "$TMP/prs/$repo/$selector"
+dir=$TMP/prs/$repo
+if [[ ! -e $dir/$selector ]]; then
+  echo "no pull requests found" >&2
+  exit 1
+fi
+base=$(<"$dir/$selector")
+number=1
+[[ $selector =~ ^[0-9]+$ ]] && number=$selector
+url=https://github.com/$repo/pull/$number fork=false state=CLEAN head=$HEAD_SHA
+for field in url fork state head; do
+  [[ -e $dir/$selector.$field ]] && printf -v "$field" '%s' "$(<"$dir/$selector.$field")"
+done
+exec "$jq_bin" -n -r --arg base "$base" --arg url "$url" --arg fork "$fork" --arg state "$state" --arg head "$head" --arg fields "$fields" \
+  "{baseRefName: \$base, url: \$url, isCrossRepository: \$fork, mergeStateStatus: \$state, headRefOid: \$head}
+   | with_entries(select(.key as \$key | \$fields | split(\",\") | any(. == \$key))) | $filter"
 EOF
 }
 
 _pr_base() {
   mkdir -p "$TMP/prs/$1"
   printf '%s\n' "$3" >"$TMP/prs/$1/$2"
+}
+
+# What GitHub answers for a field of the PR when it is not the default: its url,
+# fork, state or head. The url may name another repository, host or shape than -R, GH_REPO or the
+# working directory does.
+_pr_answer() {
+  mkdir -p "$TMP/prs/$1"
+  printf '%s' "$4" >"$TMP/prs/$1/$2.$3"
 }
 
 # The body a test hands the wrapper on stdin: GH_STDIN_PIPE's text, or the file
@@ -447,6 +481,261 @@ _expect_guard_reads_46_here() {
 }
 
 # ---------------------------------------------------------------------------
+# The one repository where a merge into main passes
+# ---------------------------------------------------------------------------
+
+# Pinned here in full, so moving the wrapper's constant fails this suite.
+AD_ASTRA=brettdavies/ad-astra-tv
+
+# The merge ran with the head commit the lookup read pinned ahead of the caller's words.
+_assert_forwarded_pinned() {
+  _assert_forwarded_verbatim "--match-head-commit=$HEAD_SHA" "$@"
+}
+
+@test "main merge: a PR GitHub places in the allowed repository is forwarded, into main or master" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 46 main
+  _gh pr merge 46 -R "$AD_ASTRA" --squash --delete-branch
+  _assert_forwarded_pinned pr merge 46 -R "$AD_ASTRA" --squash --delete-branch
+  _pr_base "$AD_ASTRA" 46 master
+  _gh pr merge 46 -R "$AD_ASTRA" --squash
+  _assert_forwarded_pinned pr merge 46 -R "$AD_ASTRA" --squash
+}
+
+@test "main merge: the allowed repository is found however the command names the PR" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 46 main
+  _pr_base "$AD_ASTRA" current main
+  _gh pr merge 46 --repo="$AD_ASTRA" --squash
+  _assert_forwarded_pinned pr merge 46 --repo="$AD_ASTRA" --squash
+  GH_REPO=$AD_ASTRA _gh pr merge 46 --squash
+  _assert_forwarded_pinned pr merge 46 --squash
+  GH_REPO=$AD_ASTRA _gh pr merge --squash
+  _assert_forwarded_pinned pr merge --squash
+  _gh pr merge "https://github.com/$AD_ASTRA/pull/46" --squash
+  _assert_forwarded_pinned pr merge "https://github.com/$AD_ASTRA/pull/46" --squash
+}
+
+@test "main merge: GitHub's answer decides, never the -R text or GH_REPO" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 46 main
+  _pr_answer "$AD_ASTRA" 46 url https://github.com/someone/ad-astra-tv/pull/46
+  _gh pr merge 46 -R "$AD_ASTRA" --squash
+  _assert_refused "merging into main"
+  GH_REPO=$AD_ASTRA _gh pr merge 46 --squash
+  _assert_refused "merging into main"
+  # GitHub follows a renamed repository's old name to its current one, and the
+  # answer then names the allowed repository.
+  _pr_base other/renamed 46 main
+  _pr_answer other/renamed 46 url "https://github.com/$AD_ASTRA/pull/46"
+  _gh pr merge 46 -R other/renamed --squash
+  _assert_forwarded_pinned pr merge 46 -R other/renamed --squash
+}
+
+@test "main merge: a fork, a similar or other name, case, host, scheme, URL shape or empty answer refuses" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 46 main
+  local answer
+  for answer in \
+    https://github.com/someone/ad-astra-tv/pull/46 \
+    https://github.com/brettdavies/ad-astra-tv-fork/pull/46 \
+    https://github.com/brettdavies/ad-astra/pull/46 \
+    https://github.com/brettdavies/ad-astra-tv2/pull/46 \
+    https://github.com/xbrettdavies/ad-astra-tv/pull/46 \
+    https://github.com/Brettdavies/ad-astra-tv/pull/46 \
+    https://github.com/brettdavies/Ad-Astra-TV/pull/46 \
+    https://github.com/brettdavies/ad-astra-tv.git/pull/46 \
+    https://ghe.example.com/brettdavies/ad-astra-tv/pull/46 \
+    http://github.com/brettdavies/ad-astra-tv/pull/46 \
+    https://github.com/brettdavies/ad-astra-tv/pull/46/files \
+    https://github.com/brettdavies/ad-astra-tv/pull/46x \
+    https://github.com/brettdavies/ad-astra-tv/pull/ \
+    https://github.com/brettdavies/ad-astra-tv/issues/46 \
+    https://github.com/brettdavies/ad-astra-tv \
+    " https://github.com/brettdavies/ad-astra-tv/pull/46" \
+    "https://github.com/brettdavies/ad-astra-tv/pull/46 " \
+    46 \
+    ''; do
+    echo "answer=<$answer>"
+    _pr_answer "$AD_ASTRA" 46 url "$answer"
+    _gh pr merge 46 -R "$AD_ASTRA" --squash
+    _assert_refused "merging into main"
+  done
+}
+
+@test "main merge: only the merge state CLEAN passes" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 46 main
+  local state
+  for state in UNKNOWN BLOCKED BEHIND DIRTY UNSTABLE HAS_HOOKS DRAFT clean null ''; do
+    _pr_answer "$AD_ASTRA" 46 state "$state"
+    _gh pr merge 46 -R "$AD_ASTRA" --squash
+    _assert_refused "merge state '$state', not CLEAN"
+    [[ "$gh_output" == *"run the same command again"* ]]
+  done
+  _pr_base "$AD_ASTRA" 46 master
+  _gh pr merge 46 -R "$AD_ASTRA" --squash
+  _assert_refused "not CLEAN"
+}
+
+@test "main merge: a PR from a fork, or an answer that does not say, refuses" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 46 main
+  local fork
+  for fork in true null '' False 0; do
+    _pr_answer "$AD_ASTRA" 46 fork "$fork"
+    _gh pr merge 46 -R "$AD_ASTRA" --squash
+    _assert_refused "comes from a fork"
+    [[ "$gh_output" == *"A pull request from a fork is Brett's to merge."* ]]
+  done
+  _pr_base "$AD_ASTRA" 46 master
+  _gh pr merge 46 -R "$AD_ASTRA" --squash
+  _assert_refused "comes from a fork"
+}
+
+@test "main merge: the fork answer and merge state are read for no other base and no other repository" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 47 feat/x
+  _pr_answer "$AD_ASTRA" 47 state UNKNOWN
+  _pr_answer "$AD_ASTRA" 47 fork true
+  _gh pr merge 47 -R "$AD_ASTRA" --squash
+  _assert_forwarded_verbatim pr merge 47 -R "$AD_ASTRA" --squash
+  _pr_base local/here 47 dev
+  _pr_answer local/here 47 state UNKNOWN
+  _pr_answer local/here 47 fork true
+  _gh pr merge 47 --squash
+  _assert_forwarded_verbatim pr merge 47 --squash
+}
+
+@test "main merge: an answer whose head is no full commit refuses" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 46 main
+  local head
+  for head in '' null "${HEAD_SHA%?}" "${HEAD_SHA}0" "${HEAD_SHA%?}g" "$HEAD_SHA"$'\n'"$HEAD_SHA"; do
+    _pr_answer "$AD_ASTRA" 46 head "$head"
+    _gh pr merge 46 -R "$AD_ASTRA" --squash
+    _assert_refused "cannot read this pull request's head commit"
+  done
+}
+
+@test "main merge: the caller's own --match-head-commit must name the head the lookup read" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 46 main
+  local other=${HEAD_SHA//0/f}
+  _gh pr merge 46 -R "$AD_ASTRA" --match-head-commit "$HEAD_SHA"
+  _assert_forwarded_pinned pr merge 46 -R "$AD_ASTRA" --match-head-commit "$HEAD_SHA"
+  _gh pr merge 46 -R "$AD_ASTRA" "--match-head-commit=$HEAD_SHA"
+  _assert_forwarded_pinned pr merge 46 -R "$AD_ASTRA" "--match-head-commit=$HEAD_SHA"
+  _gh pr merge 46 -R "$AD_ASTRA" --match-head-commit "$other"
+  _assert_refused "--match-head-commit names '$other'"
+  _gh pr merge 46 -R "$AD_ASTRA" "--match-head-commit=$other"
+  _assert_refused "--match-head-commit names '$other'"
+  _gh pr merge 46 -R "$AD_ASTRA" --match-head-commit ''
+  _assert_refused "--match-head-commit names ''"
+  _gh pr merge 46 -R "$AD_ASTRA" --match-head-commit=
+  _assert_refused "--match-head-commit names ''"
+  _gh pr merge 46 -R "$AD_ASTRA" "--match-head-commit=$HEAD_SHA" --match-head-commit "$other"
+  _assert_refused "--match-head-commit names '$other'"
+}
+
+@test "main merge: the pin stands where no flag can take it as a value and no -- can end it" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 46 main
+  _gh pr merge 46 -R "$AD_ASTRA" -t
+  _assert_forwarded_pinned pr merge 46 -R "$AD_ASTRA" -t
+  _gh pr merge -R "$AD_ASTRA" --squash -- 46
+  _assert_forwarded_pinned pr merge -R "$AD_ASTRA" --squash -- 46
+}
+
+@test "main merge: a failed lookup, an empty base and an answer with an extra line or no URL refuse" {
+  _fake_gh_with_prs
+  _gh pr merge 46 -R "$AD_ASTRA" --squash
+  _assert_refused "cannot determine"
+  _pr_base "$AD_ASTRA" 46 ''
+  _gh pr merge 46 -R "$AD_ASTRA" --squash
+  _assert_refused "cannot determine"
+  _pr_base "$AD_ASTRA" 46 main
+  _pr_answer "$AD_ASTRA" 46 url "https://github.com/$AD_ASTRA/pull/46"$'\n'"https://github.com/other/there/pull/9"
+  _gh pr merge 46 -R "$AD_ASTRA" --squash
+  _assert_refused "comes from a fork"
+  mkdir -p "$TMP/bare"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo main' >"$TMP/bare/gh"
+  chmod +x "$TMP/bare/gh"
+  GH_PATH_PREFIX=$TMP/bare _gh pr merge 46 -R "$AD_ASTRA" --squash
+  _assert_refused "merging into main"
+}
+
+@test "main merge: --admin and --auto refuse in the allowed repository, wherever the flag stands" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 46 main
+  local flag
+  for flag in --admin --auto; do
+    _gh pr merge 46 -R "$AD_ASTRA" --squash "$flag"
+    _assert_refused "$flag"
+    _gh pr merge "$flag" 46 -R "$AD_ASTRA"
+    _assert_refused "$flag"
+    _gh pr "$flag" 46 merge -R "$AD_ASTRA"
+    _assert_refused "$flag"
+    _gh pr merge 46 "$flag=true" -R "$AD_ASTRA"
+    _assert_refused "$flag=true"
+  done
+  _gh pr merge 46 -R "$AD_ASTRA" --admin --auto
+  _assert_refused "--admin"
+  [[ "$gh_output" == *"gh pr merge <number> -R $AD_ASTRA --squash"* ]]
+}
+
+@test "main merge: --admin and --auto refuse in the allowed repository on any base, and only there" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 47 feat/x
+  _gh pr merge 47 -R "$AD_ASTRA" --squash
+  _assert_forwarded_verbatim pr merge 47 -R "$AD_ASTRA" --squash
+  _gh pr merge 47 -R "$AD_ASTRA" --squash --admin
+  _assert_refused "--admin"
+  _gh pr merge 47 -R "$AD_ASTRA" --squash --auto
+  _assert_refused "--auto"
+  _pr_base local/here 47 dev
+  _gh pr merge 47 --squash --admin --auto
+  _assert_forwarded_verbatim pr merge 47 --squash --admin --auto
+}
+
+@test "main merge: a flag value that reads --admin or --auto is no flag" {
+  _fake_gh_with_prs
+  _pr_base "$AD_ASTRA" 46 main
+  _gh pr merge 46 -R "$AD_ASTRA" -t --admin
+  _assert_forwarded_pinned pr merge 46 -R "$AD_ASTRA" -t --admin
+  _gh pr merge 46 -R "$AD_ASTRA" --subject --auto
+  _assert_forwarded_pinned pr merge 46 -R "$AD_ASTRA" --subject --auto
+}
+
+@test "main merge: a stack into main, an api merge and a merge in another repository stay refused" {
+  _fake_gh_with_stacks
+  _stack_by_number "$AD_ASTRA" 7 main
+  GH_REPO=$AD_ASTRA _gh stack merge 7 --squash --yes
+  _assert_refused "merging into main"
+  _gh api -X PUT "repos/$AD_ASTRA/pulls/46/merge"
+  _assert_refused "gh api"
+  _gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'
+  _assert_refused "gh api"
+  _fake_gh_with_prs
+  _pr_base other/there 46 main
+  _gh pr merge 46 -R other/there --squash
+  _assert_refused "merging into main"
+  _pr_base other/there 46 master
+  _gh pr merge 46 -R other/there --squash
+  _assert_refused "merging into master"
+}
+
+@test "main merge: the allowed repository is a constant no environment variable moves" {
+  _fake_gh_with_prs
+  _pr_base other/there 46 main
+  MAIN_MERGE_REPO=other/there _gh pr merge 46 -R other/there --squash
+  _assert_refused "merging into main"
+  _pr_base "$AD_ASTRA" 46 main
+  MAIN_MERGE_REPO=other/there _gh pr merge 46 -R "$AD_ASTRA" --squash
+  _assert_forwarded_pinned pr merge 46 -R "$AD_ASTRA" --squash
+}
+
+# ---------------------------------------------------------------------------
 # Refusal text
 # ---------------------------------------------------------------------------
 
@@ -456,6 +745,7 @@ _expect_guard_reads_46_here() {
   _gh pr merge 46
   _assert_refused "merging into main"
   [[ "$gh_output" == *"Brett merges"*"GitHub web UI"* ]]
+  [[ "$gh_output" == *"except in $AD_ASTRA, where gh pr merge without --admin or --auto merges one PR that is not from a fork and that GitHub reports CLEAN"* ]]
   [[ "$gh_output" != *"Ask the human"* ]]
   _gh pr merge --flag-from-a-later-gh 46
   _assert_refused "--flag-from-a-later-gh"
