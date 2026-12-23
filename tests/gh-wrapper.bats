@@ -745,7 +745,7 @@ _assert_forwarded_pinned() {
   _gh pr merge 46
   _assert_refused "merging into main"
   [[ "$gh_output" == *"Brett merges"*"GitHub web UI"* ]]
-  [[ "$gh_output" == *"except in $AD_ASTRA, where gh pr merge without --admin or --auto merges one PR that is not from a fork and that GitHub reports CLEAN"* ]]
+  [[ "$gh_output" == *"except in $AD_ASTRA and brettdavies/ad-astra-cloud, where gh pr merge without --admin or --auto merges one PR that is not from a fork and that GitHub reports CLEAN"* ]]
   [[ "$gh_output" != *"Ask the human"* ]]
   _gh pr merge --flag-from-a-later-gh 46
   _assert_refused "--flag-from-a-later-gh"
