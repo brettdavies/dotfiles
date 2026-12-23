@@ -530,16 +530,18 @@ TIMEOUT_OPTION_PREFIXES=(
   [ "$CPU_MS" -lt 4000 ]
 }
 
-@test "a 244 KB heredoc body is checked inside 4 s of CPU time" {
+# The deny hands the rebuilt command to jaq as one argument, and Linux caps an
+# argument at 128 KiB, so the command stays under that.
+@test "a 124 KB heredoc body is checked inside 1.5 s of CPU time" {
   local k
   {
     printf "cat <<'EOF'\n"
-    for ((k = 0; k < 4000; k++)); do printf 'a line of padding with no quote, separator or dollar in it\n'; done
+    for ((k = 0; k < 2100; k++)); do printf 'a line of padding with no quote, separator or dollar in it\n'; done
     printf 'EOF\ngit commit --file /tmp/m.md | tail -3 && trash /tmp/m.md'
   } >"$BATS_TEST_TMPDIR/cmd.txt"
   timed_hook "$BATS_TEST_TMPDIR/cmd.txt"
   [ "$(jaq -r '.hookSpecificOutput.permissionDecisionReason' "$BATS_TEST_TMPDIR/out" | tail -n 2 | head -n 1)" = 'git commit --file /tmp/m.md && trash /tmp/m.md' ]
-  [ "$CPU_MS" -lt 4000 ]
+  [ "$CPU_MS" -lt 1500 ]
 }
 
 # The first 224 statements are 61 bytes each, so each starts one byte further
