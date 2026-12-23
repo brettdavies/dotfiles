@@ -35,6 +35,43 @@ next_command() { awk '/^docs: / { exit } f { print } /^next_step/ { f = 1 }' <<<
 
 setup() { command -v jaq >/dev/null 2>&1 || skip "jaq not available"; }
 
+# Runs the hook on the command in file $1 and sets CPU_MS to the CPU time it
+# used, with what it printed in $BATS_TEST_TMPDIR/out. CPU time, since a busy
+# machine stretches wall time far more than it stretches CPU time. The payload
+# goes in through a file, since an argument over 128 KiB fails with E2BIG.
+timed_hook() {
+  local user sys
+  jaq -n --rawfile c "$1" '{tool_name: "Bash", tool_input: {command: $c}}' >"$BATS_TEST_TMPDIR/payload.json"
+  TIMEFORMAT='%3U %3S'
+  { time "$HOOK" <"$BATS_TEST_TMPDIR/payload.json" >"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"; } 2>"$BATS_TEST_TMPDIR/cpu"
+  read -r user sys <"$BATS_TEST_TMPDIR/cpu"
+  CPU_MS=$((10#${user//[.,]/} + 10#${sys//[.,]/}))
+  echo "cpu=$CPU_MS ms stderr=$(<"$BATS_TEST_TMPDIR/err")"
+}
+
+# Sets STMT to one construct, picked by $1 from a word, a quoted string, a
+# substitution, an expansion, a comment, a heredoc, multi-byte characters and a
+# descriptor number, with $2 bytes of padding in it, then $3, and spaces up to
+# $4 bytes. Bytes, as the guard counts them.
+window_stmt() {
+  local LC_ALL=C pad
+  printf -v pad '%*s' "$2" ''
+  pad=${pad// /x}
+  case $(($1 % 10)) in
+    0) STMT=": $pad; $3" ;;
+    1) STMT=": \"$pad\"; $3" ;;
+    2) STMT=": '$pad'; $3" ;;
+    3) STMT=": \$(: $pad); $3" ;;
+    4) STMT=": \`: $pad\`; $3" ;;
+    5) STMT=": \${x:-$pad}; $3" ;;
+    6) STMT="# $pad"$'\n'"$3" ;;
+    7) STMT=": <<EOF"$'\n'"$pad"$'\n'"EOF"$'\n'"$3" ;;
+    8) STMT=": é€$pad; $3" ;;
+    9) STMT=": >&1${pad//x/1}; $3" ;;
+  esac
+  printf -v STMT '%-*s' "$4" "$STMT"
+}
+
 # ---------------------------------------------------------------------------
 # Denied: the pipe's status, not the commit's, decides whether the file goes
 # ---------------------------------------------------------------------------
@@ -476,6 +513,60 @@ TIMEOUT_OPTION_PREFIXES=(
   [ "$DECISION" = ALLOW ]
   decide 'timeout 300 git commit -m wip | tail -3 && trash /tmp/m.md'
   [ "$DECISION" = ALLOW ]
+}
+
+# ---------------------------------------------------------------------------
+# Long commands
+# ---------------------------------------------------------------------------
+
+@test "a 48 KB command is checked inside 4 s of CPU time" {
+  {
+    printf 'echo '
+    head -c 48000 /dev/zero | tr '\0' x
+    printf '; git commit --file /tmp/m.md | tail -3 && trash /tmp/m.md'
+  } >"$BATS_TEST_TMPDIR/cmd.txt"
+  timed_hook "$BATS_TEST_TMPDIR/cmd.txt"
+  [ "$(jaq -r '.hookSpecificOutput.permissionDecision' "$BATS_TEST_TMPDIR/out")" = deny ]
+  [ "$CPU_MS" -lt 4000 ]
+}
+
+# The deny hands the rebuilt command to jaq as one argument, and Linux caps an
+# argument at 128 KiB, so the command stays under that.
+@test "a 124 KB heredoc body is checked inside 1.5 s of CPU time" {
+  local k
+  {
+    printf "cat <<'EOF'\n"
+    for ((k = 0; k < 2100; k++)); do printf 'a line of padding with no quote, separator or dollar in it\n'; done
+    printf 'EOF\ngit commit --file /tmp/m.md | tail -3 && trash /tmp/m.md'
+  } >"$BATS_TEST_TMPDIR/cmd.txt"
+  timed_hook "$BATS_TEST_TMPDIR/cmd.txt"
+  [ "$(jaq -r '.hookSpecificOutput.permissionDecisionReason' "$BATS_TEST_TMPDIR/out" | tail -n 2 | head -n 1)" = 'git commit --file /tmp/m.md && trash /tmp/m.md' ]
+  [ "$CPU_MS" -lt 1500 ]
+}
+
+# The first 224 statements are 61 bytes each, so each starts one byte further
+# along the 224 bytes the read window moves at a time than the one before it.
+# The 132 between the pipe and trash are all rewritten, the last 20 of them
+# around strings of 130 to 263 bytes, longer than the inner window, so one
+# misread offset shows in the rebuilt command.
+@test "tokens at every offset of the read window are read as written" {
+  local pre="" mid="" k m=(0 1 2 3 4 5 8 9)
+  shopt -u patsub_replacement 2>/dev/null || true
+  for ((k = 0; k < 224; k++)); do
+    window_stmt "$k" $((k * 7 % 31)) ':;' 61
+    pre+=$STMT
+  done
+  for ((k = 0; k < 112; k++)); do
+    window_stmt "${m[k % 8]}" $((k * 7 % 31)) ':;' 61
+    mid+=$STMT
+  done
+  for ((k = 0; k < 20; k++)); do
+    window_stmt "${m[k % 8]}" $((130 + k * 7)) ':;' 0
+    mid+=$STMT
+  done
+  decide "${pre}git commit --file /tmp/m.md 2>&1 | tail -1; ${mid}trash /tmp/m.md"
+  [ "$DECISION" = DENY ]
+  [ "$(next_command)" = "${pre}git commit --file /tmp/m.md && ${mid//;/ &&}trash /tmp/m.md" ]
 }
 
 # ---------------------------------------------------------------------------
