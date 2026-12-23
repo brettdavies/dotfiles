@@ -5,7 +5,7 @@
 # branch, since an API call has no base to read, and a gh alias that may stand for
 # a merge. All other gh commands (including a merge into a branch other than main
 # or master) pass through. One exception: `pr merge` into main or master of a PR that
-# GitHub places in MAIN_MERGE_REPO, not from a fork, and reports CLEAN, never with
+# GitHub places in one of MAIN_MERGE_REPOS, not from a fork, and reports CLEAN, never with
 # --admin or --auto.
 
 self="${BASH_SOURCE[0]}"
@@ -376,10 +376,12 @@ refuse_merge() {
   exit 1
 }
 
-# The one repository where `gh pr merge` may merge a PR into main or master. A literal,
+# The repositories where `gh pr merge` may merge a PR into main or master. Literals,
 # so no environment variable or file an agent sets for one call can name another.
-readonly MAIN_MERGE_REPO='brettdavies/ad-astra-tv'
-brett_merges="Brett merges a pull request into main or master himself, in the GitHub web UI, except in $MAIN_MERGE_REPO, where gh pr merge without --admin or --auto merges one PR that is not from a fork and that GitHub reports CLEAN; the PR body is used as the squash commit message."
+readonly -a MAIN_MERGE_REPOS=('brettdavies/ad-astra-tv' 'brettdavies/ad-astra-cloud')
+printf -v main_merge_list '%s and ' "${MAIN_MERGE_REPOS[@]}"
+main_merge_list=${main_merge_list% and }
+brett_merges="Brett merges a pull request into main or master himself, in the GitHub web UI, except in $main_merge_list, where gh pr merge without --admin or --auto merges one PR that is not from a fork and that GitHub reports CLEAN; the PR body is used as the squash commit message."
 stack_merge_form="GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes"
 
 # gh api has no base branch to read, so a call that merges a pull request or a
@@ -637,14 +639,21 @@ check_alias() {
 check_alias "$@"
 strip_word api --version "$@" && check_api_merge "$@"
 
-# True when $1 is the URL of a pull request in MAIN_MERGE_REPO on github.com, as
-# GitHub spells it, with nothing before or after it. The repository is read from
-# GitHub's answer for the PR, never from the -R text, GH_REPO or a remote, and it is
-# compared whole, so a fork, a longer or shorter name, another case and another host
-# all differ.
+# True when $1 is the URL of a pull request in one of MAIN_MERGE_REPOS on github.com,
+# as GitHub spells it, with nothing before or after it, and sets MAIN_MERGE_REPO to
+# that repository. The repository is read from GitHub's answer for the PR, never from
+# the -R text, GH_REPO or a remote, and it is compared whole, so a fork, a longer or
+# shorter name, another case and another host all differ.
 in_main_merge_repo() {
-  local number=${1#"https://github.com/$MAIN_MERGE_REPO/pull/"}
-  [[ -n $number && $number != "$1" && $number != *[!0123456789]* ]]
+  local repo number
+  for repo in "${MAIN_MERGE_REPOS[@]}"; do
+    number=${1#"https://github.com/$repo/pull/"}
+    if [[ -n $number && $number != "$1" && $number != *[!0123456789]* ]]; then
+      MAIN_MERGE_REPO=$repo
+      return 0
+    fi
+  done
+  return 1
 }
 
 # Refuses a merge into main or master in MAIN_MERGE_REPO unless GitHub says the PR is
@@ -672,7 +681,7 @@ require_own_clean_head() {
 # same GH_REPO, so both resolve one PR; one call reads its base, URL, whether it is
 # from a fork, merge state and head commit, one to a line. Its stdout alone is the
 # answer, because gh writes notices to stderr even when it succeeds. A base that names
-# main or master is refused, unless GitHub places the PR in MAIN_MERGE_REPO; a PR there
+# main or master is refused, unless GitHub places the PR in one of MAIN_MERGE_REPOS; a PR there
 # is also refused with --admin, which skips its required check, and with --auto, which
 # the guard cannot show waits for it.
 if is_pr_merge "$@"; then
