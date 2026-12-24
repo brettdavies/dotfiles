@@ -736,7 +736,8 @@ wedged fetch fails the run instead of holding the unit. Like the server's other 
 condition, so a deploy leaves them inert on every other Linux host. On the server, a deploy restarts only timers that
 are already enabled, so both stay off until `scripts/host-jobs-enable.sh` enables them with the rest. The same script
 enables `ad-astra-job.service` and `ad-astra-job-health.timer`, which start nothing until
-`~/.config/ad-astra-job/env` exists:
+`~/.config/ad-astra-job/env` exists; once it does, the service starts at the next boot or login, or at once with
+`systemctl --user start ad-astra-job.service`:
 
 ```bash
 bash ~/dotfiles/scripts/host-jobs-enable.sh

@@ -25,7 +25,7 @@ setup() {
   CALLS="$BATS_TEST_TMPDIR/calls.log"
   mkdir -p "$STUBS" "$BREW" "$BATS_TEST_TMPDIR/openseo"
   export OPENSEO_ENV_DIR="$BATS_TEST_TMPDIR/openseo" OPENSEO_BREW_BIN="$BREW" CALLS OPENSEO_ADVERTISE_WAIT=1
-  export JOB_PAGE_ENV_DIR="$BATS_TEST_TMPDIR/job-env" JOB_PAGE_STATE_DIR="$BATS_TEST_TMPDIR/job-state" STUB_JOB=403
+  export JOB_PAGE_ENV_DIR="$BATS_TEST_TMPDIR/job-env" STUB_JOB=403
   mkdir -p "$JOB_PAGE_ENV_DIR"
   export STUB_HOST=bigdaddy STUB_OLLAMA=up STUB_CODEX=up STUB_HEALTH=ok STUB_FIRST=false STUB_BOUND=0 STUB_CAP=1
   export STUB_STATUS_FAIL=0 STUB_SERVE_FAIL=0 STUB_OFF_FAIL=0
@@ -191,7 +191,7 @@ _never() { ! grep -qE "$1" "$CALLS"; }
   _run
   [ "$status" -eq 0 ]
   [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:openseo svc:job-page " ]
-  grep -qF "tailscale serve --service=svc:job-page --https=443 --yes unix:$JOB_PAGE_STATE_DIR/page/page.sock" "$CALLS"
+  grep -qF "tailscale serve --service=svc:job-page --https=443 --yes unix:$HOME/.local/state/ad-astra-job/page/page.sock" "$CALLS"
   _never "funnel"
 }
 
@@ -203,11 +203,11 @@ _never() { ! grep -qE "$1" "$CALLS"; }
   [[ "$output" == *"NOTE:"*"does not run OpenSEO. Skipping svc:openseo"* ]]
 }
 
-@test "the probe asks the page socket for a request without an identity" {
+@test "the probe skips curlrc and asks the page socket for a request without an identity" {
   _with_job
   _run
   [ "$status" -eq 0 ]
-  grep -qE -- "^curl .*--unix-socket $JOB_PAGE_STATE_DIR/page/page.sock " "$CALLS"
+  grep -qE -- "^curl -q .*--unix-socket $HOME/.local/state/ad-astra-job/page/page.sock " "$CALLS"
   _never '[Tt]ailscale-[Uu]ser'
 }
 

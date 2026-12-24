@@ -11,7 +11,8 @@
 # The stars sync authenticates with a read-only GitHub token that the units load from ~/.config/github-stars/env. When
 # that file is missing, this script writes it from 1Password through the 1password skill's read_field.sh; without
 # either, the sync falls back to the gh login. Ad Astra's data job and its health check start only once
-# ~/.config/ad-astra-job/env exists, which this script never writes, so enabling them first changes nothing.
+# ~/.config/ad-astra-job/env exists, which this script never writes, so enabling them first changes nothing. Writing
+# the file starts the job at the next boot or login; `systemctl --user start ad-astra-job.service` starts it at once.
 # Idempotent and safe to re-run.
 #
 # Usage: bash scripts/host-jobs-enable.sh
