@@ -28,10 +28,10 @@ OOMPolicy=continue
 
 # Hardening. No PrivateTmp= or other namespace setting: in a user unit it maps root to nobody
 # (tests/user-unit-sandboxing.bats).
-MemoryMax=4G
-TasksMax=256
-CPUQuota=400%
-LimitFSIZE=512M
+MemoryMax=2G
+TasksMax=128
+CPUQuota=200%
+LimitFSIZE=256M
 NoNewPrivileges=true
 
 [Install]
