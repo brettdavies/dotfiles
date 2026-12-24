@@ -12,8 +12,6 @@
 #   - service serve: https://ollama.<tailnet>/       -> 127.0.0.1:11500  (svc:ollama VIP)
 #   - service serve: https://codex-proxy.<tailnet>/  -> 127.0.0.1:8080   (svc:codex-proxy VIP)
 #   - service serve: https://openseo.<tailnet>/      -> 127.0.0.1:8946   (svc:openseo VIP, only while this host runs OpenSEO)
-#   - service serve: https://job-page.<tailnet>/     -> unix socket      (svc:job-page VIP, only while this host runs
-#     Ad Astra's data job, and only once its page socket answers 403 to a request without an identity)
 #
 # svc:ollama targets the loopback Caddy proxy on :11500, not Ollama's :11434
 # directly: Ollama 403s any non-localhost Host header, and serve forwards the
@@ -36,7 +34,6 @@
 #   https://login.tailscale.com/admin/services/svc:ollama
 #   https://login.tailscale.com/admin/services/svc:codex-proxy
 #   https://login.tailscale.com/admin/services/svc:openseo
-#   https://login.tailscale.com/admin/services/svc:job-page
 #
 # scripts/tailscale-serve-deploy.sh installs a unit that runs this on every
 # tailscaled start.
@@ -117,26 +114,6 @@ case "$OS_GATE" in
     exit 1
     ;;
 esac
-
-# The page socket answers 403 to a request that carries no Tailscale identity. Any other answer means the socket serves
-# someone who was never identified, so this run does not bind it. A binding an earlier run made stays until
-# `tailscale serve --service=svc:job-page --https=443 off` removes it. Runs last, so an upstream failure above never
-# waits on it.
-JOB_PAGE_SERVICE=svc:job-page
-JOB_PAGE_ENV="${JOB_PAGE_ENV_DIR:-$HOME/.config/ad-astra-job}/env"
-JOB_PAGE_SOCKET="$HOME/.local/state/ad-astra-job/page/page.sock"
-if [ ! -f "$JOB_PAGE_ENV" ]; then
-  echo "NOTE: ${JOB_PAGE_ENV/#$HOME/\~} is absent, so this host does not run Ad Astra's data job. Skipping $JOB_PAGE_SERVICE." >&2
-else
-  JOB_PAGE_CODE=$(curl -q -s -o /dev/null --max-time 3 -w '%{http_code}' --unix-socket "$JOB_PAGE_SOCKET" http://localhost/ 2>/dev/null) || true
-  JOB_PAGE_CODE=${JOB_PAGE_CODE:-000}
-  if [ "$JOB_PAGE_CODE" != 403 ]; then
-    echo "ERROR: ${JOB_PAGE_SOCKET/#$HOME/\~} answered '${JOB_PAGE_CODE/#000/nothing}' instead of 403. Start the job first: systemctl --user start ad-astra-job.service" >&2
-    exit 1
-  fi
-  echo "==> service serve: $JOB_PAGE_SERVICE -> unix:$JOB_PAGE_SOCKET"
-  tailscale serve --service="$JOB_PAGE_SERVICE" --https=443 --yes "unix:$JOB_PAGE_SOCKET"
-fi
 
 echo "==> serve status:"
 tailscale serve status --json
