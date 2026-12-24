@@ -358,8 +358,8 @@ EOF
 
 @test "systemd accepts the Ad Astra units" {
   command -v systemd-analyze >/dev/null 2>&1 || skip "systemd-analyze not installed"
-  local runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} dir=$BATS_TEST_TMPDIR/units unit
-  [ -d "$runtime" ] || skip "no user runtime directory"
+  local dir=$BATS_TEST_TMPDIR/units unit
+  [ -d "${XDG_RUNTIME_DIR:-}" ] || skip "no user runtime directory exported"
   mkdir -p "$dir"
   for unit in ad-astra-job.service ad-astra-job-health.service ad-astra-job-health.timer; do
     [ -f "$LOCAL_UNITS/$unit" ] || { echo "missing $unit"; return 1; }
