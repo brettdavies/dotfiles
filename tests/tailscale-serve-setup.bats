@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # scripts/tailscale-serve-setup.sh re-asserts this host's Tailscale Serve bindings. Its OpenSEO block binds svc:openseo
-# last, only on the host that runs OpenSEO, and only through the bind gate in scripts/openseo/lib/gate.sh. The suite
-# stubs hostname, tailscale, and curl, so it binds nothing and calls no service.
+# only on the host that runs OpenSEO, and only through the bind gate in scripts/openseo/lib/gate.sh. Its last block binds
+# svc:job-page, only on the host that runs Ad Astra's data job, and only once the job's page socket answers a request
+# without an identity with 403. The suite stubs hostname, tailscale, and curl, so it binds nothing and calls no service.
 #
 # Run: bats tests/tailscale-serve-setup.bats
 
@@ -24,6 +25,8 @@ setup() {
   CALLS="$BATS_TEST_TMPDIR/calls.log"
   mkdir -p "$STUBS" "$BREW" "$BATS_TEST_TMPDIR/openseo"
   export OPENSEO_ENV_DIR="$BATS_TEST_TMPDIR/openseo" OPENSEO_BREW_BIN="$BREW" CALLS OPENSEO_ADVERTISE_WAIT=1
+  export JOB_PAGE_ENV_DIR="$BATS_TEST_TMPDIR/job-env" JOB_PAGE_STATE_DIR="$BATS_TEST_TMPDIR/job-state" STUB_JOB=403
+  mkdir -p "$JOB_PAGE_ENV_DIR"
   export STUB_HOST=bigdaddy STUB_OLLAMA=up STUB_CODEX=up STUB_HEALTH=ok STUB_FIRST=false STUB_BOUND=0 STUB_CAP=1
   export STUB_STATUS_FAIL=0 STUB_SERVE_FAIL=0 STUB_OFF_FAIL=0
   _stub hostname 'echo "$STUB_HOST"'
@@ -42,7 +45,13 @@ setup() {
     *svc:openseo*" off") [ "$STUB_OFF_FAIL" != 1 ] || { echo "serve: cannot turn it off" >&2; exit 1; } ;;
   esac
   exit 0'
-  _stub curl 'echo "curl ${*: -1}" >>"$CALLS"
+  _stub curl 'case "$*" in *--unix-socket*)
+    echo "curl $*" >>"$CALLS"
+    printf %s "$STUB_JOB"
+    [ "$STUB_JOB" != 000 ] || exit 7
+    exit 0 ;;
+  esac
+  echo "curl ${*: -1}" >>"$CALLS"
   case "${*: -1}" in
     *:11500/api/tags) [ "$STUB_OLLAMA" = up ] || exit 22 ;;
     *:8080/health) [ "$STUB_CODEX" = up ] || exit 22 ;;
@@ -58,6 +67,7 @@ setup() {
 _run() { run bash "$SCRIPT"; }
 _serves() { grep -o 'serve --service=svc:[a-z-]*' "$CALLS" | sed 's/.*=//' | tr '\n' ' '; }
 _with_openseo() { : >"$OPENSEO_ENV_DIR/local.env"; }
+_with_job() { : >"$JOB_PAGE_ENV_DIR/env"; }
 _never() { ! grep -qE "$1" "$CALLS"; }
 
 @test "a host other than the expected one exits 0 with a NOTE and binds nothing" {
@@ -165,4 +175,63 @@ _never() { ! grep -qE "$1" "$CALLS"; }
   [ "$status" -ne 0 ]
   [[ "$output" == *"ERROR:"*"/api/sign-up-status"*"nothing usable"* ]]
   [ "$(_serves)" = "svc:ollama svc:codex-proxy " ]
+}
+
+@test "without the job's settings file it skips job-page with a NOTE, exits 0, and never probes the socket" {
+  _run
+  [ "$status" -eq 0 ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy " ]
+  [[ "$output" == *"NOTE:"*"does not run Ad Astra's data job. Skipping svc:job-page"* ]]
+  _never "unix-socket"
+}
+
+@test "with the job's page answering 403 it binds job-page last, after ollama, codex-proxy, and openseo" {
+  _with_openseo
+  _with_job
+  _run
+  [ "$status" -eq 0 ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:openseo svc:job-page " ]
+  grep -qF "tailscale serve --service=svc:job-page --https=443 --yes unix:$JOB_PAGE_STATE_DIR/page/page.sock" "$CALLS"
+  _never "funnel"
+}
+
+@test "without OpenSEO the job's page still binds after ollama and codex-proxy" {
+  _with_job
+  _run
+  [ "$status" -eq 0 ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:job-page " ]
+  [[ "$output" == *"NOTE:"*"does not run OpenSEO. Skipping svc:openseo"* ]]
+}
+
+@test "the probe asks the page socket for a request without an identity" {
+  _with_job
+  _run
+  [ "$status" -eq 0 ]
+  grep -qE -- "^curl .*--unix-socket $JOB_PAGE_STATE_DIR/page/page.sock " "$CALLS"
+  _never '[Tt]ailscale-[Uu]ser'
+}
+
+@test "a page that answers 200 to a request without an identity is never bound, and the earlier bindings stay" {
+  _with_job
+  STUB_JOB=200 _run
+  [ "$status" -eq 1 ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy " ]
+  [[ "$output" == *"ERROR:"*"page.sock answered '200' instead of 403"*"systemctl --user start ad-astra-job.service"* ]]
+}
+
+@test "a page socket that answers nothing fails the same way and binds nothing" {
+  _with_job
+  STUB_JOB=000 _run
+  [ "$status" -eq 1 ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy " ]
+  [[ "$output" == *"ERROR:"*"page.sock answered 'nothing' instead of 403"* ]]
+}
+
+@test "an unhealthy OpenSEO ends the run before the job's page is probed or bound" {
+  _with_openseo
+  _with_job
+  STUB_HEALTH=issues _run
+  [ "$status" -eq 1 ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy " ]
+  _never "unix-socket"
 }
