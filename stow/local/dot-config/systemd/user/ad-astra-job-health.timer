@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Ad Astra's data job every 2 minutes
+ConditionHost=bigdaddy
+
+[Timer]
+OnCalendar=*:0/2
+Persistent=false
+
+[Install]
+WantedBy=timers.target

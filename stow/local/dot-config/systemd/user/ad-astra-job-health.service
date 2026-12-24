@@ -1,0 +1,17 @@
+[Unit]
+Description=Check Ad Astra's data job from outside
+ConditionHost=bigdaddy
+# Off until the job's own settings exist, though this unit loads only the shared file.
+ConditionPathExists=%h/.config/ad-astra-job/env
+
+[Service]
+Type=oneshot
+Environment=PATH=/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+Environment=AD_ASTRA_STATE_DIR=%h/.local/state/ad-astra-job
+# Only the shared file: the check never holds a credential.
+EnvironmentFile=%h/.config/ad-astra-job/base.env
+ExecStart=%h/.local/share/ad-astra-job/venv/bin/ad-astra-job health
+TimeoutStartSec=90s
+
+# Hardening
+NoNewPrivileges=true

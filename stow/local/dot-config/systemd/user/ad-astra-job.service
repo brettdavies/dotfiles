@@ -1,0 +1,38 @@
+[Unit]
+Description=Ad Astra data job
+ConditionHost=bigdaddy
+# Every start is skipped, with no failure, until the secret settings file exists.
+ConditionPathExists=%h/.config/ad-astra-job/env
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+Environment=PATH=/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=AD_ASTRA_STATE_DIR=%h/.local/state/ad-astra-job
+EnvironmentFile=%h/.config/ad-astra-job/base.env
+EnvironmentFile=%h/.config/ad-astra-job/env
+# The program itself, not `uv run`: only the main process may report to systemd.
+ExecStart=%h/.local/share/ad-astra-job/venv/bin/ad-astra-job run
+Restart=always
+RestartSec=5s
+# Exit 2 is a wrong or missing setting, which a restart does not fix. The unit stays failed, where the failed-units
+# notice at session start shows it.
+RestartPreventExitStatus=2
+# READY=1 comes after the first turn of the main loop, which can take many minutes on a first start.
+TimeoutStartSec=30min
+WatchdogSec=5min
+TimeoutStopSec=45s
+# An OOM kill of one child process leaves the job running.
+OOMPolicy=continue
+
+# Hardening. No PrivateTmp= or other namespace setting: in a user unit it maps root to nobody
+# (tests/user-unit-sandboxing.bats).
+MemoryMax=4G
+TasksMax=256
+CPUQuota=400%
+LimitFSIZE=512M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
