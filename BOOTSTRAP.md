@@ -330,14 +330,25 @@ a completion menu runs, so a focus change then does not move the tint until the 
 
 ### cswap auto-switching (launchd)
 
-The `launchagent` package ships `com.user.cswap-auto.plist`, which runs the same minutely check as the Linux timer.
-Apply the settings first, then load the agent:
+`config/launchd/com.user.cswap-auto.plist` runs the same minutely check as the Linux timer. It is a LaunchDaemon that
+runs as your account, so it keeps running with nobody logged in. Apply the settings first, then install it:
 
 ```bash
 bash ~/dotfiles/scripts/cswap-autoswitch-deploy.sh
-cd ~/dotfiles/stow && stow --dotfiles --no-folding --ignore='\.DS_Store$' --target="$HOME" launchagent
-launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.user.cswap-auto.plist
+sudo ~/dotfiles/scripts/cswap-daemon-deploy.sh
 ```
+
+The daemon cannot reach the login keychain, so each account's credentials have to be in cswap's own files,
+`~/.claude-swap-backup/credentials/` (mode 0600, base64 and not encrypted, as on Linux). A shell that also runs outside
+the desktop login, such as a Rex pane, writes them there: run `cswap login <num>` in one for each account that
+`cswap list` shows there with `no credentials`. A cswap command that saves an account from a desktop terminal, the
+dashboard and the menu bar included, moves that account back into the login keychain and out of the daemon's reach, so
+manage accounts from a Rex pane.
+
+A switch reaches the Claude Code sessions that read `~/.claude/.credentials.json`, which are the ones outside the
+desktop login. Claude Code started from a desktop terminal reads the login keychain first and stays on its account.
+
+With FileVault on, nothing runs after a restart until the disk is unlocked.
 
 Read switch decisions from `~/Library/Logs/cswap-auto.log`. A tick that finds nothing to do exits 2, which launchd
 records without treating it as a crash.
