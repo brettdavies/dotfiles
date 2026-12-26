@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # run-tests: parallel
 # Tests for stow/local/dot-local/bin/devbox-unlock, which sends mbp-devbox's FileVault password over the home network
-# after a restart, and only to the machine that proves its host key and refuses public keys.
+# after a restart, and only to the machine that proves its host key.
 #
 # Stubs answer from files in $FIXTURE: tailscale fails unless `pong` exists; ssh prints the reply for its address in
 # `offers.<address>` for the probe that asks which logins are on offer, and for a password login writes what
@@ -12,8 +12,8 @@
 bats_require_minimum_version 1.5.0
 
 UNLOCK="$BATS_TEST_DIRNAME/../stow/local/dot-local/bin/devbox-unlock"
-LOCKED='brett@host: Permission denied (password,keyboard-interactive).'
-UNLOCKED='brett@host: Permission denied (publickey,password,keyboard-interactive).'
+# What macOS 26 answers to a probe, locked or not.
+OFFERS='brett@host: Permission denied (publickey,password,keyboard-interactive).'
 
 setup_file() {
   local stubs="$BATS_FILE_TMPDIR/stubs"
@@ -28,7 +28,8 @@ printf '%s\n' "$*" >>"$FIXTURE/ssh.log"
 for arg; do case "$arg" in brett@*) address=${arg#brett@} ;; esac; done
 case "$*" in
   *PreferredAuthentications=none*) cat "$FIXTURE/offers.$address" 2>/dev/null || echo "ssh: connect to host: timed out" ;;
-  *) "$SSH_ASKPASS" prompt >"$FIXTURE/sent.$address"; cat "$FIXTURE/login" 2>/dev/null ;;
+  *) "$SSH_ASKPASS" prompt >"$FIXTURE/sent.$address"; cat "$FIXTURE/login" 2>/dev/null
+    [ ! -e "$FIXTURE/unlocked" ] || exit 0 ;;
 esac
 exit 255
 EOF
@@ -88,8 +89,8 @@ setup() {
   done
 }
 
-@test "locked at the recorded address: sends the password once, with the host key pinned, and never prints it" {
-  echo "$LOCKED" >"$FIXTURE/offers.192.168.1.195"
+@test "off the tailnet at the recorded address: sends the password once, with the host key pinned, and never prints it" {
+  echo "$OFFERS" >"$FIXTURE/offers.192.168.1.195"
   run "$UNLOCK"
   [ "$status" -eq 0 ]
   [ "$(cat "$FIXTURE/sent.192.168.1.195")" = stub-password ]
@@ -99,17 +100,25 @@ setup() {
   [ "$(grep -c 'HostKeyAlias=mbp-devbox.*StrictHostKeyChecking=yes' "$FIXTURE/ssh.log")" = "$(wc -l <"$FIXTURE/ssh.log" | tr -d ' ')" ]
 }
 
-@test "a host that offers public keys is unlocked, so it gets no password" {
-  echo "$UNLOCKED" >"$FIXTURE/offers.192.168.1.195"
+@test "an unlocked machine off the tailnet: says so, and the login counts as a try" {
+  echo "$OFFERS" >"$FIXTURE/offers.192.168.1.195"
+  touch "$FIXTURE/unlocked"
   run "$UNLOCK"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"unlocked at 192.168.1.195 but off the tailnet"* ]]
+  [[ "$output" == *"was already unlocked"* ]]
+  [ "$(cat "$DEVBOX_UNLOCK_STATE/tries")" = 1 ]
+}
+
+@test "a host whose key does not match gets no password" {
+  echo 'Host key verification failed.' >"$FIXTURE/offers.192.168.1.195"
+  run "$UNLOCK"
+  [ "$status" -eq 0 ]
   [ ! -e "$FIXTURE/sent.192.168.1.195" ]
 }
 
 @test "a changed address: finds the machine by its host key and sends nothing to the others" {
   printf '192.168.1.110 ssh-ed25519 AAAAother\n192.168.1.142 ssh-ed25519 AAAAdevbox\n' >"$FIXTURE/scan"
-  echo "$LOCKED" | tee "$FIXTURE/offers.192.168.1.142" >"$FIXTURE/offers.192.168.1.110"
+  echo "$OFFERS" | tee "$FIXTURE/offers.192.168.1.142" >"$FIXTURE/offers.192.168.1.110"
   run "$UNLOCK"
   [ "$status" -eq 0 ]
   [ -e "$FIXTURE/sent.192.168.1.142" ]
@@ -126,7 +135,7 @@ setup() {
 }
 
 @test "a refused password fails at once and is not sent again" {
-  echo "$LOCKED" | tee "$FIXTURE/login" >"$FIXTURE/offers.192.168.1.195"
+  echo "$OFFERS" | tee "$FIXTURE/login" >"$FIXTURE/offers.192.168.1.195"
   run "$UNLOCK"
   [ "$status" -eq 1 ]
   [[ "$output" == *"ERROR: password-refused:"*"next: "* ]]
@@ -137,7 +146,7 @@ setup() {
 }
 
 @test "after three passwords with no return to the tailnet it stops and says so in the unit's status" {
-  echo "$LOCKED" >"$FIXTURE/offers.192.168.1.195"
+  echo "$OFFERS" >"$FIXTURE/offers.192.168.1.195"
   for _ in 1 2 3; do
     run "$UNLOCK"
     [ "$status" -eq 0 ]
@@ -146,11 +155,11 @@ setup() {
   run "$UNLOCK"
   [ "$status" -eq 1 ]
   [ ! -e "$FIXTURE/sent.192.168.1.195" ]
-  grep -q 'still-locked: .*next: ' "$FIXTURE/notify"
+  grep -q 'still-off-tailnet: .*next: ' "$FIXTURE/notify"
 }
 
 @test "1Password down: fails before any login and spends no try" {
-  echo "$LOCKED" >"$FIXTURE/offers.192.168.1.195"
+  echo "$OFFERS" >"$FIXTURE/offers.192.168.1.195"
   touch "$FIXTURE/op-down"
   run "$UNLOCK"
   [ "$status" -eq 1 ]

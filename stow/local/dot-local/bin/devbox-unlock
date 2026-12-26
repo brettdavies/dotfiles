@@ -2,14 +2,15 @@
 # devbox-unlock - unlock mbp-devbox's FileVault disk over the home network after a restart.
 #
 # A Mac with FileVault on waits after boot for a password, and Tailscale starts only once the disk is unlocked. Until
-# then macOS 26 answers SSH on the home network with password login alone, and a correct password unlocks the disk
-# (apple_ssh_and_filevault(7)). devbox-unlock.timer runs this script every minute on the Linux server:
+# then macOS 26 answers SSH on the home network, and a correct password unlocks the disk (apple_ssh_and_filevault(7)).
+# devbox-unlock.timer runs this script every minute on the Linux server:
 #   - on the tailnet: record the home-network address tailscale reached it at, forget earlier tries, exit 0;
 #   - off the tailnet: find it at that address, or by its host key elsewhere in the same /24, and send the password.
 #
-# The password goes only to a host that proves the key ~/.ssh/known_hosts holds for mbp-devbox, and only while that
-# host refuses public keys, which an unlocked macOS sshd offers. It travels from 1Password to ssh through a pipe, never
-# an argv, an environment variable, or a file.
+# The password goes only to a host that proves the key ~/.ssh/known_hosts holds for mbp-devbox. A locked macOS sshd
+# offers the same login methods as an unlocked one, so an unlocked machine that is off the tailnet gets it too, as a
+# login that runs `true`. It travels from 1Password to ssh through a pipe, never an argv, an environment variable, or a
+# file.
 #
 # A refused password, or three sent with no return to the tailnet, ends the tries until the machine is back, because
 # macOS delays logins after repeated failures. Exit 0 when there is nothing to do or a password went out; 1 when a
@@ -104,8 +105,8 @@ address=
 
 tries=0
 [ ! -f "$STATE/tries" ] || read -r tries <"$STATE/tries"
-[ "$tries" -lt "$MAX_TRIES" ] || fail still-locked "$HOST did not come back after the password was sent" \
-  "unlock $HOST at its screen, and check the password in the 1Password item $PASSWORD_ITEM"
+[ "$tries" -lt "$MAX_TRIES" ] || fail still-off-tailnet "$HOST did not come back after $MAX_TRIES passwords" \
+  "unlock $HOST at its screen and check that Tailscale runs there"
 
 offered="$(lan_ssh "$address" -o PreferredAuthentications=none -o BatchMode=yes)"
 if [[ "$offered" != *"Permission denied ("* ]]; then
@@ -122,27 +123,21 @@ if [[ "$offered" != *"Permission denied ("* ]]; then
   offered="$(lan_ssh "$address" -o PreferredAuthentications=none -o BatchMode=yes)"
 fi
 
-case "$offered" in
-  *"Permission denied ("*publickey*)
-    echo "$PROG: $HOST is unlocked at $address but off the tailnet"
-    exit 0
-    ;;
-  *"Permission denied ("*password*) ;;
-  *)
-    echo "$PROG: $HOST at $address offers no password login: ${offered##*$'\n'}"
-    exit 0
-    ;;
-esac
+if [[ "$offered" != *"Permission denied ("*password* ]]; then
+  echo "$PROG: $HOST at $address offers no password login: ${offered##*$'\n'}"
+  exit 0
+fi
 
 print_password 2>/dev/null | grep . >/dev/null || fail no-password "the password could not be read from 1Password" \
   "run $READ_FIELD $PASSWORD_ITEM password >/dev/null and fix what it names"
 
 echo "$((tries + 1))" >"$STATE/tries"
-echo "$PROG: $HOST is locked at $address; sending the password (try $((tries + 1)) of $MAX_TRIES)"
+echo "$PROG: $HOST is at $address and off the tailnet; sending the password (try $((tries + 1)) of $MAX_TRIES)"
 # The unlock ends the connection without closing it, so ssh is ended by its keepalives or by timeout.
 result="$(DEVBOX_UNLOCK_ASKPASS=1 SSH_ASKPASS="${BASH_SOURCE[0]}" SSH_ASKPASS_REQUIRE=force lan_ssh "$address" \
   -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1 \
-  -o ServerAliveInterval=5 -o ServerAliveCountMax=3)"
+  -o ServerAliveInterval=5 -o ServerAliveCountMax=3)" \
+  && echo "$PROG: $HOST was already unlocked"
 if [[ "$result" == *"Permission denied"* ]]; then
   echo "$MAX_TRIES" >"$STATE/tries"
   fail password-refused "$HOST refused the password" \
