@@ -1,7 +1,7 @@
 {
   "version": 1,
   "accounts": {
-    "@ACCOUNT@": { "principals": ["tailscale:@TAILSCALE_LOGIN@"] }
+    "@ACCOUNT@": { "principals": ["tailscale:@TAILSCALE_LOGIN@", "tailscale:tag:devbox"] }
   },
   "defaults": { "tailscale:@TAILSCALE_LOGIN@": "@ACCOUNT@" }
 }

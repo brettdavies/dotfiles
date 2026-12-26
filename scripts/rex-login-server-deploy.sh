@@ -9,7 +9,8 @@ set -euo pipefail
 #                              ->  /etc/systemd/system/rex-login-server.service.d/
 #
 # The repo is public, so accounts.jsonc is a template: the Tailscale login it
-# lets in comes from --login at deploy time and never lands in git. The rex
+# lets in comes from --login at deploy time and never lands in git. It also
+# lets in devices tagged tag:devbox, which have no login of their own. The rex
 # package itself comes from Superlogical's install script (BOOTSTRAP.md § Rex
 # login server), which needs a pre-release token this repo does not hold.
 #

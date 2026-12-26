@@ -31,7 +31,7 @@ setup() {
   run python3 -B -I -c '
 import json, sys
 f = json.load(open(sys.argv[1]))
-assert f["accounts"] == {sys.argv[3]: {"principals": ["tailscale:" + sys.argv[2]]}}, f
+assert f["accounts"] == {sys.argv[3]: {"principals": ["tailscale:" + sys.argv[2], "tailscale:tag:devbox"]}}, f
 assert f["defaults"] == {"tailscale:" + sys.argv[2]: sys.argv[3]}, f
 ' "$ACCOUNTS" "$LOGIN" "$ME"
   [ "$status" -eq 0 ]
@@ -41,7 +41,7 @@ assert f["defaults"] == {"tailscale:" + sys.argv[2]: sys.argv[3]}, f
 @test "the account defaults to SUDO_USER, and --account overrides it" {
   SUDO_USER=root run "$SCRIPT" --login "$LOGIN" --root "$ROOT"
   [ "$status" -eq 0 ]
-  grep -qF '"root": { "principals": ["tailscale:someone@example.com"] }' "$ACCOUNTS"
+  grep -qF '"root": { "principals": ["tailscale:someone@example.com", ' "$ACCOUNTS"
   SUDO_USER=root run "$SCRIPT" --login "$LOGIN" --account "$ME" --root "$ROOT"
   [ "$status" -eq 0 ]
   grep -qF "\"$ME\": { \"principals\"" "$ACCOUNTS"
