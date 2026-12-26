@@ -234,6 +234,14 @@ never prompts. launchd reads the plist only at boot, so a change reaches GUI app
 reboot. `tests/launchd-user-path.bats` stubs `uname`, `plutil`, `stat`, `sysctl`, and `sudo`, and points
 `LAUNCHD_USER_PLIST` at a sandbox file.
 
+### cswap LaunchDaemon (`config/launchd/com.user.cswap-auto.plist`)
+
+macOS only. The cswap rotation check is a LaunchDaemon, because launchd runs a LaunchAgent only while its user is logged
+in at the desktop. `sudo scripts/cswap-daemon-deploy.sh` fills in the calling account and its home, copies the plist to
+`/Library/LaunchDaemons/`, and loads it. The daemon reads credentials from cswap's files, never the login keychain
+(BOOTSTRAP.md § cswap auto-switching (launchd)). `tests/cswap-daemon-deploy.bats` drives the copy through
+`CSWAP_DAEMON_DIR`.
+
 ### Touch ID for sudo (`config/pam.d/sudo_local`)
 
 macOS only. `config/pam.d/sudo_local` holds one line, the one `/etc/pam.d/sudo_local.template` ships commented out:
