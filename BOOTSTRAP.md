@@ -624,10 +624,11 @@ sudo ~/dotfiles/scripts/tailscale-serve-deploy.sh
 
 ### Rex login server
 
-The Rex login server lets Rex for Mac use the GPU server as a remote host. Each connection runs as the caller's own
-account, on the same server a local `rex` command reaches, so local and remote see the same sessions. It identifies
+The Rex login server lets Rex for Mac use the GPU server as a remote host. Each connection runs as the account the caller
+is mapped to, on the same server a local `rex` command reaches, so local and remote see the same sessions. It identifies
 callers by their Tailscale login, through the host's own tailscaled, and `/etc/rex/accounts.jsonc` maps each login to an
-account.
+account. A tagged device has no login, so the file lets in every device tagged `tag:devbox` as the same account: any
+process on such a device can open a terminal as that account, with no password or key. The script refuses root.
 
 Install the `rex` package first with the install command on Superlogical's
 [Linux install page](https://www.superlogical.com/rex/docs/linux/installation), on the preview channel. Until the first
@@ -647,7 +648,8 @@ sudo ~/dotfiles/scripts/rex-login-server-deploy.sh --login <tailscale-login>
 
 The listener is plain HTTP on port 7297 of the host's tailnet addresses, which WireGuard encrypts. In Rex for Mac,
 choose **Add Remote Host…** and enter the host's tailnet name. The client tries HTTPS on 443 and 7297 before HTTP
-on 7297. `rex client ls` on the server shows each connected client's Tailscale login in its `principal` column.
+on 7297. `rex client ls` on the server shows each connected client's Tailscale login, or a tagged device's tag, in its
+`principal` column.
 
 ### cswap auto-switching (systemd)
 

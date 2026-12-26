@@ -87,7 +87,8 @@ are version-controlled in `config/systemd/system/` and deployed via dedicated sc
   operator and checkout path; re-runs `scripts/tailscale-serve-setup.sh` on every tailscaled start
 - `rex-login-server.service.d/tailnet-listen.conf`: a drop-in for the unit the `rex` package ships, deployed by
   `scripts/rex-login-server-deploy.sh` together with `/etc/rex/accounts.jsonc`, which it renders from
-  `config/rex/accounts.jsonc` with the Tailscale login given on its command line
+  `config/rex/accounts.jsonc` with the Tailscale login given on its command line; the file also lets in devices tagged
+  `tag:devbox`
 
 **Pattern for adding new system-level units:**
 
