@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # One-shot enable script for the Linux server's scheduled jobs and long-running user services. The timers run the
 # GitHub stars sync, the daily brew and uv tool upgrades, the save of the operator's own Rex tabs every 2 minutes, the
-# daily NVIDIA check, and the daily watch for the 620-server NVIDIA driver. The service keeps the account's Rex server
-# running with no client connected. agent-slot's install links and enables agent-slot's own timers.
+# daily NVIDIA check, the daily watch for the 620-server NVIDIA driver, and the health check of Ad Astra's data job
+# every 2 minutes. The services keep the account's Rex server running with no client connected and run Ad Astra's data
+# job. agent-slot's install links and enables agent-slot's own timers.
 #
 # The units ship in the shared `local` package and carry ConditionHost=bigdaddy, so a deploy on any other host leaves
 # them inert. This script enables them on that host and retires the crontab lines the timers replace.
 #
 # The stars sync authenticates with a read-only GitHub token that the units load from ~/.config/github-stars/env. When
 # that file is missing, this script writes it from 1Password through the 1password skill's read_field.sh; without
-# either, the sync falls back to the gh login. Idempotent and safe to re-run.
+# either, the sync falls back to the gh login. Ad Astra's data job and its health check start only once
+# ~/.config/ad-astra-job/env exists, which this script never writes, so enabling them first changes nothing. Writing
+# the file starts the job at the next boot or login; `systemctl --user start ad-astra-job.service` starts it at once.
+# Idempotent and safe to re-run.
 #
 # Usage: bash scripts/host-jobs-enable.sh
 
@@ -37,9 +41,11 @@ TIMERS=(
   rexurrect-save.timer
   nvidia-gpu-verify.timer
   nvidia-lts-watch.timer
+  ad-astra-job-health.timer
 )
 SERVICES=(
   rex-server.service
+  ad-astra-job.service
 )
 RETIRED_CRON='(sync-to-pool|pool-sync-check|github-stars)[.]sh'
 OP_SKILL="${OP_SKILL:-$HOME/.claude/skills/1password/scripts}"
@@ -71,7 +77,7 @@ done
 
 # systemd fails a start that waits when the first try exits, though Restart= goes on retrying, and the Rex server's
 # first try exits while the login server's own server holds the account socket. Under set -e that failure would end
-# this script.
+# this script. The data job's start waits up to 30 minutes for its first turn.
 for service in "${SERVICES[@]}"; do
   echo "==> systemctl --user enable --now --no-block ${service}"
   systemctl --user enable --now --no-block "$service"

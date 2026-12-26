@@ -732,7 +732,10 @@ run the same `scripts/upgrade/` scripts as the macOS agents. The uv unit is orde
 runs after downtime still upgrade uv first, and each unit has a start timeout (2 hours for brew, 1 hour for uv) so a
 wedged fetch fails the run instead of holding the unit. Like the server's other scheduled jobs they carry a host
 condition, so a deploy leaves them inert on every other Linux host. On the server, a deploy restarts only timers that
-are already enabled, so both stay off until `scripts/host-jobs-enable.sh` enables them with the rest:
+are already enabled, so both stay off until `scripts/host-jobs-enable.sh` enables them with the rest. The same script
+enables `ad-astra-job.service` and `ad-astra-job-health.timer`, which start nothing until
+`~/.config/ad-astra-job/env` exists; once it does, the service starts at the next boot or login, or at once with
+`systemctl --user start ad-astra-job.service`:
 
 ```bash
 bash ~/dotfiles/scripts/host-jobs-enable.sh
