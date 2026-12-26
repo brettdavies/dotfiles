@@ -24,6 +24,7 @@ HOST_JOBS=(
   "$LOCAL_UNITS/rexurrect-save"
   "$LOCAL_UNITS/nvidia-gpu-verify"
   "$LOCAL_UNITS/nvidia-lts-watch"
+  "$LOCAL_UNITS/devbox-unlock"
   "$LOCAL_UNITS/search-presence-weekly"
   "$LOCAL_UNITS/search-presence-release"
 )

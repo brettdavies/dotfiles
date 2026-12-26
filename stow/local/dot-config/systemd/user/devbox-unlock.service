@@ -1,0 +1,15 @@
+[Unit]
+Description=Unlock mbp-devbox's FileVault disk after it restarts
+ConditionHost=bigdaddy
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+# The script sets the unit's status text through systemd-notify, which is not the main process, and the failed-units
+# notice at session start shows that text beside the unit's name.
+NotifyAccess=all
+ExecStart=%h/.local/bin/devbox-unlock
+TimeoutStartSec=180
+
+# Hardening
+NoNewPrivileges=true

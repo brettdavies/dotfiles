@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# devbox-unlock - unlock mbp-devbox's FileVault disk over the home network after a restart.
+#
+# A Mac with FileVault on waits after boot for a password, and Tailscale starts only once the disk is unlocked. Until
+# then macOS 26 answers SSH on the home network with password login alone, and a correct password unlocks the disk
+# (apple_ssh_and_filevault(7)). devbox-unlock.timer runs this script every minute on the Linux server:
+#   - on the tailnet: record the home-network address tailscale reached it at, forget earlier tries, exit 0;
+#   - off the tailnet: find it at that address, or by its host key elsewhere in the same /24, and send the password.
+#
+# The password goes only to a host that proves the key ~/.ssh/known_hosts holds for mbp-devbox, and only while that
+# host refuses public keys, which an unlocked macOS sshd offers. It travels from 1Password to ssh through a pipe, never
+# an argv, an environment variable, or a file.
+#
+# A refused password, or three sent with no return to the tailnet, ends the tries until the machine is back, because
+# macOS delays logins after repeated failures. Exit 0 when there is nothing to do or a password went out; 1 when a
+# person has to act, with the unit's status text naming the next step; 2 on a usage error.
+set -uo pipefail
+
+PROG=devbox-unlock
+HOST=mbp-devbox
+LOGIN=brett
+MAX_TRIES=3
+# 1Password item "Mac Dev Box - Login (mbp-m1-16gb)"
+PASSWORD_ITEM=o7i5hzm6o52gzc3hihwpp2ja44
+READ_FIELD="${OP_SKILL:-$HOME/.claude/skills/1password/scripts}/read_field.sh"
+STATE="${DEVBOX_UNLOCK_STATE:-$HOME/.local/state/devbox-unlock}"
+KNOWN_HOSTS="${DEVBOX_UNLOCK_KNOWN_HOSTS:-$HOME/.ssh/known_hosts}"
+
+# A systemd unit has no 1Password token; zsh reads it from the profile, for this one command.
+print_password() {
+  # shellcheck disable=SC2016  # $0 and $@ are the inner shell's
+  zsh -c 'exec "$0" "$@"' "$READ_FIELD" "$PASSWORD_ITEM" password
+}
+
+# ssh runs this script as its SSH_ASKPASS program and reads the password from stdout.
+if [ -n "${DEVBOX_UNLOCK_ASKPASS:-}" ]; then
+  print_password
+  exit
+fi
+
+usage() {
+  cat <<EOF
+usage: $PROG [-h | --help]
+
+Unlock $HOST's FileVault disk over the home network when it is waiting for a
+password after a restart. Does nothing while $HOST is on the tailnet.
+After a failure is fixed, start the tries again with: trash $STATE/tries
+EOF
+}
+
+case "$#:${1:-}" in
+  0:) ;;
+  1:-h | 1:--help)
+    usage
+    exit 0
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac
+
+fail() {
+  printf 'ERROR: %s: %s\nnext: %s\n' "$1" "$2" "$3" >&2
+  [ -z "${NOTIFY_SOCKET:-}" ] || systemd-notify --status="$1: $2; next: $3"
+  exit 1
+}
+
+# lan_ssh ADDRESS OPTION...: ssh to ADDRESS, accepting only the host key known_hosts holds for $HOST.
+lan_ssh() {
+  local address="$1"
+  shift
+  timeout 45 ssh -F /dev/null -o "HostKeyAlias=$HOST" -o "UserKnownHostsFile=$KNOWN_HOSTS" \
+    -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ConnectTimeout=5 \
+    -o PubkeyAuthentication=no "$@" "$LOGIN@$address" true </dev/null 2>&1
+}
+
+# address_by_key SUBNET: the address in SUBNET.0/24 that offers a host key known_hosts holds for $HOST.
+address_by_key() {
+  local keys
+  keys="$(ssh-keygen -F "$HOST" -f "$KNOWN_HOSTS" | awk '!/^#/ { print $3 }')"
+  [ -n "$keys" ] || return 1
+  printf "$1.%s\n" {1..254} | timeout 20 ssh-keyscan -T 3 -f - 2>/dev/null \
+    | awk -v keys="$keys" 'BEGIN { split(keys, k, "\n"); for (i in k) want[k[i]] } $3 in want { print $1; exit }'
+}
+
+mkdir -p "$STATE"
+
+if pong="$(tailscale ping --c 1 --timeout 5s "$HOST" 2>/dev/null)"; then
+  if [[ "$pong" =~ via\ ((192\.168|10|172)\.[0-9.]+): ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}" >"$STATE/address"
+  fi
+  if [ -e "$STATE/tries" ]; then
+    echo "$PROG: $HOST is back on the tailnet"
+    trash "$STATE/tries"
+  fi
+  exit 0
+fi
+
+address=
+[ ! -f "$STATE/address" ] || read -r address <"$STATE/address"
+[ -n "$address" ] || fail no-address "$HOST is off the tailnet and its home address was never recorded" \
+  "unlock $HOST at its screen; the next run after that records the address"
+
+tries=0
+[ ! -f "$STATE/tries" ] || read -r tries <"$STATE/tries"
+[ "$tries" -lt "$MAX_TRIES" ] || fail still-locked "$HOST did not come back after the password was sent" \
+  "unlock $HOST at its screen, and check the password in the 1Password item $PASSWORD_ITEM"
+
+offered="$(lan_ssh "$address" -o PreferredAuthentications=none -o BatchMode=yes)"
+if [[ "$offered" != *"Permission denied ("* ]]; then
+  # A sweep of the subnet at most every 10 minutes, so a machine that is off costs little.
+  if [ -n "$(find "$STATE/swept" -mmin -10 2>/dev/null)" ]; then
+    exit 0
+  fi
+  : >"$STATE/swept"
+  address="$(address_by_key "${address%.*}")"
+  if [ -z "$address" ]; then
+    echo "$PROG: $HOST is on neither the tailnet nor the home network"
+    exit 0
+  fi
+  offered="$(lan_ssh "$address" -o PreferredAuthentications=none -o BatchMode=yes)"
+fi
+
+case "$offered" in
+  *"Permission denied ("*publickey*)
+    echo "$PROG: $HOST is unlocked at $address but off the tailnet"
+    exit 0
+    ;;
+  *"Permission denied ("*password*) ;;
+  *)
+    echo "$PROG: $HOST at $address offers no password login: ${offered##*$'\n'}"
+    exit 0
+    ;;
+esac
+
+print_password 2>/dev/null | grep . >/dev/null || fail no-password "the password could not be read from 1Password" \
+  "run $READ_FIELD $PASSWORD_ITEM password >/dev/null and fix what it names"
+
+echo "$((tries + 1))" >"$STATE/tries"
+echo "$PROG: $HOST is locked at $address; sending the password (try $((tries + 1)) of $MAX_TRIES)"
+# The unlock ends the connection without closing it, so ssh is ended by its keepalives or by timeout.
+result="$(DEVBOX_UNLOCK_ASKPASS=1 SSH_ASKPASS="${BASH_SOURCE[0]}" SSH_ASKPASS_REQUIRE=force lan_ssh "$address" \
+  -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1 \
+  -o ServerAliveInterval=5 -o ServerAliveCountMax=3)"
+if [[ "$result" == *"Permission denied"* ]]; then
+  echo "$MAX_TRIES" >"$STATE/tries"
+  fail password-refused "$HOST refused the password" \
+    "unlock $HOST at its screen, and correct the password in the 1Password item $PASSWORD_ITEM"
+fi
