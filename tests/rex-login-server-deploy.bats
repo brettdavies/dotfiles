@@ -39,10 +39,10 @@ assert f["defaults"] == {"tailscale:" + sys.argv[2]: sys.argv[3]}, f
 }
 
 @test "the account defaults to SUDO_USER, and --account overrides it" {
-  SUDO_USER=root run "$SCRIPT" --login "$LOGIN" --root "$ROOT"
+  SUDO_USER=sync run "$SCRIPT" --login "$LOGIN" --root "$ROOT"
   [ "$status" -eq 0 ]
-  grep -qF '"root": { "principals": ["tailscale:someone@example.com", ' "$ACCOUNTS"
-  SUDO_USER=root run "$SCRIPT" --login "$LOGIN" --account "$ME" --root "$ROOT"
+  grep -qF '"sync": { "principals": ["tailscale:someone@example.com", "tailscale:tag:devbox"] }' "$ACCOUNTS"
+  SUDO_USER=sync run "$SCRIPT" --login "$LOGIN" --account "$ME" --root "$ROOT"
   [ "$status" -eq 0 ]
   grep -qF "\"$ME\": { \"principals\"" "$ACCOUNTS"
 }
@@ -96,6 +96,15 @@ assert f["defaults"] == {"tailscale:" + sys.argv[2]: sys.argv[3]}, f
   done
   run "$SCRIPT" --login "$LOGIN" --account 'Bad"Name' --root "$ROOT"
   [ "$status" -eq 2 ]
+  [ ! -e "$ACCOUNTS" ]
+}
+
+@test "root fails the pre-flight, named or by default, since the file lets in tagged devices (exit 1)" {
+  run "$SCRIPT" --login "$LOGIN" --account root --root "$ROOT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FATAL: root is refused"* ]]
+  SUDO_USER=root run "$SCRIPT" --login "$LOGIN" --root "$ROOT"
+  [ "$status" -eq 1 ]
   [ ! -e "$ACCOUNTS" ]
 }
 
