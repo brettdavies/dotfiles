@@ -151,6 +151,7 @@ knowing where the underlying implementation lives.
 | ----------------------- | ---------------------------------------------------------------------------------------------- |
 | `brave-search`          | Query the Brave Search API, printing ranked results as plain text or raw JSON                  |
 | `charcount`             | Count characters against platform length caps, exiting non-zero so it gates in scripts         |
+| `devbox-unlock`         | Unlock `mbp-devbox`'s FileVault disk over the home network after it restarts, by timer         |
 | `env`                   | Put `~/.local/bin` on `PATH` for user-installed binaries                                       |
 | `gh-revision-audit`     | List your issues and PRs that still carry prior edit revisions on GitHub                       |
 | `github-stars`          | Clone and update starred GitHub repos under `~/github-stars`, run by the `github-stars` timers |
