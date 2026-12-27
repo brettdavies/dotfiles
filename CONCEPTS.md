@@ -40,16 +40,13 @@ back to a non-interactive path: ssh-based signing, service-account token reads.
 
 ### qmd daemon host
 
-A deployed dotfiles host that runs its own `qmd serve` bound to loopback and routes CLI queries to it through
-`QMD_REMOTE_URL`, so the heavy models stay warm across invocations instead of cold-loading per call. Each such host owns
-its own sqlite index and its own embed, rerank and generate models; no query crosses the tailnet. Every host in the
-fleet is one of these.
+A Linux host that runs its own `qmd serve` bound to loopback and routes CLI queries to it through `QMD_REMOTE_URL`, so
+the heavy models stay warm across invocations instead of cold-loading per call. It owns its sqlite index and its embed,
+rerank and generate models, and systemd timers keep the index fresh. Low-vram mode disposes and reloads one heavy model
+at a time, which holds the peak down on a GPU shared with other work.
 
-Hosts differ only in resident footprint, which follows the memory available. The VRAM-constrained headless host runs
-low-vram mode, disposing and reloading one heavy model at a time to hold the peak down while sharing a GPU with other
-work. The workstation has unified-memory headroom and keeps all three resident, spending footprint to avoid the
-per-stage reload latency. The scheduled index jobs are the same set on both, expressed as systemd timers on Linux and
-launch agents on macOS.
+The macOS workstation is not one: it holds no index and no models, and its `qmd` runs the read-only commands on the
+Linux server over ssh.
 
 ## Packages
 

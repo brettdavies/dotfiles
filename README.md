@@ -43,7 +43,7 @@ dotfiles/
 ├── config/
 │   ├── shell/             Shell fragments auto-sourced by .profile
 │   ├── git/               Per-platform git config templates
-│   ├── qmd/               Per-platform qmd collections templates
+│   ├── qmd/               qmd collections template (Linux)
 │   ├── apt/preferences.d/ apt pins copied to /etc/apt/preferences.d: the NVIDIA -server guard (via nvidia-deploy.sh)
 │   ├── apparmor.d/        System-level AppArmor profiles (deployed via apparmor-deploy.sh)
 │   ├── launchd/           macOS launchd user PATH for GUI apps and LaunchAgents (via launchd-user-path.sh)
@@ -61,7 +61,7 @@ dotfiles/
 │   ├── nvidia-deploy.sh   Copy config/apt/preferences.d into /etc/apt/preferences.d (--check: read only)
 │   ├── playwright-browsers-deploy.sh  The system browser set into the shared cache, from config/playwright/browsers.pin (curl + unzip; --check: read only)
 │   ├── playwright-deps-deploy.sh  Playwright browser launch provisioning (the set, plus apparmor and opt-in browser deps on Linux)
-│   ├── *-enable.sh        Service enablers (qmd-serve, qmd-launchd, host-jobs)
+│   ├── *-enable.sh        Service enablers (qmd-serve, host-jobs)
 │   ├── tailscale-serve-setup.sh   Reproducible tailnet serve config (svc:ollama, svc:codex-proxy, svc:openseo)
 │   ├── tailscale-serve-deploy.sh  System unit that re-runs the serve setup on every tailscaled start
 │   ├── rex-login-server-deploy.sh Rex login server accounts + tailnet listener, then enable the service
@@ -125,7 +125,7 @@ Each directory under `stow/` is a package. Files prefixed with `dot-` become dot
 | `ollama`            | systemd service override binding Ollama to loopback `127.0.0.1:11434`; system-level, stowed into `/etc` with `sudo` (Linux only) |
 | `opencode`          | `.config/opencode/config.json`                                                                                                   |
 | `pip`               | `.config/pip/pip.conf`                                                                                                           |
-| `qmd`               | `.local/bin/qmd` wrapper (both platforms); the qmd-serve daemon and index-timer units ship in `local` (Linux)                    |
+| `qmd`               | `.local/bin/qmd` wrapper: the local fork on Linux, ssh to the Linux server on macOS; daemon and timer units ship in `local`      |
 | `rex`               | `.config/rex/`: Rex's `init.lua` and the dev layout actions; rexurrect's `config.toml`                                           |
 | `rclone`            | `.config/rclone/`, Box bisync systemd service + timer (Linux only)                                                               |
 | `rust`              | `rustup-update.service` + `.timer` (nightly `rustup update stable --no-self-update`; units land on Linux only)                   |
@@ -374,7 +374,7 @@ it spawns push interactive zsh past its budget with nothing about the config hav
 | `models.sh`         | AI/ML model storage locations                                  |
 | `platform-linux.sh` | Linux-specific platform checks and config                      |
 | `python.sh`         | Python tooling config                                          |
-| `qmd.sh`            | `QMD_REMOTE_URL` export (qmd-serve daemon URL)                 |
+| `qmd.sh`            | `QMD_REMOTE_URL` export (qmd-serve daemon URL) — Linux         |
 | `run-flags.sh`      | Runtime performance env vars (CUDA, io_uring, PyTorch) — Linux |
 | `supply-chain.sh`   | Supply-chain safety (package age gates)                        |
 | `taildrive.sh`      | Taildrive mount helpers (macOS)                                |

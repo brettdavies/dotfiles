@@ -4,8 +4,7 @@
 # Run: bats tests/launchagents.bats
 #
 # launchd starts an agent with its own user PATH, never the shell config chain,
-# so each agent sets the PATH its command needs before it execs. Agent-specific
-# PATH rules (the qmd dispatcher ordering) live in tests/qmd-serve.bats.
+# so each agent sets the PATH its command needs before it execs.
 
 bats_require_minimum_version 1.5.0
 

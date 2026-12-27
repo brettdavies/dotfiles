@@ -275,25 +275,15 @@ while IFS= read -r ext; do
 done < ~/dotfiles/stow/cursor/extensions.txt
 ```
 
-### QMD LaunchAgents (Knowledge-Base Index Maintenance)
+### qmd Search
 
-macOS port of the Linux systemd timers under `stow/local/dot-config/systemd/user/`. Three LaunchAgents keep the qmd
-knowledge-base index fresh:
-
-| Agent                  | Schedule              | What it does                                                            |
-| ---------------------- | --------------------- | ----------------------------------------------------------------------- |
-| `com.user.qmd-update`  | every 5 min + at load | `qmd update` (re-index changed files)                                   |
-| `com.user.qmd-embed`   | every 5 min + at load | `qmd embed` with throttled batches (avoids Apple Silicon KV-cache wall) |
-| `com.user.qmd-cleanup` | nightly 03:00         | `qmd cleanup` (deeper vacuum, drop stale rerank cache)                  |
-
-After `stow-deploy --all` symlinks the plists into `~/Library/LaunchAgents/`, bootstrap them into the user's GUI domain:
+macOS keeps no qmd index and runs no qmd daemon. The stowed `~/.local/bin/qmd` runs the read-only commands (`query`,
+`search`, `vsearch`, `get`, `multi-get`, `ls`, `status`, `collection list`) over ssh on the Linux server, and refuses
+every other command with exit 2. It needs key-based ssh to that host's `~/.ssh/config` alias. Check it with:
 
 ```bash
-bash ~/dotfiles/scripts/qmd-launchd-enable.sh
+qmd status
 ```
-
-The script is idempotent — safe to re-run after editing a plist. Logs land in `~/dotfiles/scripts/qmd-launchd/logs/`
-(gitignored). Stop an agent with `launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.user.qmd-<name>.plist`.
 
 ### Rectangle Window Manager
 

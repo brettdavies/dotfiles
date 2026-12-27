@@ -49,7 +49,7 @@ echo ''
 
 echo '--- qmd collections ---'
 if command -v qmd >/dev/null 2>&1; then
-  qmd collection list 2>/dev/null || echo '(qmd: no collections configured)'
+  qmd collection list 2>/dev/null || echo '(qmd: could not list collections)'
 else
   echo '(qmd not installed)'
 fi

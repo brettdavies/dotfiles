@@ -1,18 +1,12 @@
 #!/bin/sh
-# qmd dispatcher — selects the right fork launcher per OS.
+# qmd dispatcher: selects how qmd runs per OS, at one stable path.
 #
-# Linux:  fork bash launcher at ~/dev/qmd/qmd
-# macOS:  fork cross-platform launcher at ~/dev/qmd/bin/qmd
-#
-# Both expose the brettdavies/qmd fork CLI (qmd serve + QMD_REMOTE_URL). The
-# wrapper is stowed at ~/.local/bin/qmd so callers get a stable path on either
-# OS, invariant to repo moves. On macOS the serve daemon is kept resident by
-# the com.user.qmd-serve LaunchAgent.
+# Linux:  the brettdavies/qmd fork launcher at ~/dev/qmd/qmd
+# macOS:  the read-only commands, over ssh on bigdaddy, which holds the index
+#         and the search models
 
 case "$(uname -s)" in
-  Darwin)
-    exec "$HOME/dev/qmd/bin/qmd" "$@"
-    ;;
+  Darwin) ;;
   Linux)
     exec "$HOME/dev/qmd/qmd" "$@"
     ;;
@@ -21,3 +15,20 @@ case "$(uname -s)" in
     exit 1
     ;;
 esac
+
+case "${1:-} ${2:-}" in
+  "query "* | "search "* | "vsearch "* | "get "* | "multi-get "* | "ls "* | "status "*) ;;
+  "collection list" | "--help "* | "--version "*) ;;
+  *)
+    echo "qmd: '$*' is not available here; this machine only searches the index on bigdaddy (query, search, vsearch, get, multi-get, ls, status, collection list)" >&2
+    exit 2
+    ;;
+esac
+
+# ssh joins its arguments with spaces for the remote shell to split again, so
+# each one travels single-quoted.
+remote=qmd
+for arg in "$@"; do
+  remote="$remote '$(printf '%s' "$arg" | sed "s/'/'\\\\''/g")'"
+done
+exec ssh -n -o BatchMode=yes -o ConnectTimeout=10 bigdaddy "$remote"
