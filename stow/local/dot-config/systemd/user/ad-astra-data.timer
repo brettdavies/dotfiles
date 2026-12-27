@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh and publish Ad Astra's launch data every hour
+ConditionHost=bigdaddy
+
+[Timer]
+OnCalendar=*:09:00
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
