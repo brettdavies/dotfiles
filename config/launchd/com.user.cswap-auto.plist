@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+    cswap account rotation check (macOS). Counterpart to the cswap-auto timer
+    and oneshot unit on Linux. A LaunchDaemon, because launchd runs a
+    LaunchAgent only while its user is logged in at the desktop.
+    scripts/cswap-daemon-deploy.sh fills in @USER@ and @HOME@ and installs it.
+
+    The login keychain is out of reach here, so cswap keeps credentials in its
+    owner-only files, as it does on Linux.
+
+    No trip point or model flag: scripts/cswap-autoswitch-deploy.sh writes
+    those to cswap's settings, so a hand-run tick behaves the same.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.user.cswap-auto</string>
+    <key>UserName</key>
+    <string>@USER@</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>@HOME@</string>
+        <key>PATH</key>
+        <string>@HOME@/.local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+    </dict>
+    <key>ProgramArguments</key>
+    <array>
+        <string>@HOME@/dotfiles/scripts/launchd-run.sh</string>
+        <string>cswap-auto.log</string>
+        <string>cswap</string>
+        <string>auto</string>
+        <string>--once</string>
+    </array>
+    <key>StartInterval</key>
+    <integer>60</integer>
+    <key>RunAtLoad</key>
+    <true/>
+</dict>
+</plist>

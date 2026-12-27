@@ -4,7 +4,7 @@ set -euo pipefail
 # Apply the cswap auto-switch settings this fleet depends on.
 #
 # The rotation check runs as a systemd timer (stow/cswap) on Linux and a
-# LaunchAgent (stow/launchagent) on macOS. Neither carries the trip point as a
+# LaunchDaemon (scripts/cswap-daemon-deploy.sh) on macOS. Neither carries the trip point as a
 # flag: `cswap config set` writes settings that apply to every invocation, so a
 # hand-run `cswap auto --once` during debugging behaves the same as a tick.
 # Flags in the unit would make the two diverge silently.
