@@ -9,7 +9,8 @@ set -euo pipefail
 #                              ->  /etc/systemd/system/rex-login-server.service.d/
 #
 # The repo is public, so accounts.jsonc is a template: the Tailscale login it
-# lets in comes from --login at deploy time and never lands in git. The rex
+# lets in comes from --login at deploy time and never lands in git. It also
+# lets in devices tagged tag:devbox, which have no login of their own. The rex
 # package itself comes from Superlogical's install script (BOOTSTRAP.md § Rex
 # login server), which needs a pre-release token this repo does not hold.
 #
@@ -91,6 +92,12 @@ if [ -z "$shell" ]; then
   echo "FATAL: no account named $account" >&2
   exit "$EXIT_FAILURE"
 fi
+# The file also lets in every tag:devbox device, so root would hand each of them
+# a root terminal.
+if [ "$(id -u "$account")" -eq 0 ]; then
+  echo "FATAL: $account is refused: every device tagged tag:devbox would get a root terminal; name another account with --account" >&2
+  exit "$EXIT_FAILURE"
+fi
 # PAM refuses these shells, so every connection would fail after the deploy.
 case "$shell" in
   */nologin | */false)
@@ -151,7 +158,7 @@ fi
 
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   if [ -n "$(ss -ltnH "sport = :$port")" ]; then
-    echo "OK: $UNIT is listening on tailnet port $port and lets $login in as $account"
+    echo "OK: $UNIT is listening on tailnet port $port and lets $login and tag:devbox devices in as $account"
     echo "NOTE: in Rex for Mac, choose Add Remote Host… and enter this host's tailnet name"
     exit 0
   fi
