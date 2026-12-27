@@ -1,6 +1,6 @@
 [Unit]
 Description=Pool NAS SMB Mount (bigdaddy_data share)
-# Credentials: 1Password op://secrets-dev/pool-nas (systemd accepts only URL schemes in Documentation=)
+# Credentials: 1Password item "Pool - BigDaddy" in secrets-dev (systemd accepts only URL schemes in Documentation=)
 After=network-online.target
 Wants=network-online.target
 # No [Install] section — this unit is triggered by mnt-nas.automount, not enabled directly.

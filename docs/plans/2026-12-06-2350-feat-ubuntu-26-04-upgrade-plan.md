@@ -739,7 +739,7 @@ sudo systemctl reboot
 
 At the console, pick the stick from the firmware's one-time boot menu. In the live session, join the WiFi and open a
 terminal. `<nas>` is the host in the `What=` line of `config/systemd/system/mnt-nas.mount`, and `mount` asks for the
-password of the `pool-nas` item in 1Password:
+password of the `Pool - BigDaddy` item in 1Password:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y cifs-utils zstd
