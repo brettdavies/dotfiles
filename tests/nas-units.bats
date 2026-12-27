@@ -35,3 +35,7 @@ UNITS="$REPO_ROOT/config/systemd/system"
   [ "$status" -eq 1 ]
   grep -qF '/dev/tcp/$NAS_IP/445' "$REPO_ROOT/scripts/nas-deploy.sh"
 }
+
+@test "the mount ignores the server's inode numbers" {
+  grep -qE '^Options=(.*,)?noserverino(,|$)' "$UNITS/mnt-nas.mount"
+}
