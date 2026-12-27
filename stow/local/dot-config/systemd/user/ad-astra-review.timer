@@ -1,0 +1,11 @@
+[Unit]
+Description=Look every 10 minutes for a flown Ad Astra launch to review
+ConditionHost=bigdaddy
+
+[Timer]
+OnCalendar=*:4/10:40
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

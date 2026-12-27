@@ -1,0 +1,11 @@
+[Unit]
+Description=Look every minute whether an Ad Astra broadcast can be on air
+ConditionHost=bigdaddy
+
+[Timer]
+OnCalendar=*:*:00
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

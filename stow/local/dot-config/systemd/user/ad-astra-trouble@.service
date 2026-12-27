@@ -1,0 +1,14 @@
+[Unit]
+Description=Look into why %i failed
+ConditionHost=bigdaddy
+
+[Service]
+Type=oneshot
+Environment=PATH=/home/linuxbrew/.linuxbrew/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=%h/dev/ad-astra-tv/.context/video-review
+ExecStart=/usr/bin/env python3 -u -B tools/jobs.py trouble %i
+TimeoutStartSec=15min
+
+# Hardening
+NoNewPrivileges=true
