@@ -22,8 +22,9 @@ execution: code
   The agent writes and checks the files, and verifies over SSH.
 - **Stop conditions:**
   - The home backup (P3) does not verify: do not start the window.
-  - The installer reports no matching disk, or names any disk but the new SSD: power off.
-  - A check in [Verify](#verify) fails and is not fixed inside the window: boot 24.04 from the firmware menu.
+  - The installer stops with an error, such as no matching disk: power off, then F2.
+  - A check in V1 to V5 fails and is not fixed inside the window: boot 24.04 from the firmware menu (F1). A V6 or V7
+    failure is noted and fixed later.
 
 This plan replaces the in-place upgrade in
 [2026-12-06-2350-feat-ubuntu-26-04-upgrade-plan.md](2026-12-06-2350-feat-ubuntu-26-04-upgrade-plan.md), which is
@@ -41,7 +42,8 @@ deprecated.
 - R4. The server keeps its identity: hostname, SSH host keys, login password, LAN lease, Tailscale node, and Rex
   accounts. No client has to change anything.
 - R5. SSH to GitHub negotiates `mlkem768x25519-sha256` through Ubuntu's OpenSSH.
-- R6. Every GPU consumer passes the [GPU smoke list](#gpu-smoke-list) on 26.04 with 620, as it does on 24.04 with 580.
+- R6. Every GPU consumer passes the [GPU smoke list](#gpu-smoke-list) on 26.04 with 620, as it does on 24.04 with 580;
+  personaplex passes after C4.
 - R7. Every system unit, enabled user unit, and timer that ran on 24.04 runs on 26.04.
 - R8. `/tmp` is on the NVMe disk, emptied at boot and cleaned after 30 days, as on 24.04.
 - R9. Repository changes leave the fleet's 24.04 hosts as they are.
@@ -86,7 +88,8 @@ The new `/etc/fstab` adds:
 - KTD3. **Lock the installer to the SSD's serial number.** The answer file has one `disk` action with
   `match: {serial: <ID_SERIAL>}`. The installer fails when no disk matches, and it touches no disk the file does not
   name (Subiquity autoinstall reference, "Disk selection extensions"). The installer still asks
-  `Continue with autoinstall? (yes|no)` before it writes.
+  `Continue with autoinstall? (yes|no)` before it writes. That prompt names no disk, so the serial number checked in D2
+  is the safeguard.
 - KTD4. **No LVM on the SSD.** The NVMe disk's volume group is `ubuntu-vg`, the installer's own default name, and two
   groups with one name cannot both be activated.
 - KTD5. **Install offline, then join the WiFi.** The server is on WiFi only. The 26.04.1 server image carries
@@ -116,6 +119,7 @@ The new `/etc/fstab` adds:
 
 - `~/dev/personaplex/venv` runs on `/usr/bin/python3.12`, which 26.04 does not have. It is repointed to uv's Python 3.12
   after the move, and until then its smoke line is expected to fail.
+- `nvidia-lts-watch` fails daily, because the 620 driver it waits for is out, until U5 removes it.
 - The local Docker images do not carry over by themselves. `anc-scorer` (built here) and `codex-proxy` are saved in P4
   and loaded by `provision.sh`. The stopped `openseo-standalone` containers and their four volumes stay on the old disk:
   that app runs on the NAS now.
@@ -132,6 +136,7 @@ The new `/etc/fstab` adds:
 | The firmware boots the wrong disk             | `findmnt /` names the other disk                | F8 menu, then fix the order with `efibootmgr -o`                |
 | DKMS cannot build 620                         | `dkms status nvidia` lacks the running kernel   | F3                                                              |
 | Rex saves its data in a newer format          | Rex on 24.04 refuses to start after a fallback  | P5 puts both systems on the same Rex version first              |
+| The WiFi card has another name on 26.04       | `carry.sh` stops, naming the interface          | F2, with the new name in the copied netplan file                |
 | A vendor's signing key is refused by 26.04    | `apt-get update` reports a signature error      | Fetch that vendor's current key; the other packages go ahead    |
 
 ---
@@ -204,13 +209,17 @@ Runs as root inside the installer, reading the old system and writing the new on
 
 1. Check that `<new>` is on the SSD and `<old>` is mounted read-only, and that the user's ID is 1000 in both.
 2. Copy from old to new: `/etc/netplan/50-cloud-init.yaml` (mode 600, replacing the installer's), `/etc/machine-id`, the
-   `ssh_host_*` keys, and the user's own line of `/etc/shadow`.
+   `ssh_host_*` keys, `/etc/ssh/sshd_config.d/50-cloud-init.conf`, `/etc/localtime`, `/etc/timezone`, and the user's own
+   line of `/etc/shadow`. The installer leaves password logins and the time zone to cloud-init, which step 4 turns off;
+   without these files sshd would accept the password.
 3. Append the four `/etc/fstab` lines, and create `/data`.
 4. Link `user@1000.service` to `/dev/null` (KTD6), and create `/etc/cloud/cloud-init.disabled` so cloud-init does not
    rewrite the network file or the keys.
-5. Check that `wpa_supplicant` and `mediatek/WIFI_RAM_CODE_MT7922_1.bin*` are in the new system.
-6. Set the boot order: the SSD's entry first. If the installer dropped the NVMe disk's entry, create it again, labelled
-   `Ubuntu 24.04`.
+5. Check that `wpa_supplicant` and `mediatek/WIFI_RAM_CODE_MT7922_1.bin*` are in the new system, and that the interface
+   the netplan file names exists in the installer, which names interfaces as the new system will.
+6. Set the boot entries through `curtin in-target -t /target -- efibootmgr`, since the installer itself has no
+   `efibootmgr`: the SSD's entry first, then the NVMe disk's, always recreated with the label `Ubuntu 24.04`. Print
+   both.
 
 ### U4. `provision.sh`: the rest, over SSH
 
@@ -218,9 +227,11 @@ Runs once as root on the new system: `sudo ~/upgrade-26-04/provision.sh`. Each s
 rerun after a failure continues. It reads old settings from `/data`.
 
 1. Refuse unless the system is 26.04, `/` is on the SSD, and `/data`, `/home`, and `/tmp` are on the NVMe disk.
-2. Copy the vendor keys and sources for Docker, Tailscale, the NVIDIA container toolkit, Cursor, and Rex (with its token
-   file), changing `noble` to `resolute` for Docker and Tailscale; add NVIDIA's `ubuntu2604` CUDA repository; deploy the
-   driver guard with `nvidia-deploy.sh`. `apt-get update` must report no error.
+2. Copy the apt preferences `rex` and `cuda-repository-pin-600` first: Ubuntu has an unrelated package named `rex` with
+   a higher version, and only the pin selects the right one. Then copy the vendor keys and sources for Docker,
+   Tailscale, the NVIDIA container toolkit, Cursor, and Rex (with its token file), changing `noble` to `resolute` for
+   Docker and Tailscale; add NVIDIA's `ubuntu2604` CUDA repository; deploy the driver guard with `nvidia-deploy.sh`.
+   `apt-get update` must report no error, and `apt-cache policy rex` must name `pkgs.superlogical.com`.
 3. `apt-get full-upgrade`, then install: `zsh build-essential dkms linux-headers-generic cifs-utils git-crypt stow lsof
    smartmontools lm-sensors unzip xvfb cups hplip vulkan-tools avahi-utils gcc-mingw-w64-x86-64
    binutils-mingw-w64-x86-64 antiword`, Docker's five packages, `tailscale`, `rex`, `cursor`,
@@ -229,15 +240,19 @@ rerun after a failure continues. It reads old settings from `/data`.
    `cuda-toolkit-13-5`. DKMS must list 620 for the newest kernel in `/boot`.
 5. ollama: create the account; copy `/data/usr/local/bin/ollama` and `/data/usr/local/lib/ollama`, which keeps the
    version; copy the models to `/data/ollama`; install the unit and the repo's override, plus a host drop-in setting
-   `OLLAMA_MODELS=/data/ollama/models`.
+   `OLLAMA_MODELS=/data/ollama/models`; wait for `/api/tags` to answer.
 6. Restore state with each service stopped: `/var/lib/tailscale`, `/var/lib/rex`, `/etc/rex`,
-   `/root/.smbcredentials-pool-nas`, `/etc/docker/daemon.json`, and the printer's files under `/etc/cups`.
-7. Run the repo's deploys: `sysctl-deploy.sh`, `playwright-deps-deploy.sh --all` (AppArmor included),
-   `sshd-locale-deploy.sh`, `tmp-on-disk-deploy.sh`, `nas-deploy.sh`, `tailscale-serve-deploy.sh`. Copy the Rex login
+   `/root/.smbcredentials-pool-nas`, `/etc/docker/daemon.json`, and the printer's files under `/etc/cups`. Give
+   `/var/lib/rex` to the new system's `rex` account, whose number can differ.
+7. Set the user's shell to zsh and the groups to today's (`adm cdrom sudo dip plugdev lxd lpadmin docker ollama`). Load
+   the two saved Docker images, start `codex-proxy` from its Compose folder, and wait for its `/health`.
+8. Run the repo's deploys: `sysctl-deploy.sh`, `sshd-locale-deploy.sh`, `tmp-on-disk-deploy.sh`, `nas-deploy.sh`, and
+   `playwright-deps-deploy.sh --all` as the user, since it refuses root and calls `sudo` itself. Then
+   `tailscale-serve-deploy.sh`, which fails unless ollama (step 5) and `codex-proxy` (step 7) answer. Copy the Rex login
    server's drop-in and enable it.
-8. Set the user's shell to zsh and the groups to today's (`adm cdrom sudo dip plugdev lxd lpadmin docker ollama`); load
-   the two saved Docker images and start `codex-proxy` from its Compose folder.
-9. Remove the `user@1000.service` mask, turn lingering on, and print `ready: sudo systemctl reboot`.
+9. Create the file `/var/lib/systemd/linger/<user>`, delete the `user@1000.service` link last, and print `ready: sudo
+   systemctl reboot`. No `loginctl` or `daemon-reload` follows, so the user services wait for the reboot and the 620
+   driver.
 
 **Verification of U2 to U4 before the window:** `shellcheck` on the scripts; the answer file parsed and checked against
 Subiquity's published schema; `carry.sh` run against two scratch folders holding made-up files; the package names of
@@ -255,30 +270,32 @@ on 26.04 with 620, and `nvidia-lts-watch` leaves the repo. The PR also describes
 
 `<nas>` is `/mnt/nas`. Lines starting `sudo` are Brett's.
 
-### Before the drive arrives (agent, no `sudo`)
+### Before the drive arrives (agent, except where Brett is named)
 
 - P1. Merge U1 and pull `~/dotfiles`, which first needs Brett's four uncommitted files committed or set aside.
-- P2. Write U3 and U4, run their checks and the review, and download the 26.04.1 server image.
+- P2. Write U2, U3, and U4, run their checks and the review, and download the 26.04.1 server image.
 - P3. Back up the home to `<nas>/backups/home-before-26-04.tar.zst`, about 140 GB before compression. It leaves out what
-  can be fetched again: `.cache`, `models`, `github-stars`, `.rustup`, `node_modules`, `target`, and virtual
-  environments. Verify with `zstd -t` and a file count. The install does not write to the NVMe disk; this covers the
-  open case and the later cleanup.
+  can be fetched again: `~/.cache`, `~/models`, `~/github-stars`, and `~/.rustup`, each by its full path, since source
+  folders are also named `models`; `target` only beside a `Cargo.toml`; `node_modules`; and folders holding a
+  `pyvenv.cfg`. Read the list of excluded paths, then verify with `zstd -t` and a file count. The install does not write
+  to the NVMe disk; this covers the open case and the later cleanup.
 - P4. `docker save` of `anc-scorer` and `codex-proxy` to `~/upgrade-26-04/images/`.
-- P5. Baseline in `~/upgrade-26-04/baseline/`: failed units, active units and timers, `tailscale serve status`, listening
-  ports, group list, package list, and the smoke list with `S=noble`. Brett brings Rex to the newest preview on 24.04:
-  `sudo apt-get update && sudo apt-get install rex`.
+- P5. Brett first brings Rex to the newest preview on 24.04: `sudo apt-get update && sudo apt-get install rex`. Then the
+  baseline in `~/upgrade-26-04/baseline/`: failed units, active units and timers, `tailscale status --self`,
+  `tailscale serve status`, listening ports, group list, package list, and the smoke list with `S=noble`.
 
 ### When the drive arrives
 
 Needs: the SSD, a SATA data cable (the board's box holds four), a free SATA power plug, and a USB stick of 4 GB or more.
 
-- D1. Power off, fit the SSD, and boot 24.04 as usual. About 15 minutes.
-- D2. The agent reads the SSD's serial, checks its health data, fills in the answer file, and builds the image. The SSD
-  is the only disk whose `TRAN` is `sata`:
+- D1. Shut down with W1's commands, fit the SSD, and boot 24.04 as usual. About 15 minutes.
+- D2. The agent reads the SSD's serial, fills in the answer file, and builds the image. Brett runs the health check. The
+  SSD is the only disk whose `TRAN` is `sata`:
 
   ```bash
   lsblk -d -o NAME,TRAN,SIZE,MODEL,SERIAL
   udevadm info -q property /dev/<ssd> | grep ID_SERIAL=
+  sudo smartctl -H -A /dev/<ssd>
   ```
 
 - D3. Write the stick. `<stick>` is the `usb` line of `lsblk`; everything on it is erased:
@@ -292,7 +309,7 @@ Needs: the SSD, a SATA data cable (the board's box holds four), a free SATA powe
 About two hours [estimated]: 20 minutes to install, 60 to provision, 40 to verify. Agent sessions, Rex, and the GPU
 services are down throughout. Brett needs the console for the first 20 minutes, then SSH.
 
-- W1. Stop work and shut down cleanly. Stopping Rex saves its tabs:
+- W1. At the console, not in a Rex tab, stop work and shut down cleanly. Stopping Rex saves its tabs and closes them:
 
   ```bash
   systemctl --user stop rex-server.service
@@ -303,27 +320,33 @@ services are down throughout. Brett needs the console for the first 20 minutes, 
 - W2. Power on with the stick in, press `F8`, pick the stick, and answer `yes` to `Continue with autoinstall?`. The
   machine powers off when it is done. An error leaves a shell on `Ctrl+Alt+F2`, with logs in `/var/log/installer`.
 - W3. Pull the stick and power on. Within five minutes `ssh <server>` answers at the same address with the same host
-  key, and `findmnt /` names the SSD.
-- W4. `sudo ~/upgrade-26-04/provision.sh`, inside `/usr/bin/tmux`. When it prints `ready:`, reboot.
+  key, and `findmnt /` names the SSD. If not, see the WiFi row under [Risks](#risks); if the cause is not found, F1.
+- W4. `sudo ~/upgrade-26-04/provision.sh`, inside `/usr/bin/tmux`. When it prints `ready:`, reboot. If it stops
+  with an error, fix the cause and run it again: it continues where it stopped.
 - W5. [Verify](#verify).
+- W6. The agent opens U5's PR.
 
 ### Verify
 
 Each result is compared with the P5 baseline.
 
 - V1. Disks: `findmnt / /data /home /tmp` shows `/` on the SSD and the other three on the NVMe volume; `swapon` lists
-  `/data/swap.img`; `tmp-on-disk-deploy.sh --check` passes.
+  `/data/swap.img`; `tmp-on-disk-deploy.sh --check` passes; `efibootmgr` lists the SSD first and `Ubuntu 24.04` after
+  it.
 - V2. SSH: `ssh -V` prints `OpenSSH_10.2p1`; `ssh -v -T git@github.com 2>&1 | grep 'kex: algorithm'` names
-  `mlkem768x25519-sha256`; the Mac logs in with no host-key warning, and `echo $LANG` prints `C.UTF-8`.
+  `mlkem768x25519-sha256`; the Mac logs in with no host-key warning, and `echo $LANG` prints `C.UTF-8`;
+  `sudo sshd -T | grep '^passwordauthentication'` prints `no`; `timedatectl` names the old time zone.
 - V3. GPU: `nvidia-gpu-verify` passes; the smoke list with `S=620`, compared by `diff` with `S=noble`, differs only by
   the `personaplex` line.
-- V4. System: `systemctl --failed` lists nothing beyond the baseline; `ollama`, `docker`, `tailscaled`,
-  `tailscale-serve-setup`, `rex-login-server`, and `apparmor-playwright` are active; `/mnt/nas` lists; `ollama list`
-  shows the seven models; the printer is idle in `lpstat -p`.
-- V5. User services: the enabled units and timers match the baseline; Rex shows the restored tabs; `agent-slot doctor`
+- V4. System: `systemctl --failed` lists nothing beyond the baseline, and the active units and timers match it apart
+  from units 26.04 renamed or dropped; `tailscale status --self` shows the same name and address; `ollama`, `docker`,
+  `tailscaled`, `tailscale-serve-setup`, `rex-login-server`, and `apparmor-playwright` are active; `/mnt/nas` lists;
+  `ollama list` shows the seven models; the printer is idle in `lpstat -p`.
+- V5. User services: the enabled units and timers match the baseline; Rex on the Mac connects
+  without a new login and shows the restored tabs; `agent-slot doctor`
   reports `ok`; a `qmd query` answers with qmd on the GPU; the `codex-proxy` container is healthy.
-- V6. Tools: `brew doctor` raises nothing new; `playwright-browsers-deploy.sh` fetches the 26.04 WebKit and its
-  `--check` passes; a Chromium launch keeps its sandbox.
+- V6. Tools: `brew doctor` raises nothing new; `playwright-browsers-deploy.sh --check` passes; a Chromium launch keeps
+  its sandbox.
 - V7. The repo: `scripts/run-tests --all` passes on 26.04.
 
 ### GPU smoke list
@@ -354,13 +377,19 @@ ck docker docker run --rm --gpus all --entrypoint nvidia-smi anc-scorer:latest -
 
 ### Going back
 
-- F1. **To 24.04, at any point before the cleanup:** reboot, press `F8`, pick the NVMe disk. To make it stay, run
-  `sudo efibootmgr -o` with its entry first. The home keeps whatever was written on 26.04. The two systems share one
-  identity, and only one can run at a time on one machine, so nothing conflicts.
+- F1. **To 24.04, at any point before the cleanup:** reboot, press `F8`, pick the NVMe disk. To make it stay, read the
+  two numbers from `efibootmgr` and run `sudo efibootmgr -o <24.04 number>,<SSD number>`. Then run
+  `scripts/playwright-browsers-deploy.sh`, since both releases keep their WebKit in the same folder. The home keeps
+  whatever was written on 26.04. The two systems share one identity, and only one can run at a time on one machine, so
+  nothing conflicts.
 - F2. **The install or `carry.sh` fails:** nothing on the NVMe disk has changed. Boot 24.04, fix the file, build the
   stick again, and rerun: the install starts by wiping the SSD.
-- F3. **620 fails:** install the 580 set of U4 step 4 in its place (`580.196.07-0ubuntu0.26.04.1`), reboot, and run the
-  smoke list with `S=580`.
+- F3. **620 fails:** put 580 in its place, reboot, and run the smoke list with `S=580`. The removal list must name only
+  620 packages. Do not rerun `provision.sh`, which installs 620:
+
+  ```bash
+  sudo apt-get install nvidia-headless-580-server-open nvidia-utils-580-server libnvidia-{gl,encode,decode}-580-server
+  ```
 
 ### Cleanup, a week or more later
 
@@ -368,10 +397,12 @@ Only with Brett's go, after a week without a fallback. This ends the way back.
 
 - C1. Ask Brett about the `openseo-standalone` volumes, and check that nothing in the old `/etc`, `/root`, `/opt`,
   `/usr/local`, or `/var` is still wanted.
-- C2. Delete the old system's folders from `/data` by name (`bin boot dev etc lib* media mnt opt proc root run sbin snap
-  srv sys usr var`), never by a pattern that could reach `home`, `tmp`, `ollama`, or `swap.img`. It frees about 65 GB.
+- C2. Delete the old system's folders from `/data` by name (`bin bin.usr-is-merged boot cdrom dev etc lib
+  lib.usr-is-merged lib64 media mnt opt proc root run sbin sbin.usr-is-merged snap srv sys usr var`), never by a pattern
+  that could reach `home`, `tmp`, `ollama`, or `swap.img`. It frees about 65 GB.
 - C3. Drop the `Ubuntu 24.04` boot entry. The NVMe disk's two small boot partitions stay unused.
-- C4. Repoint the personaplex environment, delete `~/upgrade-26-04/`, and keep the NAS backup for a month.
+- C4. Repoint the personaplex environment and run its smoke line, which must pass. Then delete `~/upgrade-26-04/`, and
+  keep the NAS backup for a month.
 
 ---
 
@@ -404,3 +435,6 @@ Only with Brett's go, after a week without a fallback. This ends the way back.
 - 2026-12-28: `/plan-devex-review` not run. The scripts are run once, by one person with the agent alongside, and are
   not part of the repo.
 - 2026-12-28: engineering review and document review started, both on the commit that adds this plan.
+- 2026-12-28: document review ended: 14 findings, all applied.
+- 2026-12-28: engineering review ended: no P0, five P1 and two P2, all applied. Not verifiable before the window: a boot
+  of the modified image, files only root can read, and a full apt resolution of 620 with CUDA 13.5.
