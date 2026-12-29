@@ -13,7 +13,9 @@ set -euo pipefail
 #
 # It also copies config/tmpfiles.d/tmp.conf to /etc/tmpfiles.d: /tmp is emptied
 # at boot and its files are kept for 30 days, as Ubuntu 24.04 does by default.
-# 26.04's own rule keeps them for 10 days and does not empty /tmp at boot.
+# 26.04's own rule keeps them for 10 days and does not empty /tmp at boot. The
+# copy replaces the vendor's whole tmp.conf, so files in /var/tmp are not cleaned
+# by age on 26.04 either, as on 24.04.
 #
 # Usage: sudo scripts/tmp-on-disk-deploy.sh
 #        scripts/tmp-on-disk-deploy.sh --check [--dest DIR]
@@ -105,7 +107,7 @@ state="$(mask_state)"
   || fail "$target is not the mask, a link to /dev/null; read it before replacing it" "$inspect_cmd"
 
 # findmnt exits 1 when fstab has no line for /tmp. A tmpfs line is no disk, so the mask is still what stops it.
-fstab_type="$(findmnt --fstab -n -o FSTYPE /tmp || true)"
+fstab_type="$(findmnt --fstab -n -o FSTYPE -M /tmp || true)"
 from_fstab=
 if [ -n "$fstab_type" ] && [ "$fstab_type" != tmpfs ]; then
   from_fstab=1
@@ -123,6 +125,8 @@ if [ "$mode" = check ]; then
     fail "/tmp is still a tmpfs, and stays one until the next boot" "sudo systemctl reboot"
   fi
   if [ -n "$from_fstab" ]; then
+    findmnt -M /tmp >/dev/null \
+      || fail "/etc/fstab puts a disk on /tmp, but it is not mounted until the next boot" "sudo systemctl reboot"
     echo "OK: /etc/fstab mounts /tmp, on $fstype, and tmp.mount is not masked"
   else
     echo "OK: tmp.mount is masked and /tmp is on $fstype"
@@ -142,7 +146,7 @@ fi
 if cmp -s "$RULE_SRC" "$rule_target"; then
   echo "OK: $rule_target is already in place"
 else
-  install -m 644 "$RULE_SRC" "$rule_target"
+  install -m 644 "$RULE_SRC" "$rule_target" || fail "could not write $rule_target" "$deploy_cmd"
   echo "OK: copied the /tmp cleaning rule to $rule_target"
 fi
 

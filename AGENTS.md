@@ -145,10 +145,12 @@ On a host whose `/etc/fstab` mounts a disk on `/tmp`, systemd generates `tmp.mou
 it, so the script writes no mask there and fails on one it finds, naming `sudo systemctl unmask tmp.mount`. On every
 host it also copies `config/tmpfiles.d/tmp.conf` to `/etc/tmpfiles.d/`. That rule empties `/tmp` at boot and keeps files
 for 30 days, which is 24.04's default; 26.04's own rule deletes files after 10 days and does not empty `/tmp` at boot.
+The copy replaces the vendor's whole `tmp.conf`, so files in `/var/tmp` are not cleaned by age on 26.04 either.
 
 `scripts/tmp-on-disk-deploy.sh --check` runs without root and changes nothing. It exits 0 when the mask is in place (or
 absent, where `/etc/fstab` mounts a disk on `/tmp`), the cleaning rule matches the repo's, and `findmnt -T /tmp` names a
-file system other than tmpfs. It exits 1 when one of those is wrong, or `/tmp` is still a tmpfs until the next boot.
+file system other than tmpfs. It exits 1 when one of those is wrong, or until the next boot when `/tmp` is still a
+tmpfs or `/etc/fstab`'s disk is not mounted there.
 Every failure is a `FATAL:` line on stderr followed by the command that resolves it, such as
 `sudo …/tmp-on-disk-deploy.sh` or `sudo systemctl reboot`; a host that is not Linux exits 0 with a `NOTE:`, and a usage
 error exits 2. `--dest DIR` writes the mask and the rule under `DIR` with no root check and no reload,

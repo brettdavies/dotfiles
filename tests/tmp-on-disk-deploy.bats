@@ -8,8 +8,10 @@
 # systemctl, and uname are stubs written once in setup_file and put first on
 # PATH: findmnt answers STUB_TMP_FSTYPE in the form
 # `findmnt -n -o FSTYPE -T /tmp` and STUB_FSTAB_FSTYPE, or nothing and exit 1
-# when it is empty, in the form `findmnt --fstab -n -o FSTYPE /tmp`; systemctl
-# logs its arguments and changes nothing, and uname is stub_uname's.
+# when it is empty, in the form `findmnt --fstab -n -o FSTYPE -M /tmp`; without
+# -M findmnt also matches a line whose source is /tmp. `findmnt -M /tmp`, which
+# asks whether /tmp is a mount, succeeds while STUB_TMP_MOUNTED is set.
+# systemctl logs its arguments and changes nothing, and uname is stub_uname's.
 #
 # Run: bats tests/tmp-on-disk-deploy.bats
 #
@@ -29,7 +31,8 @@ setup_file() {
 #!/bin/sh
 case "$*" in
   "-n -o FSTYPE -T /tmp") echo "$STUB_TMP_FSTYPE" ;;
-  "--fstab -n -o FSTYPE /tmp") [ -n "$STUB_FSTAB_FSTYPE" ] && echo "$STUB_FSTAB_FSTYPE" ;;
+  "--fstab -n -o FSTYPE -M /tmp") [ -n "$STUB_FSTAB_FSTYPE" ] && echo "$STUB_FSTAB_FSTYPE" ;;
+  "-M /tmp") [ -n "$STUB_TMP_MOUNTED" ] ;;
   *) exit 1 ;;
 esac
 EOF
@@ -44,7 +47,8 @@ setup() {
   DEST="$BATS_TEST_TMPDIR/system"
   mkdir -p "$DEST"
   PATH="$BATS_FILE_TMPDIR/stubs:$PATH"
-  export STUB_UNAME=Linux STUB_TMP_FSTYPE=ext4 STUB_FSTAB_FSTYPE='' STUB_SYSTEMCTL_LOG="$BATS_TEST_TMPDIR/systemctl.log"
+  export STUB_UNAME=Linux STUB_TMP_FSTYPE=ext4 STUB_FSTAB_FSTYPE='' STUB_TMP_MOUNTED=''
+  export STUB_SYSTEMCTL_LOG="$BATS_TEST_TMPDIR/systemctl.log"
 }
 
 @test "--dest writes tmp.mount as a link to /dev/null, and a second run changes nothing" {
@@ -106,9 +110,19 @@ setup() {
   [[ "$output" == *"/etc/fstab"* ]]
   [ ! -e "$DEST/tmp.mount" ] && [ ! -L "$DEST/tmp.mount" ]
   cmp "$RULE" "$DEST/tmp.conf"
+  export STUB_TMP_MOUNTED=1
   run "$SCRIPT" --check --dest "$DEST"
   [ "$status" -eq 0 ]
   [[ "$output" == "OK: "*"/etc/fstab"*"ext4"* ]]
+}
+
+@test "--check names the pending reboot while the disk /etc/fstab puts on /tmp is not mounted" {
+  export STUB_FSTAB_FSTYPE=none
+  cp "$RULE" "$DEST/tmp.conf"
+  run --separate-stderr "$SCRIPT" --check --dest "$DEST"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == "FATAL: "*"/etc/fstab"*"next boot"* ]]
+  [ "${stderr##*$'\n'}" = "sudo systemctl reboot" ]
 }
 
 @test "a mask where /etc/fstab mounts a disk on /tmp fails the deploy and --check, naming the command that removes it" {
@@ -146,12 +160,12 @@ setup() {
 @test "run live without root, the script exits 1 before changing anything, and its last line is the sudo command" {
   [ "$(id -u)" -ne 0 ] || skip "running as root"
   local before
-  before="$(ls -l /etc/systemd/system/tmp.mount 2>&1 || true)"
+  before="$(ls -l /etc/systemd/system/tmp.mount /etc/tmpfiles.d/tmp.conf 2>&1 || true)"
   run --separate-stderr "$SCRIPT"
   [ "$status" -eq 1 ]
   [[ "$stderr" == "FATAL: "*"root"* ]]
   [ "${stderr##*$'\n'}" = "sudo $SCRIPT" ]
-  [ "$(ls -l /etc/systemd/system/tmp.mount 2>&1 || true)" = "$before" ]
+  [ "$(ls -l /etc/systemd/system/tmp.mount /etc/tmpfiles.d/tmp.conf 2>&1 || true)" = "$before" ]
   [ ! -e "$STUB_SYSTEMCTL_LOG" ]
 }
 
