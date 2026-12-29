@@ -1,11 +1,14 @@
 #!/usr/bin/env bats
 # Tests for scripts/tmp-on-disk-deploy.sh, which masks tmp.mount so /tmp stays on
-# the root file system, and whose --check reads the mask and the file system
-# /tmp is on.
+# the root file system, or leaves it unmasked where /etc/fstab mounts a disk
+# there, and copies the tmpfiles.d rule that cleans /tmp. Its --check reads the
+# mask, the rule, and the file system /tmp is on.
 #
-# The mask goes into a sandbox through --dest DIR. findmnt, systemctl, and uname
-# are stubs written once in setup_file and put first on PATH: findmnt answers
-# STUB_TMP_FSTYPE only in the form `findmnt -n -o FSTYPE -T /tmp`, systemctl
+# The mask and the rule go into a sandbox through --dest DIR. findmnt,
+# systemctl, and uname are stubs written once in setup_file and put first on
+# PATH: findmnt answers STUB_TMP_FSTYPE in the form
+# `findmnt -n -o FSTYPE -T /tmp` and STUB_FSTAB_FSTYPE, or nothing and exit 1
+# when it is empty, in the form `findmnt --fstab -n -o FSTYPE /tmp`; systemctl
 # logs its arguments and changes nothing, and uname is stub_uname's.
 #
 # Run: bats tests/tmp-on-disk-deploy.bats
@@ -14,7 +17,9 @@
 
 bats_require_minimum_version 1.5.0
 
-SCRIPT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)/scripts/tmp-on-disk-deploy.sh"
+REPO="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+SCRIPT="$REPO/scripts/tmp-on-disk-deploy.sh"
+RULE="$REPO/config/tmpfiles.d/tmp.conf"
 
 setup_file() {
   local stubs="$BATS_FILE_TMPDIR/stubs"
@@ -22,8 +27,11 @@ setup_file() {
   stub_uname "$stubs"
   cat >"$stubs/findmnt" <<'EOF'
 #!/bin/sh
-[ "$*" = "-n -o FSTYPE -T /tmp" ] || exit 1
-echo "$STUB_TMP_FSTYPE"
+case "$*" in
+  "-n -o FSTYPE -T /tmp") echo "$STUB_TMP_FSTYPE" ;;
+  "--fstab -n -o FSTYPE /tmp") [ -n "$STUB_FSTAB_FSTYPE" ] && echo "$STUB_FSTAB_FSTYPE" ;;
+  *) exit 1 ;;
+esac
 EOF
   cat >"$stubs/systemctl" <<'EOF'
 #!/bin/sh
@@ -36,7 +44,7 @@ setup() {
   DEST="$BATS_TEST_TMPDIR/system"
   mkdir -p "$DEST"
   PATH="$BATS_FILE_TMPDIR/stubs:$PATH"
-  export STUB_UNAME=Linux STUB_TMP_FSTYPE=ext4 STUB_SYSTEMCTL_LOG="$BATS_TEST_TMPDIR/systemctl.log"
+  export STUB_UNAME=Linux STUB_TMP_FSTYPE=ext4 STUB_FSTAB_FSTYPE='' STUB_SYSTEMCTL_LOG="$BATS_TEST_TMPDIR/systemctl.log"
 }
 
 @test "--dest writes tmp.mount as a link to /dev/null, and a second run changes nothing" {
@@ -55,6 +63,7 @@ setup() {
 
 @test "--check passes with the mask in place and /tmp on disk" {
   ln -s /dev/null "$DEST/tmp.mount"
+  cp "$RULE" "$DEST/tmp.conf"
   run "$SCRIPT" --check --dest "$DEST"
   [ "$status" -eq 0 ]
   [[ "$output" == "OK: "*"ext4"* ]]
@@ -69,6 +78,7 @@ setup() {
 
 @test "--check with the mask while /tmp is still a tmpfs names the pending reboot" {
   ln -s /dev/null "$DEST/tmp.mount"
+  cp "$RULE" "$DEST/tmp.conf"
   export STUB_TMP_FSTYPE=tmpfs
   run --separate-stderr "$SCRIPT" --check --dest "$DEST"
   [ "$status" -eq 1 ]
@@ -87,6 +97,50 @@ setup() {
   run --separate-stderr "$SCRIPT" --check --dest "$DEST"
   [ "$status" -eq 1 ]
   [ "${stderr##*$'\n'}" = "ls -l $DEST/tmp.mount" ]
+}
+
+@test "where /etc/fstab mounts a disk on /tmp, the deploy writes no mask and says why, and --check passes" {
+  export STUB_FSTAB_FSTYPE=none
+  run "$SCRIPT" --dest "$DEST"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/etc/fstab"* ]]
+  [ ! -e "$DEST/tmp.mount" ] && [ ! -L "$DEST/tmp.mount" ]
+  cmp "$RULE" "$DEST/tmp.conf"
+  run "$SCRIPT" --check --dest "$DEST"
+  [ "$status" -eq 0 ]
+  [[ "$output" == "OK: "*"/etc/fstab"*"ext4"* ]]
+}
+
+@test "a mask where /etc/fstab mounts a disk on /tmp fails the deploy and --check, naming the command that removes it" {
+  export STUB_FSTAB_FSTYPE=none
+  ln -s /dev/null "$DEST/tmp.mount"
+  local mode
+  for mode in "" --check; do
+    run --separate-stderr "$SCRIPT" $mode --dest "$DEST"
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == "FATAL: "*"/etc/fstab"* ]]
+    [ "${stderr##*$'\n'}" = "rm $DEST/tmp.mount" ]
+  done
+  [ -L "$DEST/tmp.mount" ]
+}
+
+@test "an fstab line that puts a tmpfs on /tmp still gets the mask" {
+  export STUB_FSTAB_FSTYPE=tmpfs
+  run "$SCRIPT" --dest "$DEST"
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$DEST/tmp.mount")" = /dev/null ]
+}
+
+@test "the deploy copies the /tmp cleaning rule, also over a different one on a host already masked" {
+  ln -s /dev/null "$DEST/tmp.mount"
+  echo 'q /tmp 1777 root root 10d' >"$DEST/tmp.conf"
+  run --separate-stderr "$SCRIPT" --check --dest "$DEST"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == "FATAL: $DEST/tmp.conf differs from "* ]]
+  [ "${stderr##*$'\n'}" = "$SCRIPT --dest $DEST" ]
+  run "$SCRIPT" --dest "$DEST"
+  [ "$status" -eq 0 ]
+  cmp "$RULE" "$DEST/tmp.conf"
 }
 
 @test "run live without root, the script exits 1 before changing anything, and its last line is the sudo command" {

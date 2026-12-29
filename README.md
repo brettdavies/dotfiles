@@ -51,6 +51,7 @@ dotfiles/
 │   ├── openseo/           OpenSEO standalone compose file (upstream, byte for byte; via openseo-deploy.sh)
 │   ├── rex/               Rex login server accounts template (via rex-login-server-deploy.sh)
 │   ├── sysctl.d/          Kernel settings copied to /etc/sysctl.d (via sysctl-deploy.sh)
+│   ├── tmpfiles.d/        The rule that cleans /tmp, copied to /etc/tmpfiles.d (via tmp-on-disk-deploy.sh)
 │   └── systemd/system/    System-level units (NAS mounts via nas-deploy.sh, apparmor-playwright via apparmor-deploy.sh)
 ├── scripts/
 │   ├── stow-deploy        Stow wrapper with conflict resolution
@@ -285,9 +286,10 @@ and are deployed via `scripts/nas-deploy.sh`, which copies them to `/etc/systemd
 Five more system-level configs deploy through their own paths: `apparmor-playwright.service` (with the AppArmor profile,
 via `scripts/apparmor-deploy.sh`, below), the `ollama` loopback override (`sudo stow -t /etc`, see the `ollama`
 package), the sshd locale change (`sudo scripts/sshd-locale-deploy.sh`, which edits `/etc/ssh/sshd_config` in place; see
-[BOOTSTRAP.md § SSH session locale](BOOTSTRAP.md#ssh-session-locale)), the `tmp.mount` mask that keeps `/tmp` on disk
-on Ubuntu 26.04 (`sudo scripts/tmp-on-disk-deploy.sh`; `--check` reads it without root), and the kernel settings in
-`config/sysctl.d/` (`sudo scripts/sysctl-deploy.sh`; see [BOOTSTRAP.md § Kernel settings](BOOTSTRAP.md#kernel-settings)).
+[BOOTSTRAP.md § SSH session locale](BOOTSTRAP.md#ssh-session-locale)), the `tmp.mount` mask that keeps `/tmp` on disk on
+Ubuntu 26.04, with the rule that cleans it (`sudo scripts/tmp-on-disk-deploy.sh`; `--check` reads both without root),
+and the kernel settings in `config/sysctl.d/` (`sudo scripts/sysctl-deploy.sh`; see [BOOTSTRAP.md § Kernel
+settings](BOOTSTRAP.md#kernel-settings)).
 
 ### launchd User PATH (`config/launchd/user-path`, macOS)
 

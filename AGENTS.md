@@ -141,13 +141,19 @@ would turn the agent scratch kept under `/tmp` into memory pressure, and writes 
 the next boot. A `tmp.mount` there that is not the mask is refused and left in place: once read, move it out of
 `/etc/systemd/system` and rerun the deploy.
 
-`scripts/tmp-on-disk-deploy.sh --check` runs without root and changes nothing. It exits 0 when the mask is in place and
-`findmnt -T /tmp` names a file system other than tmpfs, and 1 when the mask is missing or `/tmp` is still a tmpfs until
-the next boot. Every failure is a `FATAL:` line on stderr followed by the command that resolves it, such as
+On a host whose `/etc/fstab` mounts a disk on `/tmp`, systemd generates `tmp.mount` from that line and a mask would stop
+it, so the script writes no mask there and fails on one it finds, naming `sudo systemctl unmask tmp.mount`. On every
+host it also copies `config/tmpfiles.d/tmp.conf` to `/etc/tmpfiles.d/`. That rule empties `/tmp` at boot and keeps files
+for 30 days, which is 24.04's default; 26.04's own rule deletes files after 10 days and does not empty `/tmp` at boot.
+
+`scripts/tmp-on-disk-deploy.sh --check` runs without root and changes nothing. It exits 0 when the mask is in place (or
+absent, where `/etc/fstab` mounts a disk on `/tmp`), the cleaning rule matches the repo's, and `findmnt -T /tmp` names a
+file system other than tmpfs. It exits 1 when one of those is wrong, or `/tmp` is still a tmpfs until the next boot.
+Every failure is a `FATAL:` line on stderr followed by the command that resolves it, such as
 `sudo …/tmp-on-disk-deploy.sh` or `sudo systemctl reboot`; a host that is not Linux exits 0 with a `NOTE:`, and a usage
-error exits 2. `--dest DIR` writes the mask under `DIR` with no root check and no reload, `--check --dest DIR` reads it
-there, and the platform check covers both. `tests/tmp-on-disk-deploy.bats` drives the script through `--dest DIR`, with
-stub `findmnt`, `systemctl`, and `uname`.
+error exits 2. `--dest DIR` writes the mask and the rule under `DIR` with no root check and no reload,
+`--check --dest DIR` reads them there, and the platform check covers both. `tests/tmp-on-disk-deploy.bats` drives the
+script through `--dest DIR`, with stub `findmnt`, `systemctl`, and `uname`.
 
 ### NVIDIA apt guard (`config/apt/preferences.d/`)
 
