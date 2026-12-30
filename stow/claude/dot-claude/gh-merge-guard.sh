@@ -37,9 +37,12 @@
 # a glob or another expansion makes the command not plain, and it is read as
 # written. The merge text is read as written either way.
 #
-# A command that names CLAUDECODE and holds the bare word gh is denied too, unless it
-# is one plain gh call. The wrapper checks merges only while CLAUDECODE is set, and it
-# alone reads a merge this text does not show: a gh alias, or a request body in a file.
+# A command that names CLAUDECODE or empties the environment (env -i, exec -c), and
+# holds the bare word gh, is denied too, unless it is one plain gh call. The wrapper
+# checks merges only while CLAUDECODE is set, and it alone reads a merge this text does
+# not show: a gh alias, or a request body in a file. Quotes and backslashes are dropped
+# first, as the shell drops them, and GH counts as gh, which it runs on a
+# case-insensitive disk. A name built at run time is not read.
 #
 # Protocol: exit 0 + JSON deny on stdout to block. Exit 0 + no output to allow.
 # Exit 2 + JSON deny when the call cannot be checked: no JSON parser on PATH,
@@ -69,16 +72,26 @@ readonly SHELL_WORDS=' bash sh zsh dash '
 readonly DIRECT_WORDS=" command${SHELL_WORDS}"
 readonly READER_RE='^[[:space:]]*(grep|egrep|fgrep|rg)[[:space:]]'
 
+# Drops quotes and backslashes from stdin. bash's own substitution is quadratic in
+# the matches: 22 s for a 1.1 MB command, past the hook's timeout.
+drop_quotes() { tr -d "'\"\\\\"; }
+
 INPUT=$(cat)
 
 # Every match has merge, Merge or enqueue in it, in the clear or behind a \u
-# escape, every command word that is a path has /gh or gh-stack in it, and the
-# variable the wrapper reads is spelled CLAUDECODE. Both
+# escape, and every command word that is a path has /gh or gh-stack in it. Whatever
+# can unset CLAUDECODE names it, env, or exec once its quotes are dropped. Both
 # tests run on the raw payload, before the parser lookup, so a host without a
 # parser blocks only calls that could match.
+merge_text=true
 case "$INPUT" in
-  *merge* | *Merge* | *enqueue* | *'\u'* | */gh* | *gh-stack* | *CLAUDECODE*) ;;
-  *) exit 0 ;;
+  *merge* | *Merge* | *enqueue* | *'\u'* | */gh* | *gh-stack*) ;;
+  *)
+    case "$(drop_quotes <<<"$INPUT")" in
+      *CLAUDECODE* | *env\ *-* | *exec\ *-*) merge_text=false ;;
+      *) exit 0 ;;
+    esac
+    ;;
 esac
 JQ=$(command -v jaq || command -v jq) \
   || block 'blocked [json-parser-missing]: neither jaq nor jq is on PATH, so this call could not be checked. It did not run; install jaq, then rerun it.\ndocs: ~/dotfiles/BOOTSTRAP.md § \"Install Packages from Brewfile\"\nnext_step [install-jaq]:\nbrew install jaq' \
@@ -194,7 +207,9 @@ find_command_word() {
 }
 
 what=""
-split_words "$CMD"
+# split_words is quadratic too, so it runs only on text that can hold a merge.
+T=() N=0
+$merge_text && split_words "$CMD"
 for ((i = 0; i < N; i++)); do
   wv=${T[i]##*=}
   if [[ $wv == pr || $wv == stack || ${wv##*/} == gh-stack ]] && reaches_merge "$i"; then
@@ -232,9 +247,14 @@ if [[ -z $what ]]; then
 fi
 
 unguarded=false
-if [[ $CMD == *CLAUDECODE* ]] && ! plain_gh; then
-  split_words "$CMD"
-  [[ " ${T[*]} " == *' gh '* ]] && unguarded=true
+readonly EDGE='[^[:alnum:]_./=@:~+,%-]'
+readonly GH_WORD="(^|$EDGE)gh($EDGE|\$)"
+readonly EMPTIES_ENV="(^|$EDGE)([^[:space:]]*/)?env([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+(-[A-Za-z]*i[A-Za-z]*|-|--ignore-env[a-z]*)([[:space:]]|\$)|(^|$EDGE)exec[[:space:]]+-[A-Za-z]*c"
+bare=$(drop_quotes <<<"$CMD")
+if grep -Eiq -e "$GH_WORD" <<<"$bare" \
+  && { [[ $bare == *CLAUDECODE* ]] || grep -Eq -e "$EMPTIES_ENV" <<<"$bare"; } \
+  && ! plain_gh; then
+  unguarded=true
 fi
 
 if [[ -n $cw ]]; then
@@ -245,17 +265,21 @@ elif [[ -n $what ]] && ! plain_gh; then
   why="this command names $what and is not one plain gh call, so the gh wrapper that refuses a merge into main or master, except in one repository, cannot be the one to check it"
 elif $unguarded; then
   code=claudecode-with-gh
-  why="this command names CLAUDECODE and runs gh, and the gh wrapper that refuses a merge into main or master, except in one repository, checks merges only while CLAUDECODE is set"
+  why="this command names CLAUDECODE or empties the environment, and holds the word gh, and the gh wrapper that refuses a merge into main or master, except in one repository, checks merges only while CLAUDECODE is set"
 else
   exit 0
 fi
+
+hint="Text that only mentions a merge (an rg pattern, an echo, a commit message) is denied too; a wrong deny costs one rewrite of the search, so leave pr or stack next to merge out of it."
+[[ $code != claudecode-with-gh ]] \
+  || hint="If the command runs no gh, leave CLAUDECODE or the word gh out of it."
 
 text="gh-merge-guard denied [$code]: $why. A merge into main or master is Brett's: he merges it himself, in the GitHub web UI, except in the one repository the gh wrapper names, where a plain gh pr merge without --admin or --auto can pass it.
 next_step [rerun-as-plain-gh]: run it as a command of its own, with the first word gh and nothing else in the call: no ; & | \$ \` ( ) < > or newline anywhere in it.
   a pull request: gh pr merge <n> -R <owner>/<repo>
   a stack:        GH_REPO=<owner>/<repo> gh stack merge <top-pr> --squash --yes
 Name the repository with -R or GH_REPO: a cd, in this call or an earlier one, does not carry into the gh call.
-Text that only mentions a merge (an rg pattern, an echo, a commit message) is denied too; a wrong deny costs one rewrite of the search, so leave pr or stack next to merge out of it.
+$hint
 docs: $DOCS"
 
 # shellcheck disable=SC2016  # jaq filter syntax; $text and friends are jaq variables
