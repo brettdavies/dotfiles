@@ -1,16 +1,15 @@
 {
   "cleanupPeriodDays": 365,
-  "autoCompactWindow": 400000,
-  "attribution": {
-    "commit": "",
-    "pr": "",
-    "sessionUrl": false
-  },
   "skillListingBudgetFraction": 0.03,
   "env": {
     "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING": "1",
     "LANG": "C.UTF-8",
     "MAX_THINKING_TOKENS": "31999"
+  },
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
   },
   "permissions": {
     "allow": [
@@ -520,14 +519,14 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-unattended.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           },
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       }
@@ -556,8 +555,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       }
@@ -671,8 +670,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       },
@@ -713,8 +712,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       },
@@ -734,8 +733,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       }
@@ -765,8 +764,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       },
@@ -907,8 +906,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       },
@@ -939,8 +938,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       }
@@ -961,8 +960,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       }
@@ -973,8 +972,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       }
@@ -989,7 +988,8 @@
   "enabledPlugins": {
     "compound-engineering@every-marketplace": true,
     "obsidian@obsidian-skills": true,
-    "cloudflare@claude-plugins-official": true
+    "cloudflare@claude-plugins-official": true,
+    "mattpocock-skills@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
     "obsidian-skills": {
@@ -1008,12 +1008,6 @@
     }
   },
   "effortLevel": "xhigh",
-  "awaySummaryEnabled": false,
-  "tui": "fullscreen",
-  "skipDangerousModePermissionPrompt": true,
-  "crossSessionInbound": "accept",
-  "agentPushNotifEnabled": true,
-  "autoContinueAtUsageLimit": false,
   "modelSettings": {
     "claude-opus-5-5": {
       "effortLevel": "xhigh"
@@ -1026,6 +1020,17 @@
     },
     "claude-fable-5-1": {
       "effortLevel": "xhigh"
+    },
+    "claude-fable-5-2": {
+      "effortLevel": "xhigh"
     }
-  }
+  },
+  "autoCompactWindow": 400000,
+  "awaySummaryEnabled": false,
+  "tui": "fullscreen",
+  "skipDangerousModePermissionPrompt": true,
+  "theme": "dark",
+  "autoContinueAtUsageLimit": false,
+  "crossSessionInbound": "accept",
+  "agentPushNotifEnabled": true
 }
