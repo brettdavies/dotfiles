@@ -227,6 +227,7 @@ passed() {
 # One read of stdin serves both checks: the freeze check finds no createPullRequest
 # and hands the buffered text on, so the merge check must still see the mutation.
 @test "api graphql mergePullRequest on stdin is refused while a freeze holds" {
+  export CLAUDECODE=1
   run bash -c 'cd "$1" && printf "%s" "{\"query\": \"mutation { mergePullRequest(input: {}) { clientMutationId } }\"}" | gh api graphql --input -' _ "$OTHER"
   echo "status=$status"
   echo "output=$output"

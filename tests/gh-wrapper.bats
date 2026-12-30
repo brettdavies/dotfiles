@@ -38,6 +38,7 @@ setup() {
   export FAKE_GH_MARKER="$TMP/fake-gh-ran"
   FAKE_PATH="$ALIAS:$REAL:/usr/bin:/bin"
   unset GH_REPO
+  export CLAUDECODE=1
 }
 
 # Resolves an absolute path because every caller runs `timeout` under a
@@ -733,6 +734,26 @@ _assert_forwarded_pinned() {
   _pr_base "$AD_ASTRA" 46 main
   MAIN_MERGE_REPO=other/there _gh pr merge 46 -R "$AD_ASTRA" --squash
   _assert_forwarded_pinned pr merge 46 -R "$AD_ASTRA" --squash
+}
+
+# ---------------------------------------------------------------------------
+# Outside Claude Code
+# ---------------------------------------------------------------------------
+
+@test "outside Claude Code: every merge route into main is forwarded untouched, with no lookup" {
+  unset CLAUDECODE
+  _fake_gh_with_stacks
+  _stack_by_number local/here 7 main
+  _gh_aliases '    pm: pr merge'
+  _gh pr merge 46 --squash --admin
+  _assert_forwarded_verbatim pr merge 46 --squash --admin
+  _gh stack merge 7 --squash --yes
+  _assert_forwarded_verbatim stack merge 7 --squash --yes
+  _gh api -X PUT repos/o/r/pulls/5/merge
+  _assert_forwarded_verbatim api -X PUT repos/o/r/pulls/5/merge
+  _gh pm 46
+  _assert_forwarded_verbatim pm 46
+  _assert_no_lookups
 }
 
 # ---------------------------------------------------------------------------

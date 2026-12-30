@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Wrapper to block AI agents from merging PRs into main or master, and anyone from
-# opening a PR on a repository under a PR freeze. It reads `pr merge` and `stack
-# merge` for their base, and refuses every `gh api` call that merges a PR or a
+# Wrapper to block Claude Code, which sets CLAUDECODE in every command it runs, from
+# merging PRs into main or master, and anyone from opening a PR on a repository under
+# a PR freeze. Under Claude Code it reads `pr merge` and `stack merge` for their base, and refuses every `gh api` call that merges a PR or a
 # branch, since an API call has no base to read, and a gh alias that may stand for
 # a merge. All other gh commands (including a merge into a branch other than main
 # or master) pass through. One exception: `pr merge` into main or master of a PR that
@@ -635,9 +635,15 @@ check_alias() {
   return 0
 }
 
+guard_merges=false
+[[ -n "${CLAUDECODE:-}" ]] && guard_merges=true
+
 ((${#frozen[@]})) && check_pr_freeze "$@"
-check_alias "$@"
-strip_word api --version "$@" && check_api_merge "$@"
+# An alias can open a PR as well as merge one, so a freeze needs this check too.
+if $guard_merges || ((${#frozen[@]})); then
+  check_alias "$@"
+fi
+$guard_merges && strip_word api --version "$@" && check_api_merge "$@"
 
 # True when $1 is the URL of a pull request in one of MAIN_MERGE_REPOS on github.com,
 # as GitHub spells it, with nothing before or after it, and sets MAIN_MERGE_REPO to
@@ -684,7 +690,7 @@ require_own_clean_head() {
 # main or master is refused, unless GitHub places the PR in one of MAIN_MERGE_REPOS; a PR there
 # is also refused with --admin, which skips its required check, and with --auto, which
 # the guard cannot show waits for it.
-if is_pr_merge "$@"; then
+if $guard_merges && is_pr_merge "$@"; then
   read_merge_args
   [[ -z $MERGE_UNREADABLE ]] \
     || refuse_merge "cannot read '$MERGE_UNREADABLE' in this merge, so the guard cannot tell which pull request it names." \
@@ -722,7 +728,7 @@ if is_pr_merge "$@"; then
   fi
 fi
 
-if is_stack_merge "$@"; then
+if $guard_merges && is_stack_merge "$@"; then
   read_stack_merge_args
   [[ -z $MERGE_UNREADABLE ]] \
     || refuse_merge "cannot read '$MERGE_UNREADABLE' in this stack merge, so the guard cannot tell which stack it names." \
