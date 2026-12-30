@@ -252,11 +252,12 @@ on 26.04 with 620, and `nvidia-lts-watch` leaves the repo. The PR also describes
 - P1. Merge U1 and pull `~/dotfiles`, which first needs Brett's four uncommitted files committed or set aside.
 - P2. Write U3 and U4, run their checks and the review, and download the 26.04.1 server image, checked against its
   signature.
-- P3. Back up the home to `<nas>/backups/home-before-26-04.tar.zst`, about 140 GB before compression. It leaves out what
-  can be fetched again: `~/.cache`, `~/models`, `~/github-stars`, and `~/.rustup`, each by its full path, since source
-  folders are also named `models`; `target` only beside a `Cargo.toml`; `node_modules`; and folders holding a
-  `pyvenv.cfg`. Read the list of excluded paths, then verify with `zstd -t` and a file count. The install does not write
-  to the NVMe disk; this covers the open case and the later cleanup.
+- P3. Back up the home over ssh to `home-before-26-04.tar.zst` in the NAS's `backups` share, which is not on the
+  network, about 140 GB before compression. It leaves out what can be fetched again: `~/.cache`, `~/models`,
+  `~/github-stars`, and `~/.rustup`, each by its full path, since source folders are also named `models`; `target` only
+  beside a `Cargo.toml`; `node_modules`; and folders holding a `pyvenv.cfg`. Read the list of excluded paths, then
+  verify with `zstd -t` and a file count. The install does not write to the NVMe disk; this covers the open case and the
+  later cleanup.
 - P4. `docker save` of `anc-scorer` and `codex-proxy` to `~/upgrade-26-04/images/`.
 - P5. Brett first brings Rex to the newest preview on 24.04: `sudo apt-get update && sudo apt-get install rex`. Then the
   baseline in `~/upgrade-26-04/baseline/`: failed units, active units and timers, `tailscale status --self`,
@@ -335,14 +336,14 @@ Each result is compared with the P5 baseline.
 
 ### GPU smoke list
 
-Run with `S=noble` in P5 and `S=620` in V3. The ffmpeg is BtbN's dated build
-`autobuild-2026-11-30-12-45`, checked against its `checksums.sha256` and unpacked in `~/upgrade-26-04/ffmpeg`;
-Homebrew's has no NVENC.
+Run with `S=noble` in P5 and `S=620` in V3; the script is also at `~/upgrade-26-04/smoke.sh <S>`. The ffmpeg is the 8.1
+release (`linux64-gpl-8.1`) of BtbN's dated build `autobuild-2026-11-30-12-45`, checked against its `checksums.sha256`
+and unpacked in `~/upgrade-26-04/ffmpeg`; Homebrew's has no NVENC, and the build's 9.1 release needs driver 610 or newer.
 
 ```bash
 S=noble
 D=~/upgrade-26-04/smoke-$S; mkdir -p $D && cd $D && : > summary.txt
-ck() { local n=$1; shift; if "$@" > $n.log 2>&1; then echo "$n ok"; else echo "$n FAIL"; fi | tee -a summary.txt; }
+ck() { local n=$1; shift; if timeout 240 "$@" > $n.log 2>&1 < /dev/null; then echo "$n ok"; else echo "$n FAIL"; fi | tee -a summary.txt; }
 FF=~/upgrade-26-04/ffmpeg/bin/ffmpeg
 ck verify nvidia-gpu-verify
 ck cuda "$(head -1 ~/.local/bin/mineru | cut -c3-)" -c 'import torch; x = torch.randn(8192, 8192, device="cuda"); y = x @ x; torch.cuda.synchronize(); print(torch.cuda.get_device_name(), float(y.abs().mean()))'
@@ -352,7 +353,7 @@ for c in h264 hevc; do
 done
 ck vulkan sh -c 'vulkaninfo --summary | grep "deviceName *= NVIDIA"'
 ck whisper sh -c 'whisper-cli -m ~/.cache/whisper.cpp/ggml-medium.en.bin -f "$(brew --prefix whisper-cpp)/share/whisper.cpp/jfk.wav" > whisper.out 2>&1 && grep "ggml_vulkan: 0 = NVIDIA" whisper.out && grep "fellow Americans" whisper.out'
-ck ollama sh -c 'ollama run qwen3:1.7b "Reply with one word: ok" && ollama ps | grep "100% GPU"'
+ck ollama sh -c 'ollama run qwen3:1.7b "Reply with one word: ok" && ollama ps | grep "qwen3:1.7b.*100% GPU"; r=$?; ollama stop qwen3:1.7b; exit $r'
 ck mineru env MINERU_DEVICE_MODE=cuda mineru -p ~/dev/pdf-eval-corpus/pdfs/chart-04.pdf -o $D/mineru-out
 ck qmd ~/.local/bin/qmd-gpu-verify
 ck personaplex ~/dev/personaplex/venv/bin/python -c 'import torch; assert torch.cuda.is_available()'
@@ -432,3 +433,8 @@ Only with Brett's go, after a week without a fallback. This ends the way back.
 - 2026-12-28: Brett chose a plain install over the custom image, with a bootstrap on the new system. The answer file and
   the image build are dropped, and `carry.sh` becomes the first run of `bootstrap.sh`. Its dry run passes: a first run,
   two reruns, five refusals, and the hand-over to `provision.sh`.
+- 2026-12-30: P3 and the smoke list with `S=noble` are done, so every step before the drive is complete. The backup is
+  88 GB with 1,024,278 entries; read back on the NAS, its checksum and file list match what was sent. The smoke list
+  passes except `mineru`, which fails on 24.04 as well: `python-dateutil` 4.0 stopped installing `six`, which MinerU
+  imports without declaring. V3 therefore expects that line to fail until MinerU is reinstalled with `--with six`. The
+  list's ffmpeg is now named by release, and each of its steps has a time limit and no input.
