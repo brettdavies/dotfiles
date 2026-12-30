@@ -113,7 +113,7 @@ Each directory under `stow/` is a package. Files prefixed with `dot-` become dot
 | `codex-proxy`       | systemd user unit for the docker-compose codex-proxy backend (Linux only)                                                        |
 | `cswap`             | systemd timer and oneshot unit running the cswap account rotation check each minute (Linux only)                                 |
 | `cursor`            | `.cursor/rules/`, `extensions.txt`                                                                                               |
-| `gh`                | `.config/gh/` (GitHub CLI config), `.local/bin/gh` (merge guard: no `pr`/`stack` merge into main or master, no `api` merge)      |
+| `gh`                | `.config/gh/` (GitHub CLI config), `.local/bin/gh` (in Claude Code: no `pr`/`stack` merge into main or master, no `api` merge)   |
 | `ghostty`           | `.config/ghostty/config`                                                                                                         |
 | `git`               | `.gitconfig`, `.config/git/` (ignore, allowed\_signers)                                                                          |
 | `github`            | `.config/github/` (PR template and other repo-workflow assets)                                                                   |
@@ -133,6 +133,7 @@ Each directory under `stow/` is a package. Files prefixed with `dot-` become dot
 | `secrets`           | `.secrets` (git-crypt encrypted)                                                                                                 |
 | `shell`             | `.profile` — the shell config chain's entry file, which auto-sources `config/shell/`                                             |
 | `ssh`               | `.ssh/config` (git-crypt encrypted)                                                                                              |
+| `timeout`           | `.local/bin/timeout` (macOS only): GNU `timeout`, which Homebrew installs there only as `gtimeout`                               |
 | `tmux`              | `.config/tmux/tmux.conf`                                                                                                         |
 | `yazi`              | `.config/yazi/` — file manager config, keymaps, theme, packages                                                                  |
 | `zsh`               | `.zshrc`, `.zshenv`, `.zprofile`, `.p10k.zsh`                                                                                    |

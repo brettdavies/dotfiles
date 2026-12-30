@@ -31,7 +31,7 @@ setup() {
   OTHER="$BATS_FILE_TMPDIR/other-clone"
   export FAKE_GH_MARKER="$BATS_TEST_TMPDIR/fake-gh-ran"
   export PATH="$BATS_FILE_TMPDIR/alias:$BATS_FILE_TMPDIR/real:$PATH"
-  unset GH_REPO
+  unset GH_REPO CLAUDECODE
   export GH_PR_FREEZE_FILE="$BATS_TEST_TMPDIR/freeze.txt"
   printf '%s\n' '# frozen upstreams' 'tobi/qmd  # vetted on the fork first' '# someone/else' >"$GH_PR_FREEZE_FILE"
   export GH_CONFIG_DIR="$BATS_TEST_TMPDIR/gh-config"
@@ -227,6 +227,7 @@ passed() {
 # One read of stdin serves both checks: the freeze check finds no createPullRequest
 # and hands the buffered text on, so the merge check must still see the mutation.
 @test "api graphql mergePullRequest on stdin is refused while a freeze holds" {
+  export CLAUDECODE=1
   run bash -c 'cd "$1" && printf "%s" "{\"query\": \"mutation { mergePullRequest(input: {}) { clientMutationId } }\"}" | gh api graphql --input -' _ "$OTHER"
   echo "status=$status"
   echo "output=$output"

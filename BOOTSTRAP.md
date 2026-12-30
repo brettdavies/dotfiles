@@ -118,7 +118,7 @@ stow --dotfiles --no-folding --target="$HOME" --ignore='\.(service|timer)$' \
   --ignore='\.DS_Store$' \
   secrets shell zsh bash git ssh gh github local claude codex opencode pip bun brew \
   rust tmux lazygit micro yazi qmd caddy gogcli ghostty cursor launchagent rex \
-  agent-slot-config hex
+  agent-slot-config timeout
 
 # Headless (shared only)
 stow --dotfiles --no-folding --target="$HOME" \
@@ -460,23 +460,29 @@ LaunchAgent, which `launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/co
 
 ### Hex dictation settings
 
-The `hex` package deploys `~/Library/Application Support/hex/settings.json`, the settings of the Hex dictation app
-(`brew install --cask anomalyco/tap/hex`): shortcuts, Labs toggles, per-app modes with their corrections, and the shared
-vocabulary. Hex writes the file whenever a setting changes, from its window or `hex settings set`, and follows the link
-to write the repo's copy, so each change appears in `git status` here to commit or discard. Every file in the package is
-git-crypt encrypted (`stow/hex/**` in `.gitattributes`), because the vocabulary holds people's names and Hex can store
-calendar identifiers and an API key in the same file; `tests/hex-package.bats` fails on a file the rule misses.
+`config/hex/settings.json` holds the settings of the Hex dictation app (`brew install --cask anomalyco/tap/hex`):
+shortcuts, Labs toggles, per-app modes with their corrections, and the shared vocabulary. Hex rewrites its own file,
+`~/Library/Application Support/hex/settings.json`, whenever a setting changes and when a release adds settings, so the
+file is copied, not stowed, and Hex's writes never reach this checkout. The repo's copy is git-crypt encrypted, because
+the vocabulary holds people's names and Hex can store calendar identifiers and an API key in the same file;
+`tests/hex-settings.bats` fails when it is not.
 
-Hex keeps its settings in memory and writes all of them back on its next save, so an edit made while it runs is lost.
-Quit it before the first deploy and before editing the file by hand:
+`scripts/hex-settings.sh` compares the two, and every macOS deploy runs it without changing either. To keep what Hex
+holds, copy its file over the repo's and commit it:
+
+```bash
+cp ~/Library/Application\ Support/hex/settings.json ~/dotfiles/config/hex/settings.json
+```
+
+To install the repo's, first run `scripts/hex-settings.sh` and keep anything Hex holds that the repo lacks, since
+`--apply` keeps no copy of it. Then quit Hex: it keeps its settings in memory and writes all of them back on its next
+save, so `--apply` waits up to 5 s for it to exit, then refuses.
 
 ```bash
 /Applications/Hex.app/Contents/MacOS/hex quit
-cd ~/dotfiles && scripts/stow-deploy --only hex
+~/dotfiles/scripts/hex-settings.sh --apply
 /Applications/Hex.app/Contents/MacOS/hex start
 ```
-
-An existing settings file is adopted: it replaces the repo's copy, is linked back, and the diff is printed for review.
 
 Hex's transforms in `~/.config/hex/hex.config.ts` are copied, not stowed: Hex refuses a config whose real path is
 outside that folder, so a symlink into this repo never loads. Edit `config/hex/hex.config.ts` here, then run

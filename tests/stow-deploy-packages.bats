@@ -113,7 +113,7 @@ rex_deploy() {
   [[ "$desktop" == *"ghostty"* ]]
   [[ "$desktop" == *"cursor"* ]]
   [[ "$desktop" == *"launchagent"* ]]
-  [[ " $desktop " == *" hex "* ]]
+  [[ " $desktop " == *" timeout "* ]]
 }
 
 @test "off macOS the platform guard skips exactly DESKTOP_PACKAGES, and no package is in both sets" {

@@ -377,6 +377,41 @@ gh api graphql --input body.json'
   assert_command_word_denied "rg --pr^x 'a;' /x/gh"
 }
 
+@test "a gh call in a command that names CLAUDECODE, which the gh wrapper's merge checks depend on → DENY" {
+  local c
+  for c in 'CLAUDECODE= gh pm 46' 'env -u CLAUDECODE gh pm 46' 'unset CLAUDECODE; gh pm 46' \
+    $'export -n CLAUDECODE\ngh pm 46' 'CLAUDECODE= gh api graphql --input body.json' "CLAUDECODE= bash -c 'gh pm 46'"; do
+    assert_denied "$c" claudecode-with-gh
+  done
+  for c in "unset CLAUDE''CODE; gh pm 46" 'env -u CLAUDE\CODE gh pm 46' "CLAUDECODE= g''h pm 46" 'CLAUDECODE= GH pm 46'; do
+    assert_denied "$c" claudecode-with-gh
+  done
+  assert_allowed 'gh pr create --title "read CLAUDECODE in the wrapper" --body-file /tmp/b.md'
+  assert_allowed 'unset CLAUDECODE; bats tests/gh-wrapper.bats'
+  assert_allowed 'rg -n CLAUDECODE stow'
+}
+
+@test "a gh call in a command that empties the environment → DENY" {
+  local c
+  for c in 'env -i HOME=/h PATH=/p gh pm 46' '/usr/bin/env - gh pm 46' 'env -u X -i gh pm 46' \
+    'env --ignore-environment gh pm 46' 'exec -c gh pm 46' "e''nv -i gh pm 46"; do
+    assert_denied "$c" claudecode-with-gh
+  done
+  assert_allowed 'env -u GH_REPO gh pr list'
+  assert_allowed 'env -i ls'
+}
+
+@test "a deny for CLAUDECODE says how to reword a command that runs no gh" {
+  local reason
+  reason=$(bash_payload 'qmd query "CLAUDECODE gh wrapper"' | "$HOOK" | jaq -r '.hookSpecificOutput.permissionDecisionReason')
+  [[ $reason == *"leave CLAUDECODE or the word gh out"* ]]
+  [[ $reason != *"leave pr or stack"* ]]
+}
+
+@test "known residual: a CLAUDECODE spelled at run time is not read" {
+  assert_allowed 'v=CLAUDE; unset ${v}CODE; gh pm 46'
+}
+
 @test "an extension named gh-stack is not a command word when it is an argument" {
   assert_allowed 'gh extension install github/gh-stack'
   assert_allowed 'gh extension upgrade gh-stack'

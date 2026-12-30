@@ -1,0 +1,12 @@
+#!/bin/sh
+# GNU timeout under its own name on macOS, which ships none: Homebrew's
+# coreutils installs it only as gtimeout. A command rather than a shell
+# function, so scripts, git hooks, and tests find it too. A caller's PATH may
+# lack Homebrew, so its two prefixes are tried after PATH.
+for candidate in gtimeout /opt/homebrew/bin/gtimeout /usr/local/bin/gtimeout; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    exec "$candidate" "$@"
+  fi
+done
+echo "timeout: gtimeout not found; install it with: brew install coreutils" >&2
+exit 127
