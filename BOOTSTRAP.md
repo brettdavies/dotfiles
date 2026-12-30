@@ -474,10 +474,12 @@ holds, copy its file over the repo's and commit it:
 cp ~/Library/Application\ Support/hex/settings.json ~/dotfiles/config/hex/settings.json
 ```
 
-To install the repo's, quit Hex first: it keeps its settings in memory and writes all of them back on its next save, so
-`--apply` waits up to 5 s for it to exit, then refuses.
+To install the repo's, run the check first, since `--apply` keeps no copy of what Hex holds, then quit Hex: it keeps its
+settings in memory and writes all of them back on its next save, so `--apply` waits up to 5 s for it to exit, then
+refuses.
 
 ```bash
+~/dotfiles/scripts/hex-settings.sh
 /Applications/Hex.app/Contents/MacOS/hex quit
 ~/dotfiles/scripts/hex-settings.sh --apply
 /Applications/Hex.app/Contents/MacOS/hex start

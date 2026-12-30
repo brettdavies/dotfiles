@@ -49,6 +49,11 @@ STUB
   [[ "$output" == *": filter: git-crypt" ]]
 }
 
+@test "the path a leftover stow link names is encrypted, so a Hex that writes through it leaks nothing" {
+  run git -C "$REPO_ROOT" check-attr filter -- "stow/hex/Library/Application Support/hex/settings.json"
+  [[ "$output" == *": filter: git-crypt" ]]
+}
+
 @test "settings that match the repo's are in sync" {
   cp "$DECLARED_FILE" "$TARGET"
   run --separate-stderr "$SCRIPT"
@@ -61,7 +66,7 @@ STUB
   run --separate-stderr "$SCRIPT"
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"keep: cp "* ]]
-  [[ "$stderr" == *"scripts/hex-settings.sh --apply"* ]]
+  [[ "$stderr" == *"'$SCRIPT' --apply"* ]]
   [[ "$stderr" != *hunter2* ]]
   [ "$(cat "$TARGET")" = '{"jevApiKey": "hunter2"}' ]
   [ "$(cat "$DECLARED_FILE")" = '{"from": "repo"}' ]
@@ -81,7 +86,7 @@ STUB
   printf '{"from": "hex"}\n' >"$TARGET"
   STUB_HEX_POLLS=999 run --separate-stderr "$SCRIPT" --apply
   [ "$status" -eq 4 ]
-  [[ "$stderr" == *"quit"* ]]
+  [[ "$stderr" == *"quit; '$SCRIPT' --apply"* ]]
   [ "$(cat "$TARGET")" = '{"from": "hex"}' ]
 }
 
@@ -91,6 +96,14 @@ STUB
   [ "$status" -eq 0 ]
   cmp -s "$DECLARED_FILE" "$TARGET"
   [ "$(sort -u "$POLLS")" = '-x hex' ]
+}
+
+@test "a symlink to the same settings is drift" {
+  cp "$DECLARED_FILE" "$BATS_TEST_TMPDIR/same.json"
+  ln -s "$BATS_TEST_TMPDIR/same.json" "$TARGET"
+  run --separate-stderr "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"symlink"* ]]
 }
 
 @test "a symlink is drift, and --apply replaces it without writing through it" {
@@ -111,7 +124,7 @@ STUB
   printf '{"from": "hex"}\n' >"$TARGET"
   run --separate-stderr "$SCRIPT" --apply
   [ "$status" -eq 3 ]
-  [[ "$stderr" == *"git-crypt unlock"* ]]
+  [[ "$stderr" == *"cd '$BATS_TEST_TMPDIR/checkout' && git-crypt unlock"* ]]
   [ "$(cat "$TARGET")" = '{"from": "hex"}' ]
 }
 

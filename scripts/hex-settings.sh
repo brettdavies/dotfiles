@@ -55,7 +55,7 @@ first=''
 [ ! -f "$DECLARED" ] || LC_ALL=C IFS= read -r -n 1 first <"$DECLARED" || true
 if [ "$first" != '{' ]; then
   echo "ERROR: $DECLARED is missing or still encrypted" >&2
-  echo "  fix: git-crypt unlock ~/.config/git-crypt/key" >&2
+  echo "  fix: cd '$REPO_ROOT' && git-crypt unlock ~/.config/git-crypt/key" >&2
   exit "$EXIT_SETTINGS"
 fi
 
@@ -74,7 +74,7 @@ if [ "$APPLY" = false ]; then
   else
     echo "  it does not exist" >&2
   fi
-  echo "  replace with the repo's: '$HEX' quit; scripts/hex-settings.sh --apply; '$HEX' start" >&2
+  echo "  replace with the repo's: '$HEX' quit; '$REPO_ROOT/scripts/hex-settings.sh' --apply; '$HEX' start" >&2
   exit "$EXIT_DRIFT"
 fi
 
@@ -87,7 +87,7 @@ for _ in {1..20}; do
 done
 if pgrep -x hex >/dev/null; then
   echo "ERROR: Hex is running and would overwrite the copy" >&2
-  echo "  fix: '$HEX' quit; scripts/hex-settings.sh --apply; '$HEX' start" >&2
+  echo "  fix: '$HEX' quit; '$REPO_ROOT/scripts/hex-settings.sh' --apply; '$HEX' start" >&2
   exit "$EXIT_RUNNING"
 fi
 

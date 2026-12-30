@@ -38,6 +38,8 @@ stow/git/dot-config/git/allowed_signers filter=git-crypt diff=git-crypt
 stow/gh/dot-config/gh/hosts.yml filter=git-crypt diff=git-crypt
 stow/codex/dot-codex/config.toml filter=git-crypt diff=git-crypt
 config/hex/settings.json filter=git-crypt diff=git-crypt
+# A Mac whose Hex settings are still a stow link writes them here.
+stow/hex/** filter=git-crypt diff=git-crypt
 
 snapshots/tailscale/** filter=git-crypt diff=git-crypt
 snapshots/codexbar/** filter=git-crypt diff=git-crypt
