@@ -5,7 +5,7 @@
 # Run: bats tests/hex-settings.bats
 #
 # The script runs from a sandbox checkout holding a plain settings file, since
-# CI has only the ciphertext of the real one. `uname` and the hex CLI are
+# CI has only the ciphertext of the real one. `uname`, `pgrep`, and `sleep` are
 # stubs, and nothing reads or writes the host's Hex.
 
 bats_require_minimum_version 1.5.0
@@ -30,10 +30,16 @@ setup() {
 
   export HEX_SETTINGS_DIR="$BATS_TEST_TMPDIR/Application Support/hex"
   export HEX_APP="$BATS_TEST_TMPDIR/Hex.app"
-  mkdir -p "$HEX_APP/Contents/MacOS" "$HEX_SETTINGS_DIR"
-  # hex status exits 3 when Hex is not running.
-  printf '#!/bin/sh\nexit "${STUB_HEX_STATUS:-3}"\n' >"$HEX_APP/Contents/MacOS/hex"
-  chmod +x "$HEX_APP/Contents/MacOS/hex"
+  mkdir -p "$HEX_APP" "$HEX_SETTINGS_DIR"
+  # Hex runs for the first STUB_HEX_POLLS looks at it, and is gone after them.
+  export POLLS="$BATS_TEST_TMPDIR/polls"
+  cat >"$STUBS/pgrep" <<'STUB'
+#!/bin/sh
+echo "$*" >>"$POLLS"
+[ "$(wc -l <"$POLLS")" -le "${STUB_HEX_POLLS:-0}" ]
+STUB
+  printf '#!/bin/sh\n' >"$STUBS/sleep"
+  chmod +x "$STUBS/pgrep" "$STUBS/sleep"
   TARGET="$HEX_SETTINGS_DIR/settings.json"
 }
 
@@ -73,10 +79,18 @@ setup() {
 
 @test "--apply while Hex runs changes nothing and says to quit it" {
   printf '{"from": "hex"}\n' >"$TARGET"
-  STUB_HEX_STATUS=0 run --separate-stderr "$SCRIPT" --apply
+  STUB_HEX_POLLS=999 run --separate-stderr "$SCRIPT" --apply
   [ "$status" -eq 4 ]
   [[ "$stderr" == *"quit"* ]]
   [ "$(cat "$TARGET")" = '{"from": "hex"}' ]
+}
+
+@test "--apply waits for a Hex that is still quitting" {
+  printf '{"from": "hex"}\n' >"$TARGET"
+  STUB_HEX_POLLS=3 run --separate-stderr "$SCRIPT" --apply
+  [ "$status" -eq 0 ]
+  cmp -s "$DECLARED_FILE" "$TARGET"
+  [ "$(sort -u "$POLLS")" = '-x hex' ]
 }
 
 @test "a symlink is drift, and --apply replaces it without writing through it" {

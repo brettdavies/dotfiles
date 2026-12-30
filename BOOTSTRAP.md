@@ -475,7 +475,7 @@ cp ~/Library/Application\ Support/hex/settings.json ~/dotfiles/config/hex/settin
 ```
 
 To install the repo's, quit Hex first: it keeps its settings in memory and writes all of them back on its next save, so
-`--apply` refuses while it runs.
+`--apply` waits up to 5 s for it to exit, then refuses.
 
 ```bash
 /Applications/Hex.app/Contents/MacOS/hex quit

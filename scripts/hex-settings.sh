@@ -79,7 +79,13 @@ if [ "$APPLY" = false ]; then
 fi
 
 # Hex holds its settings in memory and writes them all back on its next save.
-if "$HEX" status >/dev/null 2>&1; then
+# Its process outlives `hex quit`, and `hex status` stops answering before it
+# exits, so ask for the process and give a quit 5 s to finish.
+for _ in {1..20}; do
+  pgrep -x hex >/dev/null || break
+  sleep 0.25
+done
+if pgrep -x hex >/dev/null; then
   echo "ERROR: Hex is running and would overwrite the copy" >&2
   echo "  fix: '$HEX' quit; scripts/hex-settings.sh --apply; '$HEX' start" >&2
   exit "$EXIT_RUNNING"

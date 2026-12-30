@@ -292,7 +292,7 @@ the file is copied, not stowed: a link would send each write into this checkout.
 the two match or when Hex is not installed, and 1 on drift, naming the commands that settle it either way without
 printing a setting; a new Hex release alone causes drift. `--apply` copies the repo's file into place and exits 4 while
 Hex is running, since Hex would overwrite the copy. `scripts/stow-deploy` runs the check without `--apply` on every
-macOS deploy to `$HOME`. `tests/hex-settings.bats` stubs `uname` and the `hex` command and points `HEX_SETTINGS_DIR` and
+macOS deploy to `$HOME`. `tests/hex-settings.bats` stubs `uname`, `pgrep`, and `sleep` and points `HEX_SETTINGS_DIR` and
 `HEX_APP` at sandbox paths.
 
 ### OpenSEO (`config/openseo/`)
