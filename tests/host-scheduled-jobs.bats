@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # The Linux server's scheduled jobs: the GitHub stars sync, the daily brew and uv tool upgrades, the save of the
-# operator's own Rex tabs, the daily NVIDIA check, the daily watch for the 620-server NVIDIA driver, the weekly and
-# post-release runs of the search presence monitor, and Ad Astra's data jobs. They run as systemd user timers shipped in shared stow packages, so
+# operator's own Rex tabs, the daily NVIDIA check, the daily watch for the 620-server NVIDIA driver, and the weekly and
+# post-release runs of the search presence monitor. They run as systemd user timers shipped in shared stow packages, so
 # every unit carries ConditionHost=bigdaddy and does nothing on any other host that deploys them. stow-deploy restarts
 # only the timers a host has enabled. scripts/host-jobs-enable.sh enables them on that host, all but the search presence
 # monitor's two, and retires the crontab lines they replace. The same script enables the host's long-running user
@@ -26,10 +26,6 @@ HOST_JOBS=(
   "$LOCAL_UNITS/nvidia-lts-watch"
   "$LOCAL_UNITS/search-presence-weekly"
   "$LOCAL_UNITS/search-presence-release"
-  "$LOCAL_UNITS/ad-astra-data"
-  "$LOCAL_UNITS/ad-astra-live"
-  "$LOCAL_UNITS/ad-astra-record"
-  "$LOCAL_UNITS/ad-astra-review"
 )
 SAVE="$LOCAL_UNITS/rexurrect-save"
 
@@ -203,6 +199,28 @@ EOF
   [ "$(_unit_key "$release.timer" Timer OnCalendar)" = '*:0/30' ]
 }
 
+@test "the nightly upgrades wait for Ad Astra's quiet hours, test yt-dlp afterwards, and run where neither script is" {
+  local job key file line script home code
+  for job in brew-upgrade uv-tools-upgrade; do
+    for key in ExecCondition:quiet.py ExecStartPost:after_update.py; do
+      file=${key#*:}
+      home="$BATS_TEST_TMPDIR/$job-$file" code="$BATS_TEST_TMPDIR/$job-$file/ad-astra/code/server"
+      line=$(_unit_key "$LOCAL_UNITS/$job.service" Service "${key%%:*}")
+      [[ $line == "/bin/sh -c '"*"'" ]]
+      script=${line#"/bin/sh -c '"}
+      script=${script%"'"}
+      script=${script//%h/$home}
+      sh -c "$script"
+      mkdir -p "$code"
+      echo 'raise SystemExit(0)' >"$code/$file"
+      sh -c "$script"
+      echo 'raise SystemExit(1)' >"$code/$file"
+      run sh -c "$script"
+      [ "$status" -eq 1 ]
+    done
+  done
+}
+
 # --- the Rex server -----------------------------------------------------------
 
 @test "the Rex server unit runs rex server run with no quit-when-empty, reporting ready to systemd, on its host" {
@@ -295,39 +313,6 @@ EOF
   run env XDG_RUNTIME_DIR="$runtime" systemd-analyze --user verify "$SAVE.service" "$SAVE.timer"
   [ "$status" -eq 0 ]
   [[ $output != *"rexurrect-save."* ]]
-}
-
-# --- Ad Astra's data jobs ------------------------------------------------------
-
-@test "each Ad Astra job runs its own verb and has its failure looked into" {
-  for job in data live record review; do
-    local unit="$LOCAL_UNITS/ad-astra-$job.service"
-    [ "$(_unit_key "$unit" Service ExecStart)" = "/usr/bin/env python3 -u -B tools/jobs.py $job" ]
-    [ "$(_unit_key "$unit" Unit OnFailure)" = 'ad-astra-trouble@%n.service' ]
-    [ "$(_unit_key "$unit" Service NotifyAccess)" = all ]
-  done
-  [ "$(_unit_key "$LOCAL_UNITS/ad-astra-live.service" Service TimeoutStartSec)" = infinity ]
-  # 3 is a review stopped by a usage limit; the next tick goes on.
-  [ "$(_unit_key "$LOCAL_UNITS/ad-astra-review.service" Service SuccessExitStatus)" = 3 ]
-}
-
-@test "the Ad Astra recorder and failure units are host-gated templates that nothing enables" {
-  for name in record trouble; do
-    local unit="$LOCAL_UNITS/ad-astra-$name@.service"
-    [ "$(_unit_key "$unit" Unit ConditionHost)" = bigdaddy ]
-    [ "$(_unit_key "$unit" Service NoNewPrivileges)" = true ]
-    run grep -n '^\[Install\]' "$unit"
-    [ "$status" -eq 1 ]
-  done
-  [ "$(_unit_key "$LOCAL_UNITS/ad-astra-record@.service" Service Restart)" = on-failure ]
-}
-
-@test "enable script enables the four Ad Astra timers" {
-  _enable
-  [ "$status" -eq 0 ]
-  for job in data live record review; do
-    grep -qx -- "--user enable --now ad-astra-$job.timer" "$SYSTEMCTL_LOG" || { echo "$job"; return 1; }
-  done
 }
 
 # --- enable script ------------------------------------------------------------

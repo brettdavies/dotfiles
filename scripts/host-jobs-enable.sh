@@ -38,10 +38,6 @@ TIMERS=(
   rexurrect-save.timer
   nvidia-gpu-verify.timer
   nvidia-lts-watch.timer
-  ad-astra-data.timer
-  ad-astra-live.timer
-  ad-astra-record.timer
-  ad-astra-review.timer
 )
 SERVICES=(
   rex-server.service
