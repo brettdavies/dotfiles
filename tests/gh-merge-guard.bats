@@ -377,6 +377,17 @@ gh api graphql --input body.json'
   assert_command_word_denied "rg --pr^x 'a;' /x/gh"
 }
 
+@test "a gh call in a command that names CLAUDECODE, which the gh wrapper's merge checks depend on → DENY" {
+  local c
+  for c in 'CLAUDECODE= gh pm 46' 'env -u CLAUDECODE gh pm 46' 'unset CLAUDECODE; gh pm 46' \
+    $'export -n CLAUDECODE\ngh pm 46' 'CLAUDECODE= gh api graphql --input body.json' "CLAUDECODE= bash -c 'gh pm 46'"; do
+    assert_denied "$c" claudecode-with-gh
+  done
+  assert_allowed 'gh pr create --title "read CLAUDECODE in the wrapper" --body-file /tmp/b.md'
+  assert_allowed 'unset CLAUDECODE; bats tests/gh-wrapper.bats'
+  assert_allowed 'rg -n CLAUDECODE stow'
+}
+
 @test "an extension named gh-stack is not a command word when it is an argument" {
   assert_allowed 'gh extension install github/gh-stack'
   assert_allowed 'gh extension upgrade gh-stack'

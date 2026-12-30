@@ -37,6 +37,10 @@
 # a glob or another expansion makes the command not plain, and it is read as
 # written. The merge text is read as written either way.
 #
+# A command that names CLAUDECODE and holds the bare word gh is denied too, unless it
+# is one plain gh call. The wrapper checks merges only while CLAUDECODE is set, and it
+# alone reads a merge this text does not show: a gh alias, or a request body in a file.
+#
 # Protocol: exit 0 + JSON deny on stdout to block. Exit 0 + no output to allow.
 # Exit 2 + JSON deny when the call cannot be checked: no JSON parser on PATH,
 # or a failure inside this script.
@@ -68,11 +72,12 @@ readonly READER_RE='^[[:space:]]*(grep|egrep|fgrep|rg)[[:space:]]'
 INPUT=$(cat)
 
 # Every match has merge, Merge or enqueue in it, in the clear or behind a \u
-# escape, and every command word that is a path has /gh or gh-stack in it. Both
+# escape, every command word that is a path has /gh or gh-stack in it, and the
+# variable the wrapper reads is spelled CLAUDECODE. Both
 # tests run on the raw payload, before the parser lookup, so a host without a
 # parser blocks only calls that could match.
 case "$INPUT" in
-  *merge* | *Merge* | *enqueue* | *'\u'* | */gh* | *gh-stack*) ;;
+  *merge* | *Merge* | *enqueue* | *'\u'* | */gh* | *gh-stack* | *CLAUDECODE*) ;;
   *) exit 0 ;;
 esac
 JQ=$(command -v jaq || command -v jq) \
@@ -226,12 +231,21 @@ if [[ -z $what ]]; then
   done
 fi
 
+unguarded=false
+if [[ $CMD == *CLAUDECODE* ]] && ! plain_gh; then
+  split_words "$CMD"
+  [[ " ${T[*]} " == *' gh '* ]] && unguarded=true
+fi
+
 if [[ -n $cw ]]; then
   code=gh-command-word-by-path
   why="\`$cw\` is a gh named by a path, or the gh-stack binary, and it skips the gh wrapper that refuses a merge into main or master, except in one repository${what:+; this command also names $what}"
 elif [[ -n $what ]] && ! plain_gh; then
   code=merge-text-not-plain-gh
   why="this command names $what and is not one plain gh call, so the gh wrapper that refuses a merge into main or master, except in one repository, cannot be the one to check it"
+elif $unguarded; then
+  code=claudecode-with-gh
+  why="this command names CLAUDECODE and runs gh, and the gh wrapper that refuses a merge into main or master, except in one repository, checks merges only while CLAUDECODE is set"
 else
   exit 0
 fi
