@@ -1,9 +1,9 @@
 [Unit]
-Description=Update and upgrade Homebrew daily at 04:00
+Description=Update and upgrade Homebrew daily at 02:35
 ConditionHost=bigdaddy
 
 [Timer]
-OnCalendar=*-*-* 04:00:00
+OnCalendar=*-*-* 02:35:00
 Persistent=true
 
 [Install]

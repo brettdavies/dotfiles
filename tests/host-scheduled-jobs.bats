@@ -203,6 +203,28 @@ EOF
   [ "$(_unit_key "$release.timer" Timer OnCalendar)" = '*:0/30' ]
 }
 
+@test "the nightly upgrades wait for Ad Astra's quiet hours, test yt-dlp afterwards, and run where neither script is" {
+  local job key file line script home code
+  for job in brew-upgrade uv-tools-upgrade; do
+    for key in ExecCondition:quiet.py ExecStartPost:after_update.py; do
+      file=${key#*:}
+      home="$BATS_TEST_TMPDIR/$job-$file" code="$BATS_TEST_TMPDIR/$job-$file/ad-astra/code/server"
+      line=$(_unit_key "$LOCAL_UNITS/$job.service" Service "${key%%:*}")
+      [[ $line == "/bin/sh -c '"*"'" ]]
+      script=${line#"/bin/sh -c '"}
+      script=${script%"'"}
+      script=${script//%h/$home}
+      sh -c "$script"
+      mkdir -p "$code"
+      echo 'raise SystemExit(0)' >"$code/$file"
+      sh -c "$script"
+      echo 'raise SystemExit(1)' >"$code/$file"
+      run sh -c "$script"
+      [ "$status" -eq 1 ]
+    done
+  done
+}
+
 # --- the Rex server -----------------------------------------------------------
 
 @test "the Rex server unit runs rex server run with no quit-when-empty, reporting ready to systemd, on its host" {

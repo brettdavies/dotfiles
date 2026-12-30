@@ -738,12 +738,14 @@ names any of agent-slot's timers that is not running.
 
 ### Scheduled brew and uv upgrades (systemd)
 
-The `local` package ships `brew-upgrade` and `uv-tools-upgrade`, oneshot units on daily timers at 04:00 and 04:30 that
+The `local` package ships `brew-upgrade` and `uv-tools-upgrade`, oneshot units on daily timers at 02:35 and 04:30 that
 run the same `scripts/upgrade/` scripts as the macOS agents. The uv unit is ordered after the brew unit, so catch-up
 runs after downtime still upgrade uv first, and each unit has a start timeout (2 hours for brew, 1 hour for uv) so a
-wedged fetch fails the run instead of holding the unit. Like the server's other scheduled jobs they carry a host
-condition, so a deploy leaves them inert on every other Linux host. On the server, a deploy restarts only timers that
-are already enabled, so both stay off until `scripts/host-jobs-enable.sh` enables them with the rest:
+wedged fetch fails the run instead of holding the unit. On a host with Ad Astra's data jobs, both skip the night when a
+launch is near or not reviewed yet, and test afterwards that yt-dlp still reads a broadcast on X. Like the server's
+other scheduled jobs they carry a host condition, so a deploy leaves them inert on every other Linux host. On the
+server, a deploy restarts only timers that are already enabled, so both stay off until `scripts/host-jobs-enable.sh`
+enables them with the rest:
 
 ```bash
 bash ~/dotfiles/scripts/host-jobs-enable.sh
