@@ -133,6 +133,7 @@ Each directory under `stow/` is a package. Files prefixed with `dot-` become dot
 | `secrets`           | `.secrets` (git-crypt encrypted)                                                                                                 |
 | `shell`             | `.profile` — the shell config chain's entry file, which auto-sources `config/shell/`                                             |
 | `ssh`               | `.ssh/config` (git-crypt encrypted)                                                                                              |
+| `timeout`           | `.local/bin/timeout` (macOS only): GNU `timeout`, which Homebrew installs there only as `gtimeout`                               |
 | `tmux`              | `.config/tmux/tmux.conf`                                                                                                         |
 | `yazi`              | `.config/yazi/` — file manager config, keymaps, theme, packages                                                                  |
 | `zsh`               | `.zshrc`, `.zshenv`, `.zprofile`, `.p10k.zsh`                                                                                    |

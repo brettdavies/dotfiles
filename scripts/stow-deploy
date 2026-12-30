@@ -26,7 +26,7 @@ EXIT_PLATFORM=6     # Platform mismatch (launchagent on Linux)
 # Package sets — single source of truth
 # Ordering: secrets first (git-crypt dep), shell (PATH/env), then the rest
 SHARED_PACKAGES=(secrets shell zsh bash git ssh gh github local claude codex opencode pip bun brew cargo rust tmux lazygit micro yazi rclone qmd obsidian caddy gogcli codex-proxy cswap rex agent-slot-config)
-DESKTOP_PACKAGES=(ghostty cursor launchagent)
+DESKTOP_PACKAGES=(ghostty cursor launchagent timeout)
 
 # Usage: is_desktop_package <package>
 is_desktop_package() {

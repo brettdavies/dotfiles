@@ -118,7 +118,7 @@ stow --dotfiles --no-folding --target="$HOME" --ignore='\.(service|timer)$' \
   --ignore='\.DS_Store$' \
   secrets shell zsh bash git ssh gh github local claude codex opencode pip bun brew \
   rust tmux lazygit micro yazi qmd caddy gogcli ghostty cursor launchagent rex \
-  agent-slot-config
+  agent-slot-config timeout
 
 # Headless (shared only)
 stow --dotfiles --no-folding --target="$HOME" \
