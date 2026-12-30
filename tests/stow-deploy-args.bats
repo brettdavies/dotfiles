@@ -143,6 +143,25 @@ setup() {
   [ "$(cat "$repo/stow/claude/dot-fixture-settings.json")" = '{}' ]
 }
 
+@test "stow-deploy links and adopts a package file whose path has a space" {
+  command -v stow >/dev/null 2>&1 || skip "stow not installed"
+  load lib/dotfiles-fixture
+  local repo="$BATS_TEST_TMPDIR/repo"
+  local rel="Library/Application Support/fixture/settings.json"
+  fixture_repo "$repo"
+  mkdir -p "$repo/stow/claude/$(dirname "$rel")"
+  printf '{}\n' >"$repo/stow/claude/$rel"
+  fixture_git "$repo" add -A
+  fixture_git "$repo" commit -q -m space
+  mkdir -p "$STOW_DEPLOY_TARGET/$(dirname "$rel")"
+  printf '{"plain": true}\n' >"$STOW_DEPLOY_TARGET/$rel"
+  run "$repo/scripts/stow-deploy" --headless --only claude
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [ -L "$STOW_DEPLOY_TARGET/$rel" ]
+  [ "$(cat "$STOW_DEPLOY_TARGET/$rel")" = '{}' ]
+}
+
 @test "an interactive run still warns about uncommitted changes and deploys" {
   command -v stow >/dev/null 2>&1 || skip "stow not installed"
   load lib/dotfiles-fixture

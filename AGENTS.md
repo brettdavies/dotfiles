@@ -277,12 +277,23 @@ at sandbox files.
 
 macOS only. `config/hex/hex.config.ts` holds the Hex dictation app's custom transformations. Hex refuses a config whose
 real path is outside `~/.config/hex` ("only files inside the config folder can be imported"), so a stow symlink never
-loads and the `hex` package cannot own this file. `scripts/hex-config.sh` compares it with
+loads. `scripts/hex-config.sh` compares it with
 `~/.config/hex/hex.config.ts`, exits 0 when they match or when Hex is not installed, and on drift prints the diff and
 exits 1; `--apply` copies the repo's file into place, and Hex reloads it within a second. `scripts/stow-deploy` runs the
 check without `--apply` on every macOS deploy to `$HOME`, so an edit made in place is reported, never overwritten. Edit
 the repo's copy, then run `--apply`. `tests/hex-config.bats` stubs `uname` and points `HEX_CONFIG_DIR` and `HEX_APP` at
 sandbox paths.
+
+### Hex Settings (`config/hex/settings.json`)
+
+macOS only. `config/hex/settings.json` is the repo's copy of Hex's settings, git-crypt encrypted. Hex rewrites its own
+file, `~/Library/Application Support/hex/settings.json`, on every setting change and when a release adds settings, so
+the file is copied, not stowed: a link would send each write into this checkout. `scripts/hex-settings.sh` exits 0 when
+the two match or when Hex is not installed, and 1 on drift, naming the commands that settle it either way without
+printing a setting; a new Hex release alone causes drift. `--apply` copies the repo's file into place and exits 4 while
+Hex is running, since Hex would overwrite the copy. `scripts/stow-deploy` runs the check without `--apply` on every
+macOS deploy to `$HOME`. `tests/hex-settings.bats` stubs `uname` and the `hex` command and points `HEX_SETTINGS_DIR` and
+`HEX_APP` at sandbox paths.
 
 ### OpenSEO (`config/openseo/`)
 

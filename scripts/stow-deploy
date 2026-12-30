@@ -26,7 +26,7 @@ EXIT_PLATFORM=6     # Platform mismatch (launchagent on Linux)
 # Package sets — single source of truth
 # Ordering: secrets first (git-crypt dep), shell (PATH/env), then the rest
 SHARED_PACKAGES=(secrets shell zsh bash git ssh gh github local claude codex opencode pip bun brew cargo rust tmux lazygit micro yazi rclone qmd obsidian caddy gogcli codex-proxy cswap rex agent-slot-config)
-DESKTOP_PACKAGES=(ghostty cursor launchagent hex)
+DESKTOP_PACKAGES=(ghostty cursor launchagent)
 
 # Usage: is_desktop_package <package>
 is_desktop_package() {
@@ -642,6 +642,7 @@ fi
 # only reports drift; the script's own output names the fix. Hex's transform
 # config is copied rather than stowed, because Hex refuses a symlinked config;
 # a deploy reports its drift too, so an edit made in place is never overwritten.
+# Hex's settings are copied and reported the same way, because Hex rewrites them.
 # Touch ID for sudo lives in /etc/pam.d/sudo_local, which only root writes, so a
 # deploy reports its drift as well and the script's output names the fix.
 # Scoped to a real $HOME deploy so a sandboxed target never reads the host's
@@ -656,6 +657,9 @@ if [ "$PLATFORM" = "Darwin" ] && [ "$TARGET" = "$HOME" ]; then
   echo ""
   echo "==> Checking Hex transforms"
   "$REPO_ROOT/scripts/hex-config.sh" || true
+  echo ""
+  echo "==> Checking Hex settings"
+  "$REPO_ROOT/scripts/hex-settings.sh" || true
 fi
 
 # Headless summary
