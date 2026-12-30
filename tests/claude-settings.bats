@@ -342,9 +342,9 @@ REPO="$BATS_TEST_DIRNAME/.."
   done
 }
 
-# Every model runs at xhigh effort, so a Sonnet or Haiku session or subagent never falls back to a lower default.
-@test "every model's settings set xhigh effort" {
+# Every model runs at high effort, so a Sonnet or Haiku session or subagent never falls back to a lower default.
+@test "every model's settings set high effort" {
   command -v jaq >/dev/null 2>&1 || skip "jaq not available"
-  jaq -e '.effortLevel == "xhigh" and ([.modelSettings[] | .effortLevel] | all(. == "xhigh"))
+  jaq -e '.effortLevel == "high" and ([.modelSettings[] | .effortLevel] | all(. == "high"))
     and (.modelSettings | has("claude-opus-5-5") and has("claude-sonnet-5-5") and has("claude-haiku-5-5"))' "$SETTINGS"
 }
