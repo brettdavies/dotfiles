@@ -325,12 +325,10 @@ sudo dkms install -m nvidia -v "$(dkms status | awk -F'[,/]' '/nvidia/{print $2;
 sudo modprobe nvidia
 nvidia-smi
 # Then resolve the toolchain issue on the booted prior kernel without time pressure.
-
-# 4. Rollback to the prior driver branch if 620 itself is the problem.
-sudo NEEDRESTART_MODE=a apt install -y nvidia-headless-580-server-open
-sudo dkms autoinstall
-sudo modprobe nvidia
 ```
+
+If the 620 driver itself is the problem, go back to branch 580 with [Procedure E](#procedure-e-change-driver-branch) and
+`B=580`. It names every add-on package and ends in a reboot.
 
 The prior kernel is always retained because `apt autoremove` keeps current + one prior by default. That is the intended
 boot-time fallback.
@@ -415,7 +413,7 @@ B=NNN
 apt-cache policy "nvidia-headless-$B-server-open"
 
 # 2. Simulate the whole set. Expect only the old branch's -server packages under Remv, and no package
-#    without "-server" under Inst (for 615 from 580: 14 newly installed, 12 to remove).
+#    without "-server" under Inst (for 580 from 620: 14 newly installed, 13 to remove).
 apt-get install -s "nvidia-headless-$B-server-open" "libnvidia-gl-$B-server" "libnvidia-encode-$B-server" \
   "libnvidia-decode-$B-server" "nvidia-utils-$B-server" | grep -E '^(Inst|Remv)|upgraded'
 
