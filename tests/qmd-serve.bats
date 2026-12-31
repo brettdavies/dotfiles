@@ -48,6 +48,7 @@ PKG_DIR="$REPO_ROOT/stow/qmd"
 # cross-platform-stow-package-gating-2026-05-17.md.
 LOCAL_PKG_DIR="$REPO_ROOT/stow/local"
 SERVE_UNIT="$LOCAL_PKG_DIR/dot-config/systemd/user/qmd-serve.service"
+MCP_UNIT="$LOCAL_PKG_DIR/dot-config/systemd/user/qmd-mcp.service"
 EMBED_UNIT="$LOCAL_PKG_DIR/dot-config/systemd/user/qmd-embed.service"
 UPDATE_UNIT="$LOCAL_PKG_DIR/dot-config/systemd/user/qmd-update.service"
 CLEANUP_UNIT="$LOCAL_PKG_DIR/dot-config/systemd/user/qmd-cleanup.service"
@@ -405,6 +406,44 @@ AGENT_DIR="$REPO_ROOT/stow/launchagent/Library/LaunchAgents"
 
 @test "qmd-cleanup.timer install: WantedBy=timers.target" {
   grep -q '^WantedBy=timers.target$' "$CLEANUP_TIMER"
+}
+
+# ---------------------------------------------------------------------------
+# qmd-mcp.service: the MCP endpoint behind svc:qmd
+# ---------------------------------------------------------------------------
+
+# mcp_start <status json>: run the unit's ExecStart with a tailscale stub that
+# prints that status and a qmd stub that prints what it was given.
+mcp_start() {
+  local bin="$BATS_TEST_TMPDIR/bin" home="$BATS_TEST_TMPDIR/home" line
+  mkdir -p "$bin" "$home/.local/bin"
+  printf '#!/bin/sh\ncat <<"JSON"\n%s\nJSON\n' "$1" >"$bin/tailscale"
+  printf '#!/bin/sh\necho "hosts=$QMD_ALLOWED_HOSTS args=$*"\n' >"$home/.local/bin/qmd"
+  chmod +x "$bin/tailscale" "$home/.local/bin/qmd"
+  line=$(grep '^ExecStart=' "$MCP_UNIT")
+  line=${line#"ExecStart=/bin/sh -c '"}
+  line=${line%"'"}
+  line=${line//'$$'/'$'}
+  PATH="$bin:$PATH" run /bin/sh -c "${line//%h/$home}"
+}
+
+@test "qmd-mcp binds loopback and allows only the service's tailnet name" {
+  mcp_start '{"MagicDNSSuffix":"tail-test.ts.net"}'
+  [ "$status" -eq 0 ]
+  [ "$output" = "hosts=qmd.tail-test.ts.net args=mcp --http --port 8181 --host 127.0.0.1" ]
+}
+
+@test "qmd-mcp does not start without the tailnet's name" {
+  mcp_start '{}'
+  [ "$status" -ne 0 ]
+  [[ $output != *"args="* ]]
+}
+
+@test "qmd-mcp hands model work to qmd-serve and restarts on failure" {
+  grep -q '^Environment=QMD_REMOTE_URL=http://127.0.0.1:7832$' "$MCP_UNIT"
+  grep -q '^After=qmd-serve.service$' "$MCP_UNIT"
+  grep -q '^Restart=on-failure$' "$MCP_UNIT"
+  grep -q '^WantedBy=default.target$' "$MCP_UNIT"
 }
 
 # ---------------------------------------------------------------------------

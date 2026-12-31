@@ -12,6 +12,7 @@
 #   - service serve: https://ollama.<tailnet>/       -> 127.0.0.1:11500  (svc:ollama VIP)
 #   - service serve: https://codex-proxy.<tailnet>/  -> 127.0.0.1:8080   (svc:codex-proxy VIP)
 #   - service serve: https://openseo.<tailnet>/      -> 127.0.0.1:8946   (svc:openseo VIP, only while this host runs OpenSEO)
+#   - service serve: https://qmd.<tailnet>/          -> 127.0.0.1:8181   (svc:qmd VIP, the MCP endpoint at /mcp)
 #
 # svc:ollama targets the loopback Caddy proxy on :11500, not Ollama's :11434
 # directly: Ollama 403s any non-localhost Host header, and serve forwards the
@@ -24,6 +25,10 @@
 # 127.0.0.1 (docker maps 127.0.0.1:8080); inbound is gated by the tailnet ACL
 # plus the LITELLM_API_KEY bearer the proxy requires on completions.
 #
+# svc:qmd targets qmd's MCP server directly. It allows the tailnet Host itself
+# (see qmd-mcp.service) and has no bearer, so the tailnet grant is the only
+# access control: a peer the grant admits can read every indexed collection.
+#
 # `tailscale serve --service=...` both advertises the node as the service host
 # AND binds the proxy in one call — a separate `tailscale serve advertise` is
 # only for un-draining, not for initialization. Re-running re-asserts the same
@@ -34,6 +39,7 @@
 #   https://login.tailscale.com/admin/services/svc:ollama
 #   https://login.tailscale.com/admin/services/svc:codex-proxy
 #   https://login.tailscale.com/admin/services/svc:openseo
+#   https://login.tailscale.com/admin/services/svc:qmd
 #
 # scripts/tailscale-serve-deploy.sh installs a unit that runs this on every
 # tailscaled start.
@@ -74,6 +80,7 @@ fi
 
 OLLAMA_TARGET="http://127.0.0.1:11500"
 CODEX_TARGET="http://127.0.0.1:8080"
+QMD_TARGET="http://127.0.0.1:8181"
 
 # svc:ollama forwards to the loopback Caddy proxy; refuse to point the tailnet
 # VIP at a dead upstream (Caddy down would silently break the served path).
@@ -114,6 +121,14 @@ case "$OS_GATE" in
     exit 1
     ;;
 esac
+
+if ! curl -sf -o /dev/null --max-time 3 "${QMD_TARGET}/health"; then
+  echo "ERROR: ${QMD_TARGET} not responding. Start it first: systemctl --user enable --now qmd-mcp.service" >&2
+  exit 1
+fi
+
+echo "==> service serve: svc:qmd -> ${QMD_TARGET}"
+tailscale serve --service=svc:qmd --https=443 --yes "${QMD_TARGET}"
 
 echo "==> serve status:"
 tailscale serve status --json
