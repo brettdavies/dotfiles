@@ -47,9 +47,5 @@ refresh_inventory
 echo "Installed CLI tools: $(cat "$INVENTORY" 2>/dev/null)"
 echo ''
 
-echo '--- qmd collections ---'
-if command -v qmd >/dev/null 2>&1; then
-  qmd collection list 2>/dev/null || echo '(qmd: could not list collections)'
-else
-  echo '(qmd not installed)'
-fi
+echo '--- qmd ---'
+echo 'Search with the qmd MCP tools (query, get, multi_get). Collections include solutions, vault, skills, and stars.'

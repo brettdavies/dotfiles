@@ -878,7 +878,7 @@ _agent_tries_hourly_at() {
   grep -A1 '<key>Minute</key>' "$plist" | grep -qF "<integer>$2</integer>"
 }
 
-@test "systemd runs the upgrade scripts daily at 04:00 and 04:30, and launchd tries them hourly at :00 and :30" {
+@test "systemd runs the upgrade scripts daily at 02:35 and 04:30, and launchd tries them hourly at :00 and :30" {
   grep -qx 'ExecStart=%h/dotfiles/scripts/upgrade/brew.sh' "$UNITS/brew-upgrade.service"
   grep -qx 'ExecStart=%h/dotfiles/scripts/upgrade/uv-tools.sh' "$UNITS/uv-tools-upgrade.service"
   grep -qx 'SyslogIdentifier=brew-upgrade' "$UNITS/brew-upgrade.service"
@@ -889,7 +889,7 @@ _agent_tries_hourly_at() {
   run grep -q '^PrivateTmp=' "$UNITS/brew-upgrade.service"
   [ "$status" -eq 1 ]
   grep -qx 'After=network-online.target brew-upgrade.service' "$UNITS/uv-tools-upgrade.service"
-  grep -qx 'OnCalendar=\*-\*-\* 04:00:00' "$UNITS/brew-upgrade.timer"
+  grep -qx 'OnCalendar=\*-\*-\* 02:35:00' "$UNITS/brew-upgrade.timer"
   grep -qx 'OnCalendar=\*-\*-\* 04:30:00' "$UNITS/uv-tools-upgrade.timer"
   _agent_tries_hourly_at brew 0
   _agent_tries_hourly_at uv-tools 30

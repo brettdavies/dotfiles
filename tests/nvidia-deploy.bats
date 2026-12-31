@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # run-tests: parallel
-# Tests for scripts/nvidia-deploy.sh, which copies config/apt/preferences.d/
-# into /etc/apt/preferences.d/, and for the NVIDIA guard it deploys.
+# Tests for scripts/nvidia-deploy.sh, which copies config/apt/ into /etc/apt/,
+# and for the two files it deploys: the NVIDIA guard and the rule that keeps
+# unattended-upgrades off the NVIDIA driver.
 #
 # The guard tests drive real apt against a throwaway flat repository of stub
 # packages, with every apt state, cache, and config path inside
@@ -19,6 +20,8 @@ SCRIPT="$BATS_TEST_DIRNAME/../scripts/nvidia-deploy.sh"
 SRC_DIR="$BATS_TEST_DIRNAME/../config/apt/preferences.d"
 GUARD_NAME=00-nvidia-server-branch.pref
 GUARD="$SRC_DIR/$GUARD_NAME"
+BY_HAND_NAME=52-nvidia-by-hand
+BY_HAND="$BATS_TEST_DIRNAME/../config/apt/apt.conf.d/$BY_HAND_NAME"
 
 # Non-server driver packages, versioned and unversioned, that conflict with the
 # -server driver, each as "<package> <source>". The unversioned names and the
@@ -107,8 +110,8 @@ setup_file() {
 
 setup() {
   STUBS="$BATS_FILE_TMPDIR/stubs"
-  DEST="$BATS_TEST_TMPDIR/preferences.d"
-  mkdir -p "$DEST"
+  DEST="$BATS_TEST_TMPDIR/apt"
+  mkdir -p "$DEST/preferences.d" "$DEST/apt.conf.d"
   export STUB_UNAME=Linux
   PATH="$STUBS:$PATH"
 }
@@ -163,9 +166,9 @@ assert_blocked() {
 @test "--dest copies the guard byte for byte, mode 0644" {
   run "$SCRIPT" --dest "$DEST"
   [ "$status" -eq 0 ]
-  cmp "$GUARD" "$DEST/$GUARD_NAME"
-  [ -n "$(find "$DEST/$GUARD_NAME" -perm 0644)" ]
-  [[ "$output" == *"NOTE: copied $GUARD_NAME to $DEST"* ]]
+  cmp "$GUARD" "$DEST/preferences.d/$GUARD_NAME"
+  [ -n "$(find "$DEST/preferences.d/$GUARD_NAME" -perm 0644)" ]
+  [[ "$output" == *"NOTE: copied $GUARD_NAME to $DEST/preferences.d"* ]]
   [[ "$output" == *"nvidia-gpu-verify"* ]]
 }
 
@@ -178,10 +181,10 @@ assert_blocked() {
 }
 
 @test "--dest overwrites a guard that differs from the repo" {
-  printf 'Package: nothing\nPin: version *\nPin-Priority: 500\n' >"$DEST/$GUARD_NAME"
+  printf 'Package: nothing\nPin: version *\nPin-Priority: 500\n' >"$DEST/preferences.d/$GUARD_NAME"
   run "$SCRIPT" --dest "$DEST"
   [ "$status" -eq 0 ]
-  cmp "$GUARD" "$DEST/$GUARD_NAME"
+  cmp "$GUARD" "$DEST/preferences.d/$GUARD_NAME"
 }
 
 @test "--dest into a missing directory fails the pre-flight (exit 1)" {
@@ -191,22 +194,60 @@ assert_blocked() {
 }
 
 @test "--check passes when the deployed guard matches the repo" {
-  cp "$GUARD" "$DEST/"
-  NVIDIA_DEPLOY_PREFERENCES_DIR="$DEST" run "$SCRIPT" --check
+  cp "$GUARD" "$DEST/preferences.d/"
+  cp "$BY_HAND" "$DEST/apt.conf.d/"
+  NVIDIA_DEPLOY_APT_DIR="$DEST" run "$SCRIPT" --check
   [ "$status" -eq 0 ]
-  [[ "$output" == *"OK: $DEST/$GUARD_NAME matches the repo"* ]]
+  [[ "$output" == *"OK: $DEST/preferences.d/$GUARD_NAME matches the repo"* ]]
 }
 
 @test "--check fails naming the guard when it differs or is missing" {
-  printf 'Package: nothing\nPin: version *\nPin-Priority: 500\n' >"$DEST/$GUARD_NAME"
-  NVIDIA_DEPLOY_PREFERENCES_DIR="$DEST" run "$SCRIPT" --check
+  printf 'Package: nothing\nPin: version *\nPin-Priority: 500\n' >"$DEST/preferences.d/$GUARD_NAME"
+  NVIDIA_DEPLOY_APT_DIR="$DEST" run "$SCRIPT" --check
   [ "$status" -eq 1 ]
-  [[ "$output" == *"FATAL: $DEST/$GUARD_NAME differs from config/apt/preferences.d/$GUARD_NAME"* ]]
+  [[ "$output" == *"FATAL: $DEST/preferences.d/$GUARD_NAME differs from config/apt/preferences.d/$GUARD_NAME"* ]]
   [[ "$output" == *"deploy with: sudo"* ]]
-  rm -f "$DEST/$GUARD_NAME"
-  NVIDIA_DEPLOY_PREFERENCES_DIR="$DEST" run "$SCRIPT" --check
+  rm -f "$DEST/preferences.d/$GUARD_NAME"
+  NVIDIA_DEPLOY_APT_DIR="$DEST" run "$SCRIPT" --check
   [ "$status" -eq 1 ]
-  [[ "$output" == *"FATAL: $DEST/$GUARD_NAME is not deployed"* ]]
+  [[ "$output" == *"FATAL: $DEST/preferences.d/$GUARD_NAME is not deployed"* ]]
+}
+
+@test "the unattended-upgrades rule is deployed beside the guard, and --check fails while it differs or is missing" {
+  "$SCRIPT" --dest "$DEST"
+  cmp "$BY_HAND" "$DEST/apt.conf.d/$BY_HAND_NAME"
+  printf 'Unattended-Upgrade::Package-Blacklist {};\n' >"$DEST/apt.conf.d/$BY_HAND_NAME"
+  NVIDIA_DEPLOY_APT_DIR="$DEST" run "$SCRIPT" --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FATAL: $DEST/apt.conf.d/$BY_HAND_NAME differs from config/apt/apt.conf.d/$BY_HAND_NAME"* ]]
+  rm -f "$DEST/apt.conf.d/$BY_HAND_NAME"
+  NVIDIA_DEPLOY_APT_DIR="$DEST" run "$SCRIPT" --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FATAL: $DEST/apt.conf.d/$BY_HAND_NAME is not deployed"* ]]
+}
+
+# unattended-upgrades holds a package back when re.match finds one of the list's expressions at the start of its name.
+@test "apt reads the rule, which holds back the NVIDIA driver and its prebuilt modules and nothing else" {
+  command -v apt-config >/dev/null || skip "needs apt-config"
+  local patterns pattern name
+  # Without a parts folder of its own, apt also reads the host's /etc/apt/apt.conf.d, where the rule may be deployed.
+  printf 'Dir::Etc::parts "%s";\n' "$DEST/apt.conf.d" >"$BATS_TEST_TMPDIR/apt.conf"
+  "$SCRIPT" --dest "$DEST"
+  patterns="$(APT_CONFIG="$BATS_TEST_TMPDIR/apt.conf" apt-config dump --format '%v%n' Unattended-Upgrade::Package-Blacklist | sed '/^$/d')"
+  [ "$(wc -l <<<"$patterns")" -eq 3 ]
+  held() {
+    while IFS= read -r pattern; do
+      if [[ "$1" =~ ^($pattern) ]]; then return 0; fi
+    done <<<"$patterns"
+    return 1
+  }
+  for name in nvidia-headless-620-server-open nvidia-dkms-620-server-open libnvidia-compute-620-server \
+    linux-modules-nvidia-620-server-open-generic linux-objects-nvidia-620-7.0.0-56-generic; do
+    held "$name" || { echo "not held back: $name"; return 1; }
+  done
+  for name in linux-image-generic linux-modules-7.0.0-56-generic linux-headers-generic openssl; do
+    if held "$name"; then echo "held back: $name"; return 1; fi
+  done
 }
 
 @test "--check and deploy are no-ops on macOS" {

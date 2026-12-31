@@ -44,9 +44,10 @@ hook, or unsure what's installed.
   both platforms: the stock `/usr/bin/trash` on macOS, and `trash-cli` from the Brewfile on Linux. Two cleanup paths in
   `scripts/` keep an explicit `|| rm -rf` fallback for their own temp directories, so a host mid-bootstrap without
   `trash-cli` yet does not fail the deploy; that is the only sanctioned exception.
-- **Knowledge base search:** use [`qmd`](https://github.com/tobi/qmd) to search the Obsidian vault, solutions-docs, and
-  skills collections. Always use `qmd query` (hybrid, ~10s) as the default — it combines BM25 + vector + LLM re-ranking
-  and produces significantly better results than `qmd search` alone. Prefer multiple focused queries with 2-3 terms each
+- **Knowledge base search:** use the [qmd](https://github.com/tobi/qmd) MCP server to search the Obsidian vault,
+  solutions-docs, and skills collections: `query` with the text and a `collections` list, then `get` or `multi_get` for
+  a document's body. It is the only way to search; the `qmd` command refuses. When the server does not answer, say so
+  rather than searching some other way. Prefer multiple focused queries with 2-3 terms each
   over one query with many terms. Always search qmd before researching from scratch — check solutions and vault for
   prior art.
 - **Auto-format hook:** A PostToolUse hook wraps markdown prose (`md-wrap.py`), aligns GFM tables (`md-align-tables.py`;

@@ -5,9 +5,14 @@ date: 2026-12-06
 artifact_contract: ce-unified-plan/v1
 product_contract_source: ce-plan-bootstrap
 execution: code
+status: deprecated
 ---
 
 # Ubuntu 26.04 Upgrade of the Linux Server - Plan
+
+**Deprecated.** The server moves to 26.04 by a fresh install on a new disk:
+[2026-12-28-0030-feat-ubuntu-26-04-fresh-install-plan.md](2026-12-28-0030-feat-ubuntu-26-04-fresh-install-plan.md).
+U7 and U9 below stay in force through that plan's U5.
 
 ## Goal Capsule
 
@@ -739,7 +744,7 @@ sudo systemctl reboot
 
 At the console, pick the stick from the firmware's one-time boot menu. In the live session, join the WiFi and open a
 terminal. `<nas>` is the host in the `What=` line of `config/systemd/system/mnt-nas.mount`, and `mount` asks for the
-password of the `pool-nas` item in 1Password:
+password of the `Pool - BigDaddy` item in 1Password:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y cifs-utils zstd

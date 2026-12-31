@@ -118,7 +118,7 @@ stow --dotfiles --no-folding --target="$HOME" --ignore='\.(service|timer)$' \
   --ignore='\.DS_Store$' \
   secrets shell zsh bash git ssh gh github local claude codex opencode pip bun brew \
   rust tmux lazygit micro yazi qmd caddy gogcli ghostty cursor launchagent rex \
-  agent-slot-config hex
+  agent-slot-config timeout
 
 # Headless (shared only)
 stow --dotfiles --no-folding --target="$HOME" \
@@ -277,13 +277,17 @@ done < ~/dotfiles/stow/cursor/extensions.txt
 
 ### qmd Search
 
-macOS keeps no qmd index and runs no qmd daemon. The stowed `~/.local/bin/qmd` runs the read-only commands (`query`,
-`search`, `vsearch`, `get`, `multi-get`, `ls`, `status`, `collection list`) over ssh on the Linux server, and refuses
-every other command with exit 2. It needs key-based ssh to that host's `~/.ssh/config` alias. Check it with:
+Every machine searches qmd through the tailnet's MCP endpoint, the Linux server included. No other host holds an index,
+and `~/.local/bin/qmd` refuses to search on any of them. Register the endpoint once per machine:
 
 ```bash
-qmd status
+url="http://qmd.$(tailscale status --json | jq -r .MagicDNSSuffix)/mcp"
+claude mcp add --transport http --scope user qmd "$url"
+claude mcp get qmd
 ```
+
+Codex reads it from the `codex` package's `config.toml`. Cursor reads `~/.cursor/mcp.json`, which holds
+`{"mcpServers": {"qmd": {"url": "<url>"}}}`.
 
 ### Rectangle Window Manager
 
@@ -402,10 +406,9 @@ AppCleaner), which would otherwise close mid-session. A manual `bu` still upgrad
 
 The `rex` package deploys `~/.config/rex/init.lua` and `layout.lua` (the dev layout actions) to both machines.
 agent-slot's own Lua comes from its install ([Agent slots](#agent-slots)): where it linked `slot-startup.lua`,
-`init.lua` loads `agent-slots.lua` and the start-up step, which restores the operator's own tabs with rexurrect and then
-gives every live slot and running prime its tab; elsewhere `init.lua` runs `rexurrect auto-restore` itself. Rex reads
-`init.lua` only when it starts and on `rex config reload`, so `scripts/stow-deploy` runs `rex config reload` after it
-stows the package; with no rex CLI found, or Rex not running, it says so and the deploy still succeeds.
+`init.lua` loads `agent-slots.lua` and the start-up step, which gives every live slot and running prime its tab. Rex
+reads `init.lua` only when it starts and on `rex config reload`, so `scripts/stow-deploy` runs `rex config reload` after
+it stows the package; with no rex CLI found, or Rex not running, it says so and the deploy still succeeds.
 
 Stow does not replace a plain file with a link, so move hand-written copies aside before the first deploy:
 
@@ -422,23 +425,20 @@ from a Rex terminal.
 
 Every slot and every repo session lives on the Linux server's Rex server, and Rex.app and the Rex iOS app connect to it
 through the Rex login server. On the Linux server, `scripts/stow-deploy --headless --all` deploys the package, and
-`bash scripts/host-jobs-enable.sh` enables and starts the units that run the Rex side of the slot layer:
+`bash scripts/host-jobs-enable.sh` enables and starts the unit that runs the Rex side of the slot layer:
 
-- `rex-server.service` keeps the account's Rex server running with no client connected, and saves the operator's own
-  tabs each time it stops, except at host shutdown.
-- `rexurrect-save.timer` saves the operator's own tabs every 2 minutes, once the start-up step has restored them.
+- `rex-server.service` keeps the account's Rex server running with no client connected.
 
 agent-slot's install links and enables the reconcile timer that matches slot tabs to the live slots
 ([Agent slots](#agent-slots)).
 
-`scripts/rexurrect-deploy.sh` installs the pinned rexurrect and its zsh recorder, after checking the release's SHA-256
-and GitHub attestation.
-
-A planned restart of the Rex server, such as applying a new preview, needs no save first: `rex-server.service` saves the
-operator's own tabs as it stops, and the start-up step restores them when the server starts again. While the save fails
-because rexurrect never restored into the running server, which the failed-units notice at each Claude session start
-names as `rexurrect-save.service`, the restart brings back the newest snapshot instead, and a tab opened after it does
-not come back:
+A restart of the Rex server ends every program in its tabs; agents in tmux keep running. Rex itself then brings back
+each session, tab, and pane, without its scrollback. A Claude Code that ran directly in a pane reopens in its
+conversation, idle, so a turn the restart cut off needs a new message. It keeps the flags Rex's `claude` rule lists,
+which `rex config check --json` prints, and one started with a flag the rule does not know stays closed. Every other
+pane comes back as a shell in its folder, and the start-up step then gives slots and running primes their tabs again.
+Claude Code reports how to reopen it through the hook `rex skill setup` installs. To see what a pane would reopen, run
+`rex block call -b "$REX_BLOCK" program_resume_records` in it: `trusted` must be `true`.
 
 ```bash
 systemctl --user restart rex-server.service
@@ -450,23 +450,29 @@ LaunchAgent, which `launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/co
 
 ### Hex dictation settings
 
-The `hex` package deploys `~/Library/Application Support/hex/settings.json`, the settings of the Hex dictation app
-(`brew install --cask anomalyco/tap/hex`): shortcuts, Labs toggles, per-app modes with their corrections, and the shared
-vocabulary. Hex writes the file whenever a setting changes, from its window or `hex settings set`, and follows the link
-to write the repo's copy, so each change appears in `git status` here to commit or discard. Every file in the package is
-git-crypt encrypted (`stow/hex/**` in `.gitattributes`), because the vocabulary holds people's names and Hex can store
-calendar identifiers and an API key in the same file; `tests/hex-package.bats` fails on a file the rule misses.
+`config/hex/settings.json` holds the settings of the Hex dictation app (`brew install --cask anomalyco/tap/hex`):
+shortcuts, Labs toggles, per-app modes with their corrections, and the shared vocabulary. Hex rewrites its own file,
+`~/Library/Application Support/hex/settings.json`, whenever a setting changes and when a release adds settings, so the
+file is copied, not stowed, and Hex's writes never reach this checkout. The repo's copy is git-crypt encrypted, because
+the vocabulary holds people's names and Hex can store calendar identifiers and an API key in the same file;
+`tests/hex-settings.bats` fails when it is not.
 
-Hex keeps its settings in memory and writes all of them back on its next save, so an edit made while it runs is lost.
-Quit it before the first deploy and before editing the file by hand:
+`scripts/hex-settings.sh` compares the two, and every macOS deploy runs it without changing either. To keep what Hex
+holds, copy its file over the repo's and commit it:
+
+```bash
+cp ~/Library/Application\ Support/hex/settings.json ~/dotfiles/config/hex/settings.json
+```
+
+To install the repo's, first run `scripts/hex-settings.sh` and keep anything Hex holds that the repo lacks, since
+`--apply` keeps no copy of it. Then quit Hex: it keeps its settings in memory and writes all of them back on its next
+save, so `--apply` waits up to 5 s for it to exit, then refuses.
 
 ```bash
 /Applications/Hex.app/Contents/MacOS/hex quit
-cd ~/dotfiles && scripts/stow-deploy --only hex
+~/dotfiles/scripts/hex-settings.sh --apply
 /Applications/Hex.app/Contents/MacOS/hex start
 ```
-
-An existing settings file is adopted: it replaces the repo's copy, is linked back, and the diff is printed for review.
 
 Hex's transforms in `~/.config/hex/hex.config.ts` are copied, not stowed: Hex refuses a config whose real path is
 outside that folder, so a symlink into this repo never loads. Edit `config/hex/hex.config.ts` here, then run
@@ -610,6 +616,18 @@ The script binds `https://ollama.<tailnet>/` to `127.0.0.1:11500` (svc:ollama, t
 once OpenSEO is healthy and has an account, and the unit fails while OpenSEO is down (`docs/runbooks/openseo.md`). It is
 gated to that one host and safe to re-run.
 
+Last, it binds `http://qmd.<tailnet>/` and `https://qmd.<tailnet>/` to `127.0.0.1:8181` (svc:qmd), whose `/mcp` path is
+the MCP endpoint every machine searches through. Clients use the http address: the tailnet encrypts it, and it needs no
+certificate. Define the service in the Tailscale admin console and grant it to the machines that may search:
+qmd asks for no credential, so a machine the grant admits can read every indexed collection. Then start the server and
+re-run the script:
+
+```bash
+systemctl --user enable --now qmd-mcp.service
+bash ~/dotfiles/scripts/tailscale-serve-setup.sh
+curl -sf http://qmd.<tailnet>/health
+```
+
 To re-apply it automatically, install the unit that runs it every time tailscaled starts, at boot and after every
 tailscaled restart or upgrade. It runs as the Tailscale operator and retries every 30 seconds until the upstreams
 answer:
@@ -728,12 +746,14 @@ names any of agent-slot's timers that is not running.
 
 ### Scheduled brew and uv upgrades (systemd)
 
-The `local` package ships `brew-upgrade` and `uv-tools-upgrade`, oneshot units on daily timers at 04:00 and 04:30 that
+The `local` package ships `brew-upgrade` and `uv-tools-upgrade`, oneshot units on daily timers at 02:35 and 04:30 that
 run the same `scripts/upgrade/` scripts as the macOS agents. The uv unit is ordered after the brew unit, so catch-up
 runs after downtime still upgrade uv first, and each unit has a start timeout (2 hours for brew, 1 hour for uv) so a
-wedged fetch fails the run instead of holding the unit. Like the server's other scheduled jobs they carry a host
-condition, so a deploy leaves them inert on every other Linux host. On the server, a deploy restarts only timers that
-are already enabled, so both stay off until `scripts/host-jobs-enable.sh` enables them with the rest:
+wedged fetch fails the run instead of holding the unit. On a host with Ad Astra's data jobs, both skip the night when a
+launch is near or not reviewed yet, and test afterwards that yt-dlp still reads a broadcast on X. Like the server's
+other scheduled jobs they carry a host condition, so a deploy leaves them inert on every other Linux host. On the
+server, a deploy restarts only timers that are already enabled, so both stay off until `scripts/host-jobs-enable.sh`
+enables them with the rest:
 
 ```bash
 bash ~/dotfiles/scripts/host-jobs-enable.sh

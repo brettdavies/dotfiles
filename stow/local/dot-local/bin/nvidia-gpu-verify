@@ -30,9 +30,9 @@
 #      it prints decides which ffmpeg builds can encode
 #   8. NVDEC: cuvidGetDecoderCaps answers for H.264, HEVC, and AV1
 #   9. Vulkan: vulkaninfo lists the NVIDIA device at the module's version
-#  10. apt guard: /etc/apt/preferences.d holds the repo's copy byte for byte
-#      (scripts/nvidia-deploy.sh --check), and apt offers no candidate for the
-#      non-server encode library
+#  10. apt: /etc/apt holds the repo's guard and its unattended-upgrades rule
+#      byte for byte (scripts/nvidia-deploy.sh --check), and apt offers no
+#      candidate for the non-server encode library
 #
 # Steps 7 and 8 open no encode or decode session, so they never take one of a
 # GeForce card's capped NVENC sessions from an encode that is running. Steps 7
@@ -50,7 +50,7 @@
 #                                      /proc/driver/nvidia/version)
 #      NVIDIA_GPU_VERIFY_BOOT_DIR      where the kernels are (default /boot)
 #      NVIDIA_GPU_VERIFY_DKMS          the dkms binary (default /usr/sbin/dkms)
-#      NVIDIA_DEPLOY_PREFERENCES_DIR   read by scripts/nvidia-deploy.sh --check
+#      NVIDIA_DEPLOY_APT_DIR           read by scripts/nvidia-deploy.sh --check
 #      tests/nvidia-gpu-verify.bats points each at a fixture.
 set -uo pipefail
 
@@ -489,11 +489,11 @@ verify_dkms() {
 }
 
 # scripts/nvidia-deploy.sh --check holds the one comparison of the deployed
-# guard with the repo's copy.
+# apt files with the repo's copies.
 verify_guard_deployed() {
   local out reason
   if out="$("$REPO_DIR/scripts/nvidia-deploy.sh" --check 2>&1)"; then
-    pass "the apt guard in ${NVIDIA_DEPLOY_PREFERENCES_DIR:-/etc/apt/preferences.d} matches the repo's copy"
+    pass "the NVIDIA apt files in ${NVIDIA_DEPLOY_APT_DIR:-/etc/apt} match the repo's copies"
     return
   fi
   reason="$(printf '%s\n' "$out" | sed -n 's/^FATAL: //p' | head -n 1)"

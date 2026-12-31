@@ -7,7 +7,7 @@ set -euo pipefail
 # Usage: sudo scripts/nas-deploy.sh
 #
 # Prerequisites:
-#   - /root/.smbcredentials-pool-nas (retrieve from 1Password: op://secrets-dev/pool-nas)
+#   - /root/.smbcredentials-pool-nas (retrieve from 1Password: item "Pool - BigDaddy" in secrets-dev)
 #   - cifs-utils package installed
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,7 +24,7 @@ fi
 
 if ! test -f /root/.smbcredentials-pool-nas; then
   echo "FATAL: /root/.smbcredentials-pool-nas not found" >&2
-  echo "  Retrieve from 1Password: op://secrets-dev/pool-nas" >&2
+  echo "  Retrieve from 1Password: item 'Pool - BigDaddy' in secrets-dev" >&2
   echo "  Format: username=<user>" >&2
   echo "          password=<pass>" >&2
   exit 1

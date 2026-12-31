@@ -1,16 +1,15 @@
 {
   "cleanupPeriodDays": 365,
-  "autoCompactWindow": 400000,
-  "attribution": {
-    "commit": "",
-    "pr": "",
-    "sessionUrl": false
-  },
   "skillListingBudgetFraction": 0.03,
   "env": {
     "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING": "1",
     "LANG": "C.UTF-8",
     "MAX_THINKING_TOKENS": "31999"
+  },
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
   },
   "permissions": {
     "allow": [
@@ -212,6 +211,11 @@
       "Bash(~/.claude/skills/x-api/scripts/extract-endpoints.sh:*)",
       "Bash(~/obsidian-vault/scripts/sync-to-pool.sh:*)",
       "mcp__plugin_cloudflare_cloudflare-api__execute",
+      "mcp__qmd__get",
+      "mcp__qmd__metadata",
+      "mcp__qmd__multi_get",
+      "mcp__qmd__query",
+      "mcp__qmd__status",
       "mcp__plugin_cloudflare_cloudflare-api__search",
       "mcp__plugin_cloudflare_cloudflare-bindings__accounts_list",
       "mcp__plugin_cloudflare_cloudflare-bindings__kv_namespaces_list",
@@ -520,14 +524,14 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-unattended.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           },
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       }
@@ -556,8 +560,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       }
@@ -671,8 +675,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       },
@@ -713,8 +717,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       },
@@ -734,8 +738,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       }
@@ -765,8 +769,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       },
@@ -907,8 +911,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       },
@@ -939,8 +943,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       }
@@ -961,8 +965,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       }
@@ -973,8 +977,8 @@
           {
             "type": "command",
             "command": "~/.claude/agent-slot-hook.sh slot-status.sh",
-            "async": true,
-            "timeout": 30
+            "timeout": 30,
+            "async": true
           }
         ]
       }
@@ -989,7 +993,8 @@
   "enabledPlugins": {
     "compound-engineering@every-marketplace": true,
     "obsidian@obsidian-skills": true,
-    "cloudflare@claude-plugins-official": true
+    "cloudflare@claude-plugins-official": true,
+    "mattpocock-skills@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
     "obsidian-skills": {
@@ -1007,25 +1012,30 @@
       "autoUpdate": true
     }
   },
-  "effortLevel": "xhigh",
+  "effortLevel": "high",
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "effortLevel": "high"
+    },
+    "claude-sonnet-5-5": {
+      "effortLevel": "high"
+    },
+    "claude-haiku-5-5": {
+      "effortLevel": "high"
+    },
+    "claude-fable-5-1": {
+      "effortLevel": "high"
+    },
+    "claude-fable-5-2": {
+      "effortLevel": "high"
+    }
+  },
+  "autoCompactWindow": 400000,
   "awaySummaryEnabled": false,
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
-  "crossSessionInbound": "accept",
-  "agentPushNotifEnabled": true,
+  "theme": "dark",
   "autoContinueAtUsageLimit": false,
-  "modelSettings": {
-    "claude-opus-5-5": {
-      "effortLevel": "xhigh"
-    },
-    "claude-sonnet-5-5": {
-      "effortLevel": "xhigh"
-    },
-    "claude-haiku-5-5": {
-      "effortLevel": "xhigh"
-    },
-    "claude-fable-5-1": {
-      "effortLevel": "xhigh"
-    }
-  }
+  "crossSessionInbound": "accept",
+  "agentPushNotifEnabled": true
 }

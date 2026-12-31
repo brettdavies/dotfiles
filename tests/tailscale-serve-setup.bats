@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # scripts/tailscale-serve-setup.sh re-asserts this host's Tailscale Serve bindings. Its OpenSEO block binds svc:openseo
-# last, only on the host that runs OpenSEO, and only through the bind gate in scripts/openseo/lib/gate.sh. The suite
+# only on the host that runs OpenSEO, and only through the bind gate in scripts/openseo/lib/gate.sh. The suite
 # stubs hostname, tailscale, and curl, so it binds nothing and calls no service.
 #
 # Run: bats tests/tailscale-serve-setup.bats
@@ -24,7 +24,7 @@ setup() {
   CALLS="$BATS_TEST_TMPDIR/calls.log"
   mkdir -p "$STUBS" "$BREW" "$BATS_TEST_TMPDIR/openseo"
   export OPENSEO_ENV_DIR="$BATS_TEST_TMPDIR/openseo" OPENSEO_BREW_BIN="$BREW" CALLS OPENSEO_ADVERTISE_WAIT=1
-  export STUB_HOST=bigdaddy STUB_OLLAMA=up STUB_CODEX=up STUB_HEALTH=ok STUB_FIRST=false STUB_BOUND=0 STUB_CAP=1
+  export STUB_HOST=bigdaddy STUB_OLLAMA=up STUB_CODEX=up STUB_QMD=up STUB_HEALTH=ok STUB_FIRST=false STUB_BOUND=0 STUB_CAP=1
   export STUB_STATUS_FAIL=0 STUB_SERVE_FAIL=0 STUB_OFF_FAIL=0
   _stub hostname 'echo "$STUB_HOST"'
   _stub tailscale 'echo "tailscale $*" >>"$CALLS"
@@ -46,6 +46,7 @@ setup() {
   case "${*: -1}" in
     *:11500/api/tags) [ "$STUB_OLLAMA" = up ] || exit 22 ;;
     *:8080/health) [ "$STUB_CODEX" = up ] || exit 22 ;;
+    *:8181/health) [ "$STUB_QMD" = up ] || exit 22 ;;
     *:8946/api/health) [ "$STUB_HEALTH" != down ] || exit 22; echo "{\"status\":\"$STUB_HEALTH\"}" ;;
     *:8946/api/sign-up-status) echo "{\"firstAccount\":$STUB_FIRST}" ;;
   esac'
@@ -67,18 +68,20 @@ _never() { ! grep -qE "$1" "$CALLS"; }
   _never "tailscale serve"
 }
 
-@test "with every upstream healthy and OpenSEO running, it binds ollama, codex-proxy, then openseo" {
+@test "with every upstream healthy and OpenSEO running, it binds ollama, codex-proxy, openseo, then qmd" {
   _with_openseo
   _run
   [ "$status" -eq 0 ]
-  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:openseo " ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:openseo svc:qmd svc:qmd " ]
   grep -qF 'tailscale serve --service=svc:openseo --https=443 --yes http://127.0.0.1:8946' "$CALLS"
+  grep -qF 'tailscale serve --service=svc:qmd --http=80 --yes http://127.0.0.1:8181' "$CALLS"
+  grep -qF 'tailscale serve --service=svc:qmd --https=443 --yes http://127.0.0.1:8181' "$CALLS"
 }
 
-@test "without an OpenSEO env file it binds the first two, prints a NOTE, and exits 0" {
+@test "without an OpenSEO env file it binds the others, prints a NOTE, and exits 0" {
   _run
   [ "$status" -eq 0 ]
-  [ "$(_serves)" = "svc:ollama svc:codex-proxy " ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:qmd svc:qmd " ]
   [[ "$output" == *"NOTE:"*"does not run OpenSEO. Skipping svc:openseo"* ]]
   _never 8946
 }
@@ -91,11 +94,11 @@ _never() { ! grep -qE "$1" "$CALLS"; }
   [[ "$output" == *"ERROR:"*"openseo-deploy.sh up"* ]]
 }
 
-@test "with no account yet it binds the first two, prints the create-admin NOTE, and exits 0" {
+@test "with no account yet it binds the others, prints the create-admin NOTE, and exits 0" {
   _with_openseo
   STUB_FIRST=true _run
   [ "$status" -eq 0 ]
-  [ "$(_serves)" = "svc:ollama svc:codex-proxy " ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:qmd svc:qmd " ]
   [[ "$output" == *"NOTE:"*"openseo-deploy.sh create-admin"* ]]
 }
 
@@ -165,4 +168,12 @@ _never() { ! grep -qE "$1" "$CALLS"; }
   [ "$status" -ne 0 ]
   [[ "$output" == *"ERROR:"*"/api/sign-up-status"*"nothing usable"* ]]
   [ "$(_serves)" = "svc:ollama svc:codex-proxy " ]
+}
+
+@test "a qmd MCP server that is down fails after the others are bound, naming the unit to start" {
+  _with_openseo
+  STUB_QMD=down _run
+  [ "$status" -eq 1 ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:openseo " ]
+  [[ "$output" == *"ERROR: http://127.0.0.1:8181 not responding"*"enable --now qmd-mcp.service"* ]]
 }

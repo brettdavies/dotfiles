@@ -44,13 +44,14 @@ dotfiles/
 │   ├── shell/             Shell fragments auto-sourced by .profile
 │   ├── git/               Per-platform git config templates
 │   ├── qmd/               qmd collections template (Linux)
-│   ├── apt/preferences.d/ apt pins copied to /etc/apt/preferences.d: the NVIDIA -server guard (via nvidia-deploy.sh)
+│   ├── apt/               apt files copied to /etc/apt: the NVIDIA -server guard and update rule (via nvidia-deploy.sh)
 │   ├── apparmor.d/        System-level AppArmor profiles (deployed via apparmor-deploy.sh)
 │   ├── launchd/           macOS launchd user PATH for GUI apps and LaunchAgents (via launchd-user-path.sh)
 │   ├── playwright/        The system browser set's pin: versions, revisions, aliases, archive hashes (via playwright-browsers-deploy.sh)
 │   ├── openseo/           OpenSEO standalone compose file (upstream, byte for byte; via openseo-deploy.sh)
 │   ├── rex/               Rex login server accounts template (via rex-login-server-deploy.sh)
 │   ├── sysctl.d/          Kernel settings copied to /etc/sysctl.d (via sysctl-deploy.sh)
+│   ├── tmpfiles.d/        The rule that cleans /tmp, copied to /etc/tmpfiles.d (via tmp-on-disk-deploy.sh)
 │   └── systemd/system/    System-level units (NAS mounts via nas-deploy.sh, apparmor-playwright via apparmor-deploy.sh)
 ├── scripts/
 │   ├── stow-deploy        Stow wrapper with conflict resolution
@@ -58,15 +59,13 @@ dotfiles/
 │   ├── apparmor-deploy.sh System-level AppArmor profile deploy + boot unit (Playwright/Chromium)
 │   ├── sshd-locale-deploy.sh  Strip LANG/LC_* from sshd AcceptEnv so sessions use the server locale
 │   ├── sysctl-deploy.sh   Copy config/sysctl.d into /etc/sysctl.d, apply, and read each key back (--check: read only)
-│   ├── nvidia-deploy.sh   Copy config/apt/preferences.d into /etc/apt/preferences.d (--check: read only)
+│   ├── nvidia-deploy.sh   Copy config/apt into /etc/apt (--check: read only)
 │   ├── playwright-browsers-deploy.sh  The system browser set into the shared cache, from config/playwright/browsers.pin (curl + unzip; --check: read only)
 │   ├── playwright-deps-deploy.sh  Playwright browser launch provisioning (the set, plus apparmor and opt-in browser deps on Linux)
 │   ├── *-enable.sh        Service enablers (qmd-serve, host-jobs)
-│   ├── tailscale-serve-setup.sh   Reproducible tailnet serve config (svc:ollama, svc:codex-proxy, svc:openseo)
+│   ├── tailscale-serve-setup.sh   Reproducible tailnet serve config (svc:ollama, svc:codex-proxy, svc:openseo, svc:qmd)
 │   ├── tailscale-serve-deploy.sh  System unit that re-runs the serve setup on every tailscaled start
 │   ├── rex-login-server-deploy.sh Rex login server accounts + tailnet listener, then enable the service
-│   ├── rexurrect-deploy.sh        The pinned rexurrect release and its zsh recorder, after its checksum and attestation
-│   ├── rexurrect-save.sh          rexurrect's save of the operator's Rex tabs, once agent-slot's start-up step restored them
 │   ├── openseo-deploy.sh  OpenSEO on the Linux server, or on the NAS with --host nas: render, up, down, serve, status, create-admin (libraries in openseo/lib)
 │   ├── macos-gpu-monitor.sh       Metal GPU residency/power trace around any command (macOS)
 │   ├── launchd-user-path.sh       Check (or --apply) the launchd user PATH against config/launchd/ (macOS)
@@ -112,7 +111,7 @@ Each directory under `stow/` is a package. Files prefixed with `dot-` become dot
 | `codex-proxy`       | systemd user unit for the docker-compose codex-proxy backend (Linux only)                                                        |
 | `cswap`             | systemd timer and oneshot unit running the cswap account rotation check each minute (Linux only)                                 |
 | `cursor`            | `.cursor/rules/`, `extensions.txt`                                                                                               |
-| `gh`                | `.config/gh/` (GitHub CLI config), `.local/bin/gh` (merge guard: no `pr`/`stack` merge into main or master, no `api` merge)      |
+| `gh`                | `.config/gh/` (GitHub CLI config), `.local/bin/gh` (in Claude Code: no `pr`/`stack` merge into main or master, no `api` merge)   |
 | `ghostty`           | `.config/ghostty/config`                                                                                                         |
 | `git`               | `.gitconfig`, `.config/git/` (ignore, allowed\_signers)                                                                          |
 | `github`            | `.config/github/` (PR template and other repo-workflow assets)                                                                   |
@@ -125,13 +124,14 @@ Each directory under `stow/` is a package. Files prefixed with `dot-` become dot
 | `ollama`            | systemd service override binding Ollama to loopback `127.0.0.1:11434`; system-level, stowed into `/etc` with `sudo` (Linux only) |
 | `opencode`          | `.config/opencode/config.json`                                                                                                   |
 | `pip`               | `.config/pip/pip.conf`                                                                                                           |
-| `qmd`               | `.local/bin/qmd` wrapper: the local fork on Linux, ssh to the Linux server on macOS; daemon and timer units ship in `local`      |
-| `rex`               | `.config/rex/`: Rex's `init.lua` and the dev layout actions; rexurrect's `config.toml`                                           |
+| `qmd`               | `.local/bin/qmd`: index upkeep on Linux, no search; the qmd-serve, qmd-mcp, and index units ship in `local`                      |
+| `rex`               | `.config/rex/`: Rex's `init.lua` and the dev layout actions                                                                      |
 | `rclone`            | `.config/rclone/`, Box bisync systemd service + timer (Linux only)                                                               |
 | `rust`              | `rustup-update.service` + `.timer` (nightly `rustup update stable --no-self-update`; units land on Linux only)                   |
 | `secrets`           | `.secrets` (git-crypt encrypted)                                                                                                 |
 | `shell`             | `.profile` — the shell config chain's entry file, which auto-sources `config/shell/`                                             |
 | `ssh`               | `.ssh/config` (git-crypt encrypted)                                                                                              |
+| `timeout`           | `.local/bin/timeout` (macOS only): GNU `timeout`, which Homebrew installs there only as `gtimeout`                               |
 | `tmux`              | `.config/tmux/tmux.conf`                                                                                                         |
 | `yazi`              | `.config/yazi/` — file manager config, keymaps, theme, packages                                                                  |
 | `zsh`               | `.zshrc`, `.zshenv`, `.zprofile`, `.p10k.zsh`                                                                                    |
@@ -160,7 +160,6 @@ knowing where the underlying implementation lives.
 | `mac-open-here`         | The Mac half of `mac-open`, run over SSH: open a host file in VS Code or the default app       |
 | `msg-prime`             | Message a repo's prime on the Linux server from a Mac signed in to another claude.ai account   |
 | `nvidia-gpu-verify`     | Check the NVIDIA `-server` packages, DKMS builds, NVENC, NVDEC, and apt guard daily, by timer  |
-| `nvidia-lts-watch`      | Fail its daily timer once apt sees the 620-server NVIDIA driver released                       |
 | `op-ssh-sign-wrapper`   | Cross-platform commit signing: 1Password agent on macOS, `ssh-keygen -Y sign` headless         |
 | `qmd-gpu-verify`        | Prove the `qmd-serve` daemon runs its model work on the GPU rather than the CPU                |
 | `qmd-ollama-unload-all` | Evict resident Ollama models, but only when VRAM is too low for `qmd embed` to load safely     |
@@ -243,32 +242,19 @@ This repo keeps the operator's own settings and the lines that hook agent-slot i
 | `stow/rex/dot-config/rex/init.lua`                         | `require("agent-slots")` and `require("slot-startup")` where the install linked them                    |
 | `stow/tmux/dot-config/tmux/base.conf`                      | The settings `slots.conf` sources from beside itself, shared with the default server's `tmux.conf`      |
 | `config/shell/supply-chain.sh`                             | The age gate a slot's npm or pnpm install runs under, which agent-slot reads in place                   |
-| `stow/local/` systemd user units (Linux)                   | `rexurrect-save.timer` and `rex-server.service`, below                                                  |
+| `stow/local/` systemd user units (Linux)                   | `rex-server.service`, below                                                                             |
 
 `AGENT_SLOT_HOME` defaults to `~/dev/agent-slot`, and `AGENT_SLOT_SOLUTIONS` to `~/dev/solutions-docs`, so this repo
 sets neither.
 
 On the Linux server, agent-slot's install links and enables its own systemd user units: the reconcile, sweep, and warm
-timers and the `agent-slots` tmux server's prune. This repo ships `rexurrect-save.timer`, which runs
-`scripts/rexurrect-save.sh` every 2 minutes, and `bash scripts/host-jobs-enable.sh` enables it.
-
-`scripts/rexurrect-save.sh` runs `rexurrect save` only once agent-slot-rex's start-up step has restored the operator's
-own tabs into the running Rex server: its record, `~/.local/state/agent-slot-rex/startup.json`, names that server's
-instance, and rexurrect's `restored-instances` lists it. rexurrect's save first restores into a server it has not
-restored, which after the start-up step's reconcile would open a second copy of every repo session. Before the record
-names the server, the save changes nothing and exits 0. When the record names it but rexurrect never restored into it,
-the save fails, so the failed-units notice at each Claude session start shows it, until a restart of the Rex server runs
-the step again. `rex-server.service` runs the same save as it stops, so a planned restart keeps the newest tabs; at host
-shutdown, where the user manager has 5 s in all to stop every unit, the server stops without it.
-`stow/rex/dot-config/rexurrect/config.toml` keeps 720 snapshots, a day of saves at that interval.
-`scripts/rexurrect-deploy.sh` installs the pinned rexurrect and its zsh recorder. On the Linux server, leave
-`rexurrect setup` and `rexurrect autosave install` unrun: each installs a timer of rexurrect's own that saves without
-the gate.
+timers and the `agent-slots` tmux server's prune.
 
 `rex-server.service` keeps the account's Rex server running with no client connected. It stops and handles memory as the
 Rex package's own user unit does. Only the server gets SIGTERM, so it saves every session before it closes their
 terminals. An OOM kill in one tab leaves the server running, and each terminal runs in a cgroup of its own inside the
-unit's, so systemd-oomd stops only the terminal that used too much.
+unit's, so systemd-oomd stops only the terminal that used too much. `bash scripts/host-jobs-enable.sh` enables it. After
+a restart Rex restores its own sessions and reopens Claude Code ([BOOTSTRAP.md](BOOTSTRAP.md#rex-config-and-agent-slots)).
 
 ### System-Level Units (`config/systemd/system/`)
 
@@ -285,9 +271,10 @@ and are deployed via `scripts/nas-deploy.sh`, which copies them to `/etc/systemd
 Five more system-level configs deploy through their own paths: `apparmor-playwright.service` (with the AppArmor profile,
 via `scripts/apparmor-deploy.sh`, below), the `ollama` loopback override (`sudo stow -t /etc`, see the `ollama`
 package), the sshd locale change (`sudo scripts/sshd-locale-deploy.sh`, which edits `/etc/ssh/sshd_config` in place; see
-[BOOTSTRAP.md § SSH session locale](BOOTSTRAP.md#ssh-session-locale)), the `tmp.mount` mask that keeps `/tmp` on disk
-on Ubuntu 26.04 (`sudo scripts/tmp-on-disk-deploy.sh`; `--check` reads it without root), and the kernel settings in
-`config/sysctl.d/` (`sudo scripts/sysctl-deploy.sh`; see [BOOTSTRAP.md § Kernel settings](BOOTSTRAP.md#kernel-settings)).
+[BOOTSTRAP.md § SSH session locale](BOOTSTRAP.md#ssh-session-locale)), the `tmp.mount` mask that keeps `/tmp` on disk on
+Ubuntu 26.04, with the rule that cleans it (`sudo scripts/tmp-on-disk-deploy.sh`; `--check` reads both without root),
+and the kernel settings in `config/sysctl.d/` (`sudo scripts/sysctl-deploy.sh`; see [BOOTSTRAP.md § Kernel
+settings](BOOTSTRAP.md#kernel-settings)).
 
 ### launchd User PATH (`config/launchd/user-path`, macOS)
 

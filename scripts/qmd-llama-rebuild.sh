@@ -58,5 +58,5 @@ sleep 2
 systemctl --user status qmd-serve.service --no-pager | head -5 || true
 
 echo
-echo "Done. Run a qmd query and watch \`nvidia-smi --query-compute-apps\` to"
+echo "Done. Search through the qmd MCP server and watch \`nvidia-smi --query-compute-apps\` to"
 echo "confirm the qmd bun PID appears as a CUDA client."

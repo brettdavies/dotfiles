@@ -77,14 +77,14 @@ full loop. Use judgment.
 
 ## Query solutions first
 
-Before answering questions, diagnosing issues, researching options, or proposing changes, run
-`qmd query "<topic>" --collection solutions` to surface existing decisions and patterns. Solutions contain hard-won
+Before answering questions, diagnosing issues, researching options, or proposing changes, run the qmd MCP server's
+`query` tool with `collections: ["solutions"]` to surface existing decisions and patterns. Solutions contain hard-won
 decisions that cannot be inferred from the file layout alone. This applies to all interactions — questions, debugging,
 code review, and architecture discussions — not just implementation.
 
 **This explicitly includes every gstack debugging skill.** Their built-in prior-learnings step runs
 `gstack-learnings-search`, which queries the gstack brain, NOT `docs/solutions/` — a different store. Run
-`qmd query "<symptoms>" --collection solutions` yourself during symptom-collection, before forming a hypothesis. The
+that same `query` on the symptoms yourself during symptom-collection, before forming a hypothesis. The
 skill's history search does not cover the shared corpus, and treating it as if it does has cost a full re-derivation of
 an already-documented root cause and fix.
 
@@ -103,7 +103,7 @@ directive once that lands upstream.
 
 **Extend the same dispatch to every gstack debugging skill.** They are not CE skills, so the rule above does not
 auto-apply, and their `gstack-learnings-search` step does not reach `docs/solutions/`. When investigating a bug,
-dispatch `qmd-learnings-researcher` (or run `qmd query "<symptoms>" --collection solutions`) during the skill's Phase 1
+dispatch `qmd-learnings-researcher` (or run that `query` on the symptoms) during the skill's Phase 1
 symptom-collection, before the first hypothesis — the shared corpus is where prior root causes and fixes live.
 
 ## Shared solutions repo

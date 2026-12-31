@@ -22,12 +22,10 @@
 
 HOOK="$BATS_TEST_DIRNAME/../stow/claude/dot-claude/solutions-prefetch.sh"
 
-# The reminder names qmd, so the hook fires only where qmd runs; a stub that exits 0 stands in for it.
+# The reminder names the qmd MCP tools, so the hook fires only where that server is registered.
 setup() {
-  mkdir -p "$BATS_TEST_TMPDIR/stubs"
-  printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/stubs/qmd"
-  chmod +x "$BATS_TEST_TMPDIR/stubs/qmd"
-  PATH="$BATS_TEST_TMPDIR/stubs:$PATH"
+  export CLAUDE_CONFIG_DIR="$BATS_TEST_TMPDIR"
+  echo '{"mcpServers":{"qmd":{"type":"http","url":"http://qmd.test/mcp"}}}' >"$CLAUDE_CONFIG_DIR/.claude.json"
 }
 
 # Feed a prompt string as the hook's JSON stdin; echo FIRE or SILENT.
@@ -191,15 +189,21 @@ _task_notice() {
 }
 
 # ---------------------------------------------------------------------------
-# NO QMD — the reminder sends the agent to qmd, so a host without it gets none
+# NO QMD — the reminder sends the agent to the qmd MCP tools, so a host without them gets none
 # ---------------------------------------------------------------------------
 
-@test "no qmd: a debugging prompt stays silent on a host without qmd" {
-  PATH="$(dirname "$(command -v jaq)"):/usr/bin:/bin"
+@test "no qmd: a debugging prompt stays silent when no qmd MCP server is registered" {
+  echo '{"mcpServers":{"other":{}}}' >"$CLAUDE_CONFIG_DIR/.claude.json"
   [ "$(fires "the login page is broken")" = SILENT ]
 }
 
-@test "no qmd: a debugging prompt stays silent when the qmd on PATH cannot run, as the stowed dispatcher with no qmd behind it" {
-  printf '#!/bin/sh\nexit 127\n' >"$BATS_TEST_TMPDIR/stubs/qmd"
+@test "no qmd: a debugging prompt stays silent when Claude Code has no config file" {
+  export CLAUDE_CONFIG_DIR="$BATS_TEST_TMPDIR/absent"
   [ "$(fires "the login page is broken")" = SILENT ]
+}
+
+@test "the reminder names the MCP tool and not the qmd command" {
+  run "$HOOK" <<<'{"prompt":"the login page is broken"}'
+  [[ $output == *'qmd MCP `query` tool'*'collections: ["solutions"]'* ]]
+  [[ $output != *"qmd query"* ]]
 }

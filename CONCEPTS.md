@@ -38,15 +38,17 @@ loop — the same flow runs on many of them and a manual step does not scale.
 When a tool would normally depend on the graphical secret manager (git signing, secret reads), the headless host falls
 back to a non-interactive path: ssh-based signing, service-account token reads.
 
-### qmd daemon host
+### qmd host
 
-A Linux host that runs its own `qmd serve` bound to loopback and routes CLI queries to it through `QMD_REMOTE_URL`, so
-the heavy models stay warm across invocations instead of cold-loading per call. It owns its sqlite index and its embed,
-rerank and generate models, and systemd timers keep the index fresh. Low-vram mode disposes and reloads one heavy model
-at a time, which holds the peak down on a GPU shared with other work.
+The one Linux host that owns the qmd index. It runs `qmd serve`, which holds the embed, rerank and generate models on
+loopback, and systemd timers that keep the index fresh. Low-vram mode disposes and reloads one heavy model at a time,
+which holds the peak down on a GPU shared with other work.
 
-The macOS workstation is not one: it holds no index and no models, and its `qmd` runs the read-only commands on the
-Linux server over ssh.
+### qmd endpoint
+
+The MCP server on the qmd host, published to the tailnet as `svc:qmd`. It is the only way any machine searches qmd, the
+qmd host included. It loads no model of its own: `qmd serve` does the model work. It asks for no credential, so every
+device the tailnet policy admits can read every indexed collection.
 
 ## Packages
 

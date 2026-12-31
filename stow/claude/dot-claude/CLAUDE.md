@@ -93,10 +93,10 @@ Before reasoning from a stylesheet or module, confirm it actually reaches the ou
 near-invisible dark-mode text); meum-sites, where a keyboard-a11y fix was derived from a stylesheet that never shipped
 and a whole type scale silently fell back to body size because the token it named was defined nowhere.
 
-**Query solutions first:** before answering, diagnosing, researching, or proposing, run
-`qmd query "<topic>" --collection solutions` to surface prior decisions. Applies to all interactions, and **explicitly
-to every gstack debugging skill** — their `gstack-learnings-search` does NOT reach `docs/solutions/`, so query the
-corpus yourself during symptom-collection, before the first hypothesis.
+**Query solutions first:** before answering, diagnosing, researching, or proposing, run the qmd MCP server's `query`
+tool with `collections: ["solutions"]` to surface prior decisions. Applies to all interactions, and **explicitly to
+every gstack debugging skill** — their `gstack-learnings-search` does NOT reach `docs/solutions/`, so query the corpus
+yourself during symptom-collection, before the first hypothesis.
 
 **Subagent worktree base:** when dispatching via the `Agent` tool with `isolation: "worktree"`, verify
 `git rev-parse HEAD` against `git rev-parse origin/<base>` before any work — the harness can cut the worktree from a
@@ -309,8 +309,8 @@ the bypass into the project, not the machine** — it must stay clean on CI and 
 entry/`conftest.py`, uv's `.venv/`+`uv.lock` off via `uv run --no-project --with . <script>` (or
 `--with pytest python -B -m pytest`). This machine also exports `PYTHONDONTWRITEBYTECODE=1`/`PYTEST_ADDOPTS`
 (`config/shell/python.sh`) as a safety net that does not travel — don't rely on it in place of the in-project settings.
-Apply before any `uv run`/`pytest` in a repo. `qmd query` for knowledge-base search. **Timing and peak memory: `gtime -f
-'%e s %M KB'
+Apply before any `uv run`/`pytest` in a repo. The qmd MCP tools (`query`, `get`, `multi_get`) for knowledge-base search;
+the `qmd` command refuses to search. **Timing and peak memory: `gtime -f '%e s %M KB'
 <cmd>` (or `gtime -v`)**, GNU time under one name on macOS and Linux (brew `gnu-time`; `config/shell/gnu-time.sh`
 defines it on Linux). Never `/usr/bin/time`: Ubuntu has none by default and macOS's is BSD time without `-v` or `-f`;
 the shell's `time` keyword has no memory figure. Don't manually wrap markdown — the `md-wrap.py` hook does, at the width

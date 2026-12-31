@@ -1,6 +1,6 @@
 [Unit]
 Description=Pool NAS SMB Mount (bigdaddy_data share)
-# Credentials: 1Password op://secrets-dev/pool-nas (systemd accepts only URL schemes in Documentation=)
+# Credentials: 1Password item "Pool - BigDaddy" in secrets-dev (systemd accepts only URL schemes in Documentation=)
 After=network-online.target
 Wants=network-online.target
 # No [Install] section — this unit is triggered by mnt-nas.automount, not enabled directly.
@@ -11,5 +11,8 @@ Wants=network-online.target
 What=//192.168.1.5/bigdaddy_data
 Where=/mnt/nas
 Type=cifs
-Options=credentials=/root/.smbcredentials-pool-nas,vers=3.1.1,uid=brett,gid=brett,file_mode=0664,dir_mode=0775
+# noserverino: Unraid gives a share's top folder a different inode number when
+# files land on another of its pools, and a client that trusts the server's
+# number then fails on /mnt/nas itself with "Stale file handle".
+Options=credentials=/root/.smbcredentials-pool-nas,vers=3.1.1,noserverino,uid=brett,gid=brett,file_mode=0664,dir_mode=0775
 TimeoutSec=30

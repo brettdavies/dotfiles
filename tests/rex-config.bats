@@ -9,14 +9,12 @@ REX_DIR="$BATS_TEST_DIRNAME/../stow/rex/dot-config/rex"
 INIT="$REX_DIR/init.lua"
 LAYOUT="$REX_DIR/layout.lua"
 
-@test "init.lua loads agent-slot's Lua only where its install linked it, else restores with rexurrect, and starts no follow loop" {
+@test "init.lua loads agent-slot's Lua only where its install linked it, and starts no follow loop" {
   grep -qx 'require("layout")' "$INIT"
   grep -q '"/rex/slot-startup.lua"' "$INIT"
   grep -qx '  require("agent-slots")' "$INIT"
   grep -qx '  require("slot-startup")' "$INIT"
   [ "$(grep -c 'require("agent-slots")' "$INIT")" -eq 1 ]
-  grep -q 'rex.exec({ os.getenv("HOME") .. "/.local/bin/rexurrect", "auto-restore" }' "$INIT"
-  grep -q 'REXURRECT_STATE_DIR = os.getenv("HOME") .. "/.local/state/rexurrect"' "$INIT"
   [ "$(grep -c '/Users/' "$INIT")" -eq 0 ]
   run grep -n 'follow' "$INIT"
   [ "$status" -eq 1 ]
@@ -32,9 +30,9 @@ LAYOUT="$REX_DIR/layout.lua"
   done
 }
 
-@test "init.lua turns off every program resume rule Rex ships, only on builds that have rex.set" {
-  grep -qx 'if rex.set then rex.set("resume.defaults", false) end' "$INIT"
-  [ "$(grep -v '^ *--' "$INIT" | grep -c 'rex\.set')" -eq 1 ]
+@test "init.lua leaves Rex's own resume rules on, so a server restart reopens Claude Code in its conversation" {
+  run grep -n 'resume\.' "$INIT"
+  [ "$status" -eq 1 ]
 }
 
 @test "layout.lua keeps both dev layout actions, their ratios, programs, and focus" {

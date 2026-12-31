@@ -141,38 +141,68 @@ would turn the agent scratch kept under `/tmp` into memory pressure, and writes 
 the next boot. A `tmp.mount` there that is not the mask is refused and left in place: once read, move it out of
 `/etc/systemd/system` and rerun the deploy.
 
-`scripts/tmp-on-disk-deploy.sh --check` runs without root and changes nothing. It exits 0 when the mask is in place and
-`findmnt -T /tmp` names a file system other than tmpfs, and 1 when the mask is missing or `/tmp` is still a tmpfs until
-the next boot. Every failure is a `FATAL:` line on stderr followed by the command that resolves it, such as
-`sudo …/tmp-on-disk-deploy.sh` or `sudo systemctl reboot`; a host that is not Linux exits 0 with a `NOTE:`, and a usage
-error exits 2. `--dest DIR` writes the mask under `DIR` with no root check and no reload, `--check --dest DIR` reads it
-there, and the platform check covers both. `tests/tmp-on-disk-deploy.bats` drives the script through `--dest DIR`, with
-stub `findmnt`, `systemctl`, and `uname`.
+On a host whose `/etc/fstab` mounts a disk on `/tmp`, systemd generates `tmp.mount` from that line and a mask would stop
+it, so the script writes no mask there and fails on one it finds, naming `sudo systemctl unmask tmp.mount`. On every
+host it also copies `config/tmpfiles.d/tmp.conf` to `/etc/tmpfiles.d/`. That rule empties `/tmp` at boot and keeps files
+for 30 days, which is 24.04's default; 26.04's own rule deletes files after 10 days and does not empty `/tmp` at boot.
+The copy replaces the vendor's whole `tmp.conf`, so files in `/var/tmp` are not cleaned by age on 26.04 either.
 
-### NVIDIA apt guard (`config/apt/preferences.d/`)
+`scripts/tmp-on-disk-deploy.sh --check` runs without root and changes nothing. It exits 0 when the mask is in place (or
+absent, where `/etc/fstab` mounts a disk on `/tmp`), the cleaning rule matches the repo's, and `findmnt -T /tmp` names a
+file system other than tmpfs. It exits 1 when one of those is wrong, or until the next boot when `/tmp` is still a
+tmpfs or `/etc/fstab`'s disk is not mounted there.
+Every failure is a `FATAL:` line on stderr followed by the command that resolves it, such as
+`sudo …/tmp-on-disk-deploy.sh` or `sudo systemctl reboot`; a host that is not Linux exits 0 with a `NOTE:`, and a usage
+error exits 2. `--dest DIR` writes the mask and the rule under `DIR` with no root check and no reload,
+`--check --dest DIR` reads them there, and the platform check covers both. `tests/tmp-on-disk-deploy.bats` drives the
+script through `--dest DIR`, with stub `findmnt`, `systemctl`, and `uname`.
+
+### NVIDIA apt files (`config/apt/`)
 
 Linux GPU hosts on Ubuntu's `-server` NVIDIA driver only. `config/apt/preferences.d/00-nvidia-server-branch.pref` pins
 every package built from the non-server driver source (`src:nvidia-graphics-drivers` and `-NNN`), plus the `nvidia-open`
 and `cuda-drivers` metapackages, to -1 from every origin, so a plain name such as `libnvidia-encode-580` or NVIDIA's
 unversioned `cuda-drivers` cannot remove the `-server` userspace. apt takes the first matching pin in file order, and
 the `00-` prefix keeps the guard ahead of the `nvidia-driver-pin` file NVIDIA's pinning package installs. The guard does
-not refuse another branch's `-server` add-ons (`nvidia-fabricmanager-615`), which remove the loaded branch; the
+not refuse another branch's `-server` add-ons (`nvidia-fabricmanager-580`), which remove the loaded branch; the
 runbook's simulation step catches those. A host moving to the non-server driver removes the guard first.
 
-`scripts/nvidia-deploy.sh` copies every file in the directory to `/etc/apt/preferences.d/` as root; `--check` compares
-without root, and `--dest DIR` is the test seam. Whether apt honours the copy is a resolution question:
-`nvidia-gpu-verify` (`stow/local/dot-local/bin/`) asks `apt-cache policy`, and runs `--check` for the copy itself. It
-also checks the installed packages against the loaded module: the five add-ons and every other package of a `-server`
-driver source at its branch and version, and no installed package matching the guard's `src:` patterns, which it reads
-from the repo's guard. An add-on marked auto-installed fails when only another branch's package depends on it, since
-removing that package lets autoremove take the add-on, and each removal it prints marks such an add-on manual first. It
-checks that DKMS built the module for every kernel in `/boot` and that dpkg configured the `nvidia-dkms` package, and
-NVENC, NVDEC, and Vulkan. On the Linux server its
-user timer runs it daily, and a failed run sets the unit's status text to the number of FAILs, the first FAIL, and its
-`next:` line, which the failed-units notice shows at session start. `nvidia-lts-watch` fails its own daily timer once
-apt sees the 620-server driver released. `tests/nvidia-deploy.bats` resolves the guard with real apt against a sandbox
-repository of stub packages; `tests/nvidia-gpu-verify.bats` stubs `dpkg-query`, `apt-cache`, `apt-mark`, `vulkaninfo`,
-`python3`, `timeout`, `dkms`, and `systemd-notify`. Runbook: `docs/runbooks/headless-gpu-server-nvidia-driver.md`.
+`config/apt/apt.conf.d/52-nvidia-by-hand` keeps unattended-upgrades off the NVIDIA driver packages and prebuilt modules:
+an upgrade replaces the userspace under the loaded module and breaks GPU programs until a restart. The driver is
+upgraded by hand and followed by a restart. Security updates for every other package still install on their own.
+
+`scripts/nvidia-deploy.sh` copies both files to the same place under `/etc/apt/` as root; `--check` compares without
+root, and `--dest DIR` is the test seam. Whether apt honours the copy is a resolution question: `nvidia-gpu-verify`
+(`stow/local/dot-local/bin/`) asks `apt-cache policy`, and runs `--check` for the copies themselves. It also checks the
+installed packages against the loaded module: the five add-ons and every other package of a `-server` driver source at
+its branch and version, and no installed package matching the guard's `src:` patterns, which it reads from the repo's
+guard. An add-on marked auto-installed fails when only another branch's package depends on it, since removing that
+package lets autoremove take the add-on, and each removal it prints marks such an add-on manual first. It checks that
+DKMS built the module for every kernel in `/boot` and that dpkg configured the `nvidia-dkms` package, and NVENC, NVDEC,
+and Vulkan. On the Linux server its user timer runs it daily, and a failed run sets the unit's status text to the number
+of FAILs, the first FAIL, and its `next:` line, which the failed-units notice shows at session start.
+`tests/nvidia-deploy.bats` resolves the guard with real apt against a sandbox repository of stub packages;
+`tests/nvidia-gpu-verify.bats` stubs `dpkg-query`, `apt-cache`, `apt-mark`, `vulkaninfo`, `python3`, `timeout`, `dkms`,
+and `systemd-notify`. Runbook: `docs/runbooks/headless-gpu-server-nvidia-driver.md`.
+
+### The Linux server's disks and accounts
+
+The Linux server runs Ubuntu 26.04 from its own system disk and keeps its user data on a second disk, mounted at
+`/data`. `/etc/fstab` binds `/data/home/<user>`, `/data/home/linuxbrew`, and `/data/tmp` over `/home/<user>`,
+`/home/linuxbrew`, and `/tmp`, and takes swap from `/data/swap.img`; the ollama models are in `/data/ollama`. The system
+disk can therefore be reinstalled without touching the user data.
+
+It has two accounts. The admin account has sudo and its home on the system disk, so it works without the data disk. The
+everyday account, which owns this checkout and runs the agents, has no general sudo, only a short list of exact
+passwordless commands. A `sudo ~/dotfiles/…` line printed here or by a script is run from the admin account with the
+checkout's full path in place of `~`. The server has no OpenSSH: Tailscale SSH and the keyboard are the ways in, and
+`sshd-locale-deploy.sh` has nothing to edit there.
+
+Docker on the server is rootless: the everyday account runs its own daemon as the user unit `docker.service`, keeps
+images in `~/.local/share/docker`, and reaches it through the `rootless` Docker context, so neither the account nor a
+container has root on the host. Ubuntu's `uidmap` package and `dockerd-rootless-setuptool.sh install`, run as that
+account, set it up. Number 0 in a container is the account; any other number is one of the account's subordinate IDs,
+which cannot write to files the account owns. Containers reach the GPU with `--gpus all`.
 
 ### SSH Daemon Locale (`scripts/sshd-locale-deploy.sh`)
 
@@ -269,12 +299,23 @@ at sandbox files.
 
 macOS only. `config/hex/hex.config.ts` holds the Hex dictation app's custom transformations. Hex refuses a config whose
 real path is outside `~/.config/hex` ("only files inside the config folder can be imported"), so a stow symlink never
-loads and the `hex` package cannot own this file. `scripts/hex-config.sh` compares it with
+loads. `scripts/hex-config.sh` compares it with
 `~/.config/hex/hex.config.ts`, exits 0 when they match or when Hex is not installed, and on drift prints the diff and
 exits 1; `--apply` copies the repo's file into place, and Hex reloads it within a second. `scripts/stow-deploy` runs the
 check without `--apply` on every macOS deploy to `$HOME`, so an edit made in place is reported, never overwritten. Edit
 the repo's copy, then run `--apply`. `tests/hex-config.bats` stubs `uname` and points `HEX_CONFIG_DIR` and `HEX_APP` at
 sandbox paths.
+
+### Hex Settings (`config/hex/settings.json`)
+
+macOS only. `config/hex/settings.json` is the repo's copy of Hex's settings, git-crypt encrypted. Hex rewrites its own
+file, `~/Library/Application Support/hex/settings.json`, on every setting change and when a release adds settings, so
+the file is copied, not stowed: a link would send each write into this checkout. `scripts/hex-settings.sh` exits 0 when
+the two match or when Hex is not installed, and 1 on drift, naming the commands that settle it either way without
+printing a setting; a new Hex release alone causes drift. `--apply` copies the repo's file into place and exits 4 while
+Hex is running, since Hex would overwrite the copy. `scripts/stow-deploy` runs the check without `--apply` on every
+macOS deploy to `$HOME`. `tests/hex-settings.bats` stubs `uname`, `pgrep`, and `sleep` and points `HEX_SETTINGS_DIR` and
+`HEX_APP` at sandbox paths.
 
 ### OpenSEO (`config/openseo/`)
 
@@ -785,7 +826,7 @@ All workflows live in `.github/workflows/`. When adding or modifying actions:
 - `docs/solutions/` (symlink to `~/dev/solutions-docs`) — documented solutions organized by category
   (`deployment-issues/`, `integration-issues/`, `configuration-fixes/`, etc.) with YAML frontmatter (`module`, `tags`,
   `problem_type`, `applies_when`). Relevant when debugging or implementing in documented areas; search with
-  `qmd query "<topic>" --collection solutions`.
+  the qmd MCP server's `query` tool with `collections: ["solutions"]`.
 - Signing architecture: `docs/solutions/deployment-issues/headless-linux-git-signing-and-hook-guards.md`
 - Shell config fixes: `docs/solutions/deployment-issues/post-deployment-shell-config-fixes.md`
 - Cross-platform deployment: `docs/solutions/deployment-issues/cross-platform-stow-dotfiles-deployment.md`

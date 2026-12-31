@@ -3,8 +3,8 @@
 # (qmd-serve, qmd-embed, qmd-update, qmd-cleanup) in the local package, and the
 # qmd-serve enable script.
 #
-# Static assertions for the units and scripts; the macOS wrapper runs against
-# an ssh stub. Live daemon behavior (sequential VRAM cycling,
+# Static assertions for the units and scripts; the wrapper runs against a stub
+# of the fork. Live daemon behavior (sequential VRAM cycling,
 # reboot persistence, CLI routing) lives in the manual smoke checklist below
 # (run on the dev host after shipping). Dev host coverage of shared-package
 # wiring lives in tests/stow-deploy-packages.bats.
@@ -49,6 +49,7 @@ PKG_DIR="$REPO_ROOT/stow/qmd"
 # cross-platform-stow-package-gating-2026-05-17.md.
 LOCAL_PKG_DIR="$REPO_ROOT/stow/local"
 SERVE_UNIT="$LOCAL_PKG_DIR/dot-config/systemd/user/qmd-serve.service"
+MCP_UNIT="$LOCAL_PKG_DIR/dot-config/systemd/user/qmd-mcp.service"
 EMBED_UNIT="$LOCAL_PKG_DIR/dot-config/systemd/user/qmd-embed.service"
 UPDATE_UNIT="$LOCAL_PKG_DIR/dot-config/systemd/user/qmd-update.service"
 CLEANUP_UNIT="$LOCAL_PKG_DIR/dot-config/systemd/user/qmd-cleanup.service"
@@ -404,6 +405,44 @@ setup() {
 }
 
 # ---------------------------------------------------------------------------
+# qmd-mcp.service: the MCP endpoint behind svc:qmd
+# ---------------------------------------------------------------------------
+
+# mcp_start <status json>: run the unit's ExecStart with a tailscale stub that
+# prints that status and a qmd stub that prints what it was given.
+mcp_start() {
+  local bin="$BATS_TEST_TMPDIR/bin" home="$BATS_TEST_TMPDIR/home" line
+  mkdir -p "$bin" "$home/.local/bin"
+  printf '#!/bin/sh\ncat <<"JSON"\n%s\nJSON\n' "$1" >"$bin/tailscale"
+  printf '#!/bin/sh\necho "hosts=$QMD_ALLOWED_HOSTS args=$*"\n' >"$home/.local/bin/qmd"
+  chmod +x "$bin/tailscale" "$home/.local/bin/qmd"
+  line=$(grep '^ExecStart=' "$MCP_UNIT")
+  line=${line#"ExecStart=/bin/sh -c '"}
+  line=${line%"'"}
+  line=${line//'$$'/'$'}
+  PATH="$bin:$PATH" run /bin/sh -c "${line//%h/$home}"
+}
+
+@test "qmd-mcp binds loopback and allows only the service's tailnet name" {
+  mcp_start '{"MagicDNSSuffix":"tail-test.ts.net"}'
+  [ "$status" -eq 0 ]
+  [ "$output" = "hosts=qmd.tail-test.ts.net args=mcp --http --port 8181 --host 127.0.0.1" ]
+}
+
+@test "qmd-mcp does not start without the tailnet's name" {
+  mcp_start '{}'
+  [ "$status" -ne 0 ]
+  [[ $output != *"args="* ]]
+}
+
+@test "qmd-mcp hands model work to qmd-serve and restarts on failure" {
+  grep -q '^Environment=QMD_REMOTE_URL=http://127.0.0.1:7832$' "$MCP_UNIT"
+  grep -q '^After=qmd-serve.service$' "$MCP_UNIT"
+  grep -q '^Restart=on-failure$' "$MCP_UNIT"
+  grep -q '^WantedBy=default.target$' "$MCP_UNIT"
+}
+
+# ---------------------------------------------------------------------------
 # config/shell/qmd.sh
 # ---------------------------------------------------------------------------
 
@@ -459,42 +498,46 @@ setup() {
 }
 
 # ---------------------------------------------------------------------------
-# macOS: the wrapper searches bigdaddy over ssh
+# The wrapper refuses to search: every host uses the MCP endpoint
 # ---------------------------------------------------------------------------
 
-# mac_qmd <args>: run the wrapper as on macOS, with an ssh stub that runs the
-# remote command in a shell whose qmd prints each argument it was given.
-mac_qmd() {
-  local bin="$BATS_TEST_TMPDIR/bin" remote="$BATS_TEST_TMPDIR/remote"
+# run_qmd <os> <args>: run the wrapper as on <os>, with a fork stub that prints
+# what it was given.
+run_qmd() {
+  local os="$1" bin="$BATS_TEST_TMPDIR/bin" home="$BATS_TEST_TMPDIR/home" line
+  shift
   stub_uname "$bin"
-  mkdir -p "$remote"
-  printf '#!/bin/sh\nprintf "[%%s]\\n" "$@"\n' >"$remote/qmd"
-  printf '#!/bin/sh\nfor last; do :; done\necho "ssh $*" >"%s/ssh-call"\nPATH="%s:$PATH" exec sh -c "$last"\n' \
-    "$BATS_TEST_TMPDIR" "$remote" >"$bin/ssh"
-  chmod +x "$bin/ssh" "$remote/qmd"
-  STUB_UNAME=Darwin PATH="$bin:$PATH" "$WRAPPER_SH" "$@"
+  mkdir -p "$home/dev/qmd"
+  printf '#!/bin/sh\necho "fork: $*"\n' >"$home/dev/qmd/qmd"
+  chmod +x "$home/dev/qmd/qmd"
+  sed "s|\$HOME|$home|" "$WRAPPER_SH" >"$BATS_TEST_TMPDIR/qmd"
+  STUB_UNAME=$os PATH="$bin:$PATH" run sh "$BATS_TEST_TMPDIR/qmd" "$@"
 }
 
-@test "on macOS the wrapper runs a search on bigdaddy with every argument intact" {
-  run mac_qmd query "it's \$HOME; a  *" --collection solutions
-  [ "$status" -eq 0 ]
-  [ "$output" = "[query]
-[it's \$HOME; a  *]
-[--collection]
-[solutions]" ]
-  grep -q '^ssh -n -o BatchMode=yes -o ConnectTimeout=10 bigdaddy qmd ' "$BATS_TEST_TMPDIR/ssh-call"
-}
-
-@test "on macOS the wrapper lists collections and refuses commands that write" {
-  run mac_qmd collection list
-  [ "$status" -eq 0 ]
-  mv "$BATS_TEST_TMPDIR/ssh-call" "$BATS_TEST_TMPDIR/first-call"
+@test "on Linux the wrapper refuses every search command and names the MCP server" {
   local cmd
-  for cmd in "" update embed cleanup serve "collection add" "collection remove"; do
-    # shellcheck disable=SC2086
-    run mac_qmd $cmd
+  for cmd in query search vsearch vector-search deep-search get multi-get ls; do
+    run_qmd Linux "$cmd" topic
     [ "$status" -eq 2 ]
-    [[ $output == *"only searches the index on bigdaddy"* ]]
+    [[ $output == *"'$cmd' is not available here"*"qmd MCP server"* ]]
   done
-  [ ! -e "$BATS_TEST_TMPDIR/ssh-call" ]
+}
+
+@test "on Linux the wrapper still runs index upkeep and the servers" {
+  local cmd
+  for cmd in update embed cleanup status "collection list" "serve --port 7832" "mcp --http"; do
+    # shellcheck disable=SC2086
+    run_qmd Linux $cmd
+    [ "$status" -eq 0 ]
+    [ "$output" = "fork: $cmd" ]
+  done
+}
+
+@test "on macOS the wrapper runs nothing and names the MCP server" {
+  local cmd
+  for cmd in query update status; do
+    run_qmd Darwin "$cmd"
+    [ "$status" -eq 2 ]
+    [[ $output == *"no qmd index"*"qmd MCP server"* ]]
+  done
 }
