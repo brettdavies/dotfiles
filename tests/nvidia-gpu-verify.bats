@@ -132,10 +132,10 @@ EOF
   chmod 555 "$stubs/dpkg-query" "$stubs/apt-cache" "$stubs/apt-mark" "$stubs/vulkaninfo" "$stubs/python3" "$stubs/timeout" "$stubs/dkms" \
     "$stubs/systemd-notify"
 
-  mkdir -p "$BATS_FILE_TMPDIR/boot" "$BATS_FILE_TMPDIR/prefs"
+  mkdir -p "$BATS_FILE_TMPDIR/boot" "$BATS_FILE_TMPDIR/apt"
   : >"$BATS_FILE_TMPDIR/boot/vmlinuz-6.8.0-146-generic"
   : >"$BATS_FILE_TMPDIR/boot/vmlinuz-6.8.0-151-generic"
-  cp "$BATS_TEST_DIRNAME/../config/apt/preferences.d/$GUARD_NAME" "$BATS_FILE_TMPDIR/prefs/"
+  cp -R "$BATS_TEST_DIRNAME/../config/apt/." "$BATS_FILE_TMPDIR/apt/"
 }
 
 setup() {
@@ -146,7 +146,7 @@ setup() {
   export NVIDIA_GPU_VERIFY_PROC_VERSION="$FIXTURE/version"
   export NVIDIA_GPU_VERIFY_BOOT_DIR="$BATS_FILE_TMPDIR/boot"
   export NVIDIA_GPU_VERIFY_DKMS="$BATS_FILE_TMPDIR/stubs/dkms"
-  export NVIDIA_DEPLOY_PREFERENCES_DIR="$BATS_FILE_TMPDIR/prefs"
+  export NVIDIA_DEPLOY_APT_DIR="$BATS_FILE_TMPDIR/apt"
   export STUB_UNAME=Linux
   unset NOTIFY_SOCKET
   PATH="$BATS_FILE_TMPDIR/stubs:$PATH"
@@ -237,7 +237,7 @@ assert_userspace_mismatch() {
   [[ "$output" == *"PASS  2 other -580-server package(s) at 580.178.04"* ]]
   [[ "$output" == *"PASS  no package the apt guard refuses is installed"* ]]
   [[ "$output" == *"PASS  DKMS has built nvidia 580.178.04 for every kernel: ${KERNELS[*]}"* ]]
-  [[ "$output" == *"PASS  the apt guard in $NVIDIA_DEPLOY_PREFERENCES_DIR matches the repo's copy"* ]]
+  [[ "$output" == *"PASS  the NVIDIA apt files in $NVIDIA_DEPLOY_APT_DIR match the repo's copies"* ]]
   [[ "$output" == *"PASS  apt guard in effect"* ]]
   [[ "$output" == *"nvidia-gpu-verify: all checks passed"* ]]
   [[ "$output" != *FAIL* ]]
@@ -408,15 +408,15 @@ assert_userspace_mismatch() {
 
 @test "a guard missing from, or different in, the preferences directory fails naming the deploy" {
   healthy 580.178.04 580.178.04-0ubuntu0.24.04.1
-  export NVIDIA_DEPLOY_PREFERENCES_DIR="$BATS_TEST_TMPDIR/prefs"
-  mkdir -p "$NVIDIA_DEPLOY_PREFERENCES_DIR"
+  export NVIDIA_DEPLOY_APT_DIR="$BATS_TEST_TMPDIR/apt"
+  mkdir -p "$NVIDIA_DEPLOY_APT_DIR/preferences.d"
   run "$CHECK"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"FAIL  $NVIDIA_DEPLOY_PREFERENCES_DIR/$GUARD_NAME is not deployed"$'\n'"      $DEPLOY_NEXT"* ]]
-  printf 'Package: *\nPin: version *\nPin-Priority: 500\n' >"$NVIDIA_DEPLOY_PREFERENCES_DIR/$GUARD_NAME"
+  [[ "$output" == *"FAIL  $NVIDIA_DEPLOY_APT_DIR/preferences.d/$GUARD_NAME is not deployed"$'\n'"      $DEPLOY_NEXT"* ]]
+  printf 'Package: *\nPin: version *\nPin-Priority: 500\n' >"$NVIDIA_DEPLOY_APT_DIR/preferences.d/$GUARD_NAME"
   run "$CHECK"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"FAIL  $NVIDIA_DEPLOY_PREFERENCES_DIR/$GUARD_NAME differs from config/apt/preferences.d/$GUARD_NAME"$'\n'"      $DEPLOY_NEXT"* ]]
+  [[ "$output" == *"FAIL  $NVIDIA_DEPLOY_APT_DIR/preferences.d/$GUARD_NAME differs from config/apt/preferences.d/$GUARD_NAME"$'\n'"      $DEPLOY_NEXT"* ]]
 }
 
 @test "a kernel without an installed DKMS build fails naming it; no nvidia-dkms package skips" {
