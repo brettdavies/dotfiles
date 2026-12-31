@@ -16,8 +16,8 @@
 
 [mgr]
 # Panel ratios: [parent-dir, current-dir, preview]
-# Default is [1, 4, 3]. Bumped preview for wider markdown rendering.
-ratio = [1, 2, 5]
+# Default is [1, 4, 3]. 0 hides the parent column; the wide preview is for rendered markdown.
+ratio = [0, 2, 5]
 # Show hidden files (dotfiles) by default. Toggle with `.` key.
 show_hidden = true
 
