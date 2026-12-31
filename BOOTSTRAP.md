@@ -438,11 +438,13 @@ through the Rex login server. On the Linux server, `scripts/stow-deploy --headle
 agent-slot's install links and enables the reconcile timer that matches slot tabs to the live slots
 ([Agent slots](#agent-slots)).
 
-A restart of the Rex server ends every program in its tabs. Rex itself then brings back each session, tab, and pane,
-without its scrollback. A Claude Code that ran directly in a pane reopens in its conversation with the flags it was
-started with, idle, so a turn the restart cut off needs a new message; every other pane comes back as a shell in its
-folder. Claude Code reports how to reopen it through the hook `rex skill setup` installs. To see what a pane would
-reopen, run `rex block call -b "$REX_BLOCK" program_resume_records` in it: `trusted` must be `true`.
+A restart of the Rex server ends every program in its tabs; agents in tmux keep running. Rex itself then brings back
+each session, tab, and pane, without its scrollback. A Claude Code that ran directly in a pane reopens in its
+conversation, idle, so a turn the restart cut off needs a new message. It keeps the flags Rex's `claude` rule lists,
+which `rex config check --json` prints, and one started with a flag the rule does not know stays closed. Every other
+pane comes back as a shell in its folder, and the start-up step then gives slots and running primes their tabs again.
+Claude Code reports how to reopen it through the hook `rex skill setup` installs. To see what a pane would reopen, run
+`rex block call -b "$REX_BLOCK" program_resume_records` in it: `trusted` must be `true`.
 
 ```bash
 systemctl --user restart rex-server.service
