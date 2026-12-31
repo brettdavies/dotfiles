@@ -9,8 +9,8 @@ Environment=PATH=/home/brett/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/loca
 # Model work goes to qmd-serve, so this process loads no model and holds no VRAM.
 Environment=QMD_REMOTE_URL=http://127.0.0.1:7832
 # Tailscale Serve forwards the tailnet Host unchanged, and qmd answers 403 to a Host it does not know. The tailnet's name
-# is read at start, so a start before tailscaled is up fails and Restart= retries it.
-ExecStart=/bin/sh -c 'suffix=$$(tailscale status --json | jq -er .MagicDNSSuffix) || exit 1; QMD_ALLOWED_HOSTS="qmd.$$suffix" exec "%h/.local/bin/qmd" mcp --http --port 8181 --host 127.0.0.1'
+# is read at start, and tailscaled reports it as "" until it connects, so an earlier start fails and Restart= retries it.
+ExecStart=/bin/sh -c 'suffix=$$(tailscale status --json | jq -er ".MagicDNSSuffix | select(length > 0)") || exit 1; QMD_ALLOWED_HOSTS="qmd.$$suffix" exec "%h/.local/bin/qmd" mcp --http --port 8181 --host 127.0.0.1'
 Restart=on-failure
 RestartSec=5
 
