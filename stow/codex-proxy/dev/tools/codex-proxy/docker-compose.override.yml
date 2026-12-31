@@ -14,6 +14,8 @@
 # The image starts as root, gives ./data and ./config to number 1000, and drops
 # to it. On a host where the account has another number, .env sets
 # PROXY_USER=<uid>:<gid>, and the direct entrypoint skips that ownership change.
+# Under rootless Docker, number 0 in a container is the account itself, so .env
+# sets PROXY_USER=0:0.
 services:
   codex-proxy:
     user: "${PROXY_USER:-1000:1000}"

@@ -198,6 +198,12 @@ passwordless commands. A `sudo ~/dotfiles/…` line printed here or by a script 
 checkout's full path in place of `~`. The server has no OpenSSH: Tailscale SSH and the keyboard are the ways in, and
 `sshd-locale-deploy.sh` has nothing to edit there.
 
+Docker on the server is rootless: the everyday account runs its own daemon as the user unit `docker.service`, keeps
+images in `~/.local/share/docker`, and reaches it through the `rootless` Docker context, so neither the account nor a
+container has root on the host. Ubuntu's `uidmap` package and `dockerd-rootless-setuptool.sh install`, run as that
+account, set it up. Number 0 in a container is the account; any other number is one of the account's subordinate IDs,
+which cannot write to files the account owns. Containers reach the GPU with `--gpus all`.
+
 ### SSH Daemon Locale (`scripts/sshd-locale-deploy.sh`)
 
 There is no config file to copy for this one. `AcceptEnv` accumulates across `/etc/ssh/sshd_config` and every

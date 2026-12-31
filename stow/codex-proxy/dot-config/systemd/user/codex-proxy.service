@@ -1,7 +1,7 @@
 [Unit]
 Description=Codex Proxy (corp ChatGPT credits -> openai-compat)
 Documentation=https://github.com/icebear0828/codex-proxy
-After=default.target
+After=default.target docker.service
 
 [Service]
 Type=oneshot
