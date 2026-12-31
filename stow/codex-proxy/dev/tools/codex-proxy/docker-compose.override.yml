@@ -10,8 +10,16 @@
 # :8080 is the OpenAI-compat API, reached off-host only through the
 # svc:codex-proxy Tailscale Serve VIP (see scripts/tailscale-serve-setup.sh).
 # :1455 is a secondary listener with no off-host consumer.
+#
+# The image starts as root, gives ./data and ./config to number 1000, and drops
+# to it. On a host where the account has another number, .env sets
+# PROXY_USER=<uid>:<gid>, and the direct entrypoint skips that ownership change.
+# Under rootless Docker, number 0 in a container is the account itself, so .env
+# sets PROXY_USER=0:0.
 services:
   codex-proxy:
+    user: "${PROXY_USER:-1000:1000}"
+    entrypoint: ["node", "dist/index.js"]
     ports: !override
       - "127.0.0.1:${PORT:-8080}:8080"
       - "127.0.0.1:1455:1455"

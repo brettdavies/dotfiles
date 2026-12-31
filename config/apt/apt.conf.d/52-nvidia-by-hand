@@ -1,0 +1,7 @@
+// The nightly security updater leaves the NVIDIA driver alone: replacing it under a running kernel module breaks GPU
+// programs until a restart. Update it by hand: sudo apt update && sudo apt full-upgrade, then restart.
+Unattended-Upgrade::Package-Blacklist {
+	"nvidia-";
+	"libnvidia-";
+	"linux-(modules|objects|signatures)-nvidia-";
+};
