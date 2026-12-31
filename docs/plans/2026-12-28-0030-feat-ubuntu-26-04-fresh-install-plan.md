@@ -141,7 +141,7 @@ The server has two accounts:
 
 - `mineru` fails its smoke line on both systems: `python-dateutil` 4.0 stopped installing `six`, which MinerU imports
   without declaring.
-- `nvidia-lts-watch` has nothing left to wait for, because the 620 driver is out. U5 removes it.
+- `nvidia-lts-watch` is gone (U5): the 620 driver it waited for is out.
 - These units of 24.04 are absent: `cron` (KTD16), `ssh.socket` (KTD14), `systemd-timesyncd`, which `chrony` replaces,
   and `cloud-init`, `grub-common`, `multipathd.socket`, and `pollinate`. The user unit `session-migration.service` is
   absent too.
@@ -487,5 +487,8 @@ Only with Brett's go, after a week without a fallback. This ends the way back.
   it passes, with 1174 MiB on the GPU. `nvidia-gpu-verify` passes on kernel 7.0.0-56 with driver 620.70.10.
 - 2026-12-30: V6: Chromium starts with its sandbox on. `playwright-browsers-deploy.sh --check` reports two folders
   outside the pin, `chromium-1255` and `chromium_headless_shell-1255`. `brew doctor` has no baseline to compare with.
-  V7: the full suite passes in a clean clone. In the live checkout one test fails, on an uncommitted setting there.
+  V7: the full suite passes in a clean clone. In the live checkout one test failed, on an uncommitted setting
+  there; #625 removes that test.
 - 2026-12-30: U5 opened as #624. `ce-code-review` of it started, on Opus.
+- 2026-12-30: that review ended: no P0 or P1, one P2 and one P3, both in the GPU runbook and both applied. #624 is
+  merged. What is left is the cleanup (C1 to C4), on Brett's go.
