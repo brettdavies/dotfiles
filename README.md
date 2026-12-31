@@ -100,7 +100,7 @@ Each directory under `stow/` is a package. Files prefixed with `dot-` become dot
 
 | Package             | What it manages                                                                                                                  |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `agent-slot-config` | `.config/agent-slot/`: agent-slot's trusted owners, prime display names, and skill sets                                          |
+| `agent-slot-config` | `.config/agent-slot/`: agent-slot's settings, trusted owners, prime display names, and skill sets                                |
 | `bash`              | `.bashrc`, `.bash_profile`, `.bash_aliases`                                                                                      |
 | `brew`              | `Brewfile`, `Brewfile.optional`                                                                                                  |
 | `bun`               | `.bunfig.toml`                                                                                                                   |
@@ -235,7 +235,7 @@ This repo keeps the operator's own settings and the lines that hook agent-slot i
 
 | Path                                                       | What it holds                                                                                           |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `stow/agent-slot-config/` → `~/.config/agent-slot/`        | `trusted-owners`, `primes.tsv` (each repo's display name), and the `seo` skill set for `--skills`       |
+| `stow/agent-slot-config/` → `~/.config/agent-slot/`        | `config`, `trusted-owners`, `primes.tsv` (display names), and the `seo` skill set for `--skills`        |
 | `stow/claude/dot-claude/settings.json`                     | The five slot hooks' entries, `skipDangerousModePermissionPrompt: true`, and the agent-slot allow rules |
 | `stow/claude/dot-claude/agent-slot-hook.sh`                | Runs each slot hook where `~/.local/bin/agent-slot` exists, and exits 0 elsewhere                       |
 | `stow/claude/dot-claude/statusline.sh`, `session-title.sh` | Name a prime's task and a generic session with agent-slot's libraries, from `AGENT_SLOT_HOME`           |
