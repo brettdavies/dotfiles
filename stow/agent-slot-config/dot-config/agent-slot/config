@@ -1,0 +1,4 @@
+# agent-slot's settings, in git-config format. A key that is not set takes its default.
+[rex]
+	# Every repo's prime tab lives in the one Rex session `Primes`; `repo`, the default, puts each in its repo's session.
+	primeTabs = primes
