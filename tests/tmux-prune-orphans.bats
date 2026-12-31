@@ -162,3 +162,8 @@ exec sleep 60'
 
   [ ! -s "$CALLS" ]
 }
+
+@test "tmux-prune-orphans.service looks for the running user's own tmux socket" {
+  run cat "$BATS_TEST_DIRNAME/../stow/tmux/dot-config/systemd/user/tmux-prune-orphans.service"
+  [[ "$output" == *$'\nConditionPathExists=/tmp/tmux-%U/default\n'* ]]
+}
