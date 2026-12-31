@@ -1,6 +1,6 @@
 # Headless GPU Server — NVIDIA Driver Runbook
 
-Step-by-step procedure for installing, upgrading, or recovering the NVIDIA driver on a headless Ubuntu 24.04 ML/AI
+Step-by-step procedure for installing, upgrading, or recovering the NVIDIA driver on a headless Ubuntu 26.04 ML/AI
 server. Written for the user's RTX 3090 Ti (GA102, Ampere) box; the procedure generalizes to any consumer GPU on a
 recent driver branch.
 
@@ -10,20 +10,24 @@ For the *why* behind these choices, see
 
 ## Current canonical state
 
-- **Driver package:** `nvidia-headless-580-server-open` (Server LTS, open kernel module, **DKMS-backed**).
-- **CUDA toolkit:** 12.8.x (driver 580 is backward-compatible).
+- **Driver package:** `nvidia-headless-620-server-open` (Server LTS, open kernel module, **DKMS-backed**).
+- **CUDA toolkit:** 13.5.x, from NVIDIA's `ubuntu2604` repository.
+- **Driver updates:** by hand only. `config/apt/apt.conf.d/52-nvidia-by-hand` keeps unattended-upgrades off every NVIDIA
+  package, because replacing the userspace under a loaded module breaks GPU programs until a restart. Upgrade with
+  `sudo apt update && sudo apt full-upgrade`, then restart.
 - **Kernel updates:** unattended-upgrades stays enabled, and DKMS builds the nvidia module on every kernel install. A
   failed build fails the kernel package's postinst: dpkg leaves the package half-configured and rolls nothing back. A
   kernel whose headers are not installed is skipped with exit 0 and gets no build. Procedure B's check catches both.
 - **Manual-marked packages** (so autoremove cannot strip them): `dkms`, `linux-headers-generic`, and any add-on that
-  only another branch's package depends on (on the Linux server, `nvidia-utils-580-server`).
+  only another branch's package depends on.
 - **Add-on userspace:** `nvidia-utils`, `libnvidia-compute`, `libnvidia-gl`, `libnvidia-encode`, and `libnvidia-decode`,
-  each as `-580-server` at the loaded driver's exact version. The driver install brings the first three; Procedure D
+  each as `-620-server` at the loaded driver's exact version. The driver install brings the first three; Procedure D
   adds the encode and decode libraries.
 - **apt guard:** `config/apt/preferences.d/00-nvidia-server-branch.pref`, deployed to `/etc/apt/preferences.d/` by
   `sudo ~/dotfiles/scripts/nvidia-deploy.sh`, refuses every package built from the non-server driver source, so a plain
-  name such as `libnvidia-encode-580` or NVIDIA's `cuda-drivers` cannot swap out the `-server` userspace.
-  `~/dotfiles/scripts/nvidia-deploy.sh --check` reports drift without root.
+  name such as `libnvidia-encode-620` or NVIDIA's `cuda-drivers` cannot swap out the `-server` userspace. The same
+  command deploys `52-nvidia-by-hand`, and `~/dotfiles/scripts/nvidia-deploy.sh --check` reports drift in both without
+  root.
 - **The check:** `nvidia-gpu-verify` is the arbiter of a healthy box.
 
 ### The check
@@ -35,14 +39,9 @@ For the *why* behind these choices, see
 # 1. Link the command and the units.
 cd ~/dotfiles && scripts/stow-deploy --headless --only local
 
-# 2. Deploy the apt guard, run the check, and run the `next:` lines it prints. On the Linux server those are the
-#    three below. nvidia-utils-580-server is marked auto-installed and only the empty transitional package of the
-#    retired 570 branch depends on it, so it is marked manual before that package goes; otherwise the next autoremove
-#    takes nvidia-smi. The firmware is from an older 580 release.
+# 2. Deploy the apt files, run the check, and run the `next:` lines it prints.
 sudo ~/dotfiles/scripts/nvidia-deploy.sh
 nvidia-gpu-verify
-sudo apt-mark manual nvidia-utils-580-server
-sudo apt-get remove nvidia-utils-570-server nvidia-firmware-580-server-580.126.20
 
 # 3. Enable the timers (the Linux server only), then expect "nvidia-gpu-verify: all checks passed".
 bash ~/dotfiles/scripts/host-jobs-enable.sh
@@ -62,24 +61,24 @@ It reads the branch and version from the loaded kernel module, then checks:
 - that DKMS has built the installed `nvidia-dkms` package's module for every kernel in `/boot`, and that dpkg has
   configured the package;
 - NVENC and NVDEC, through two session-free driver calls, and the Vulkan device;
-- that `/etc/apt/preferences.d` holds the repo's guard byte for byte, and that apt honours it.
+- that `/etc/apt` holds the repo's guard and unattended-upgrades rule byte for byte, and that apt honours the guard.
 
-It changes nothing and opens no encode or decode session, so it is safe while encodes run. A healthy run on 580
+It changes nothing and opens no encode or decode session, so it is safe while encodes run. A healthy run on 620
 (abridged):
 
 ```text
-PASS  kernel module 580.178.04 loaded (branch 580)
-PASS  nvidia-utils-580-server 580.178.04-0ubuntu0.24.04.1
+PASS  kernel module 620.70.10 loaded (branch 620)
+PASS  nvidia-utils-620-server 620.70.10-0ubuntu0.26.04.1
 ...
-PASS  apt autoremove keeps every -580-server add-on, with or without other branches' packages
-PASS  9 other -580-server package(s) at 580.178.04
+PASS  apt autoremove keeps every -620-server add-on, with or without other branches' packages
+PASS  9 other -620-server package(s) at 620.70.10
 PASS  no package the apt guard refuses is installed
-PASS  DKMS has built nvidia 580.178.04 for every kernel: 6.8.0-146-generic 6.8.0-151-generic
-PASS  NVENC answers: API 13.0; ffmpeg built against nv-codec-headers 13.0 or older can encode
+PASS  DKMS has built nvidia 620.70.10 for every kernel: 7.0.0-30-generic 7.0.0-56-generic
+PASS  NVENC answers: API 13.1; ffmpeg built against nv-codec-headers 13.1 or older can encode
 PASS  NVDEC answers: h264=yes/4096 hevc=yes/8192 av1=yes/8192 (supported/max width)
-PASS  Vulkan lists the NVIDIA device at 580.178.04
-PASS  the apt guard in /etc/apt/preferences.d matches the repo's copy
-PASS  apt guard in effect: no candidate for libnvidia-encode-580 or libnvidia-encode
+PASS  Vulkan lists the NVIDIA device at 620.70.10
+PASS  the NVIDIA apt files in /etc/apt match the repo's copies
+PASS  apt guard in effect: no candidate for libnvidia-encode-620 or libnvidia-encode
 
 nvidia-gpu-verify: all checks passed
 ```
@@ -88,8 +87,8 @@ Each FAIL is followed by a `next:` line holding one command that is safe to past
 install, pinned to the loaded driver's Debian version so it cannot resolve to the non-server build:
 
 ```text
-FAIL  libnvidia-encode-580-server is not installed
-      next: sudo NEEDRESTART_MODE=l apt-get install "libnvidia-encode-580-server=580.178.04-0ubuntu0.24.04.1"
+FAIL  libnvidia-encode-620-server is not installed
+      next: sudo NEEDRESTART_MODE=l apt-get install "libnvidia-encode-620-server=620.70.10-0ubuntu0.26.04.1"
 ```
 
 A `next:` line that starts with `sudo` is the operator's to run; an agent without root hands it over. Exit 0 means no
@@ -99,15 +98,15 @@ running kernel, or another branch's package replaced this one (see Procedure D),
 module. A DKMS build that failed for any kernel stops the `nvidia-dkms` package's postinst. The check then fails first
 on that package, so the status text says not to reboot, and the DKMS step fails on each kernel without a build: reboot
 only once those pass. When the guard step fails while `~/dotfiles/scripts/nvidia-deploy.sh --check` reports the guard
-deployed, a preferences file that sorts before it overrides it, and `apt-cache policy libnvidia-encode-580` shows the
+deployed, a preferences file that sorts before it overrides it, and `apt-cache policy libnvidia-encode-620` shows the
 winning pin.
 
-A package of another branch, such as the empty transitional `nvidia-utils-570-server` an old branch leaves behind, or a
-firmware package for an older driver version, fails with its `sudo apt-get remove` line. When such a package is all that
-depends on an add-on apt marked auto-installed, the add-on fails too, with `sudo apt-mark manual` as its `next:` line,
-and every remove line runs that mark first, so the next autoremove keeps the add-on. Each point release of the branch
-installs its own `nvidia-firmware-580-server-<version>` and leaves the previous one installed, so after every point
-release the check fails on the old firmware until its remove line runs.
+A package of another branch, such as the empty transitional `nvidia-utils-<old>-server` an old branch leaves behind, or
+a firmware package for an older driver version, fails with its `sudo apt-get remove` line. When such a package is all
+that depends on an add-on apt marked auto-installed, the add-on fails too, with `sudo apt-mark manual` as its `next:`
+line, and every remove line runs that mark first, so the next autoremove keeps the add-on. Each point release of the
+branch installs its own `nvidia-firmware-<branch>-server-<version>` and leaves the previous one installed, so after
+every point release the check fails on the old firmware until its remove line runs.
 
 On the Linux server the `nvidia-gpu-verify` user timer runs the check daily. A run with a FAIL fails the unit and sets
 its status text to the number of FAILs, the first FAIL, and that FAIL's `next:` command; `nvidia-gpu-verify` lists them
@@ -158,8 +157,8 @@ sudo apt install -y dkms linux-headers-generic "linux-headers-$(uname -r)"
 # `nvidia-headless-no-dkms-NNN-server-open` package from the prior branch — they coexist.
 # Explicit cleanup happens in A.5.
 sudo NEEDRESTART_MODE=a apt install -y \
-    nvidia-headless-580-server-open \
-    libnvidia-gl-580-server \
+    nvidia-headless-620-server-open \
+    libnvidia-gl-620-server \
     vulkan-tools
 ```
 
@@ -170,7 +169,7 @@ handy when debugging.
 
 DKMS builds the nvidia module for **every installed kernel**, not just the running one. On a typical box with current +
 prior + (possibly) a newly-pulled latest kernel, expect 3-9 minutes of CPU and three "Building initial module
-nvidia/X.Y.Z for 6.8.0-N-generic" blocks.
+nvidia/X.Y.Z for N.N.N-N-generic" blocks.
 
 ### A.3 Verify
 
@@ -212,8 +211,9 @@ sudo apt-mark manual dkms linux-headers-generic
 ```
 
 With the apt guard (`config/apt/preferences.d/00-nvidia-server-branch.pref`, deployed by
-`sudo ~/dotfiles/scripts/nvidia-deploy.sh`) as the one apt pin, that is the entire "lockdown": no unattended-upgrades
-blacklist and no hold. The two daily timers in the `local` package (see "The check") report drift; they change nothing.
+`sudo ~/dotfiles/scripts/nvidia-deploy.sh`) as the one apt pin and `52-nvidia-by-hand` as the one unattended-upgrades
+rule, that is the entire "lockdown": no hold. The daily timer in the `local` package (see "The check") reports drift; it
+changes nothing.
 
 ### A.5 Cleanup orphaned packages from the prior driver branch
 
@@ -222,7 +222,7 @@ The A.2 swap leaves the old `nvidia-headless-no-dkms-NNN-server-open` package an
 Remove them explicitly, then a final autoremove for stale kernels that may now be eligible:
 
 ```bash
-# Replace NNN with the prior branch number (e.g., 570 if you migrated from 570 → 580).
+# Replace NNN with the prior branch number (e.g., 580 if you migrated from 580 → 620).
 sudo apt remove --purge -y nvidia-headless-no-dkms-NNN-server-open nvidia-kernel-source-NNN-server-open
 sudo apt autoremove --purge -y
 ```
@@ -250,7 +250,7 @@ appears, the auto-selected backend is not CUDA and is probably broken or has fal
 **Known cases on this box:**
 
 - `node-llama-cpp` (used by qmd and similar inference servers) prefers Vulkan when both Vulkan and CUDA prebuilt
-  binaries are present. Vulkan ICDs ship per driver branch, so a 570 -> 580 swap (or any branch change) leaves the
+  binaries are present. Vulkan ICDs ship per driver branch, so a 580 -> 620 swap (or any branch change) leaves the
   Vulkan binary linked against the wrong ICD. The fix is to pin the backend via env var in the systemd unit:
 
   ```ini
@@ -318,7 +318,7 @@ sudo dkms autoinstall
 
 # 2b. Common cause: gcc / toolchain ABI mismatch.
 sudo apt install -y gcc make
-sudo dkms install -m nvidia-580-server-open -v "$(dkms status | awk -F'[,/]' '/nvidia/{print $2; exit}')" -k "$(uname -r)"
+sudo dkms install -m nvidia -v "$(dkms status | awk -F'[,/]' '/nvidia/{print $2; exit}')" -k "$(uname -r)"
 
 # 3. Last-resort: reboot into the prior kernel (still in grub) where DKMS already has a built module.
 #    From a GRUB menu select "Advanced options for Ubuntu" → the N-1 kernel. After boot:
@@ -326,8 +326,8 @@ sudo modprobe nvidia
 nvidia-smi
 # Then resolve the toolchain issue on the booted prior kernel without time pressure.
 
-# 4. Rollback to the prior driver branch if 580 itself is the problem.
-sudo NEEDRESTART_MODE=a apt install -y nvidia-headless-570-server-open
+# 4. Rollback to the prior driver branch if 620 itself is the problem.
+sudo NEEDRESTART_MODE=a apt install -y nvidia-headless-580-server-open
 sudo dkms autoinstall
 sudo modprobe nvidia
 ```
@@ -344,15 +344,15 @@ encode and decode libraries are part of the canonical set; until Procedure D ins
 them missing, and its `next:` lines are the install commands this procedure builds by hand.
 
 The driver is the `-server` branch, so take the `-server` package at the loaded driver's exact version. The plain name
-(`libnvidia-encode-580`) is the non-server branch, and the NVIDIA CUDA apt repository on this box
+(`libnvidia-encode-620`) is the non-server branch, and the NVIDIA CUDA apt repository on this box
 (`/etc/apt/preferences.d/cuda-repository-pin-600` sets priority 600 for it) makes that build the default candidate. A
-simulated install of the plain name removes `nvidia-headless-580-server-open` and `libnvidia-compute-580-server`; the
+simulated install of the plain name removes `nvidia-headless-620-server-open` and `libnvidia-compute-620-server`; the
 apt guard refuses it.
 
 Every name below carries the loaded branch, and the simulation is what catches the trap the guard cannot: an add-on of
-another branch (`nvidia-fabricmanager-615`, `libnvidia-encode-615-server`) is a `-server`-side package, so the guard
+another branch (`nvidia-fabricmanager-580`, `libnvidia-encode-580-server`) is a `-server`-side package, so the guard
 lets it through, yet it installs that branch's `nvidia-kernel-common` and removes the loaded branch (a simulated
-`nvidia-fabricmanager-615` removes 11 packages).
+`nvidia-fabricmanager-580` removes 12 packages).
 
 ```bash
 # 1. Loaded branch and the Debian version of its packages.
@@ -377,16 +377,15 @@ nvidia-gpu-verify
 Naming both libraries marks both as manually installed, so a later autoremove cannot take the decode library. Running
 processes do not map the new libraries, so nothing restarts. Remove the same way, and simulate the autoremove that
 follows: `apt-get -s remove --autoremove <packages>` must list under `Remv` only the named packages and any unrelated
-packages that were already autoremovable (on the Linux server, `slirp4netns` and `libslirp0`). An add-on listed there is
-held only by a package being removed: mark it manual (`sudo apt-mark manual <add-on>`) and simulate again. For the why,
-see
+packages that were already autoremovable. An add-on listed there is held only by a package being removed: mark it manual
+(`sudo apt-mark manual <add-on>`) and simulate again. For the why, see
 [`docs/solutions/configuration-fixes/nvidia-addon-userspace-packages-match-driver-branch-and-version.md`](../solutions/configuration-fixes/nvidia-addon-userspace-packages-match-driver-branch-and-version.md).
 
 ### NVENC API version and ffmpeg builds
 
 The driver supports one NVENC API version, and an ffmpeg build encodes only when the nv-codec-headers it was built
-against ask for that version or older. The check's NVENC line prints the driver's version. Branch 580 supports 13.0
-[measured]; 615 and 620 are at or above the 610.0 floor of 13.1.
+against ask for that version or older. The check's NVENC line prints the driver's version. Branch 580 supports 13.0 and
+branch 620 supports 13.1 [both measured]; 615 is above the 610.0 floor of 13.1.
 
 | NVENC API | Minimum driver | nv-codec-headers                | Builds                                                                    |
 | --------- | -------------- | ------------------------------- | ------------------------------------------------------------------------- |
@@ -404,15 +403,15 @@ API version. Required: 13.1 Found: 13.0". BtbN picks the headers by ffmpeg versi
 ## Procedure E: change driver branch
 
 Run with the branch number as `B`, after the GPU consumers can take a reboot. Prefer an NVIDIA Long Term Support or
-Production branch whose candidate comes from noble-updates or noble-security: Ubuntu transitions a New Feature Branch to
-the next supported branch on its own.
+Production branch whose candidate comes from the release's `-updates` or `-security` pocket: Ubuntu transitions a New
+Feature Branch to the next supported branch on its own.
 
 Name every add-on with the new branch. Naming only the headless metapackage removes `libnvidia-gl-<old>-server` and
 `nvidia-utils-<old>-server` with nothing replacing them, which leaves Vulkan on `llvmpipe` and removes `nvidia-smi`.
 
 ```bash
-# 1. The candidate must come from noble-updates or noble-security; nvidia-lts-watch fails the day 620's does.
-B=620
+# 1. The candidate must come from the release's -updates or -security pocket.
+B=NNN
 apt-cache policy "nvidia-headless-$B-server-open"
 
 # 2. Simulate the whole set. Expect only the old branch's -server packages under Remv, and no package
@@ -439,13 +438,6 @@ version; that is the pending reboot, and its DKMS step shows the new module buil
 procedure with the old branch as `B` and a reboot. The daily check's unit fails on the pending reboot too, until the
 reboot.
 
-`nvidia-lts-watch` is the daily systemd user timer that waits for 620 on the Linux server. Once `apt-cache policy` lists
-`nvidia-headless-620-server-open` from a `-updates` or `-security` pocket, the unit fails, and the failed-units notice
-at session start shows its status text, which names this runbook's driver move as ready; `nvidia-lts-watch --help` names
-this procedure. Once the host runs 620, retire it: `systemctl --user disable --now nvidia-lts-watch.timer`, then a PR
-that removes its two units, its script, its suite, and its lines in `scripts/host-jobs-enable.sh` and
-`tests/host-scheduled-jobs.bats`.
-
 The guard serves hosts on the `-server` driver only. Moving a host to the non-server family starts with
 `sudo rm /etc/apt/preferences.d/00-nvidia-server-branch.pref`, since the guard refuses every package of that family.
 
@@ -458,7 +450,7 @@ The guard serves hosts on the `-server` driver only. Moving a host to the non-se
 - `NEEDRESTART_MODE=a` matters in scripted contexts; in an interactive shell it is fine to answer the prompt manually.
 - DKMS builds for **every** installed kernel on `dkms autoinstall`. `apt autoremove --purge` does NOT always drop stale
   kernels (it only removes leaves that became unreferenced naturally); kernels installed explicitly may need
-  `apt remove --purge linux-image-6.8.0-N-generic linux-modules-6.8.0-N-generic` to clear.
+  `apt remove --purge linux-image-<version>-generic linux-modules-<version>-generic` to clear.
 - Installing `linux-headers-generic` (or upgrading it) can transitively pull in a newer `linux-image-*` package as a
   dependency. This is expected and fine — DKMS will build for the new kernel as part of its install — but be ready for a
   "Pending kernel upgrade!" notice from needrestart afterward.
@@ -472,8 +464,7 @@ The guard serves hosts on the `-server` driver only. Moving a host to the non-se
 ## What this runbook deliberately does not do
 
 - Alert outside a session. The daily `nvidia-gpu-verify` run reports through the failed-units notice when a session
-  starts, and nothing mails or pages. A kernel that DKMS cannot build for still fails `apt` loudly at install. The other
-  timer here, `nvidia-lts-watch`, watches for the 620 release, not the host's health.
+  starts, and nothing mails or pages. A kernel that DKMS cannot build for still fails `apt` loudly at install.
 - Pin the kernel or block kernel upgrades. The point of DKMS is to make kernel upgrades safe; pinning would defeat the
   design.
 - Touch the CUDA toolkit. Driver and toolkit upgrade on independent schedules.

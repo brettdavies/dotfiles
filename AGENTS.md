@@ -157,30 +157,46 @@ error exits 2. `--dest DIR` writes the mask and the rule under `DIR` with no roo
 `--check --dest DIR` reads them there, and the platform check covers both. `tests/tmp-on-disk-deploy.bats` drives the
 script through `--dest DIR`, with stub `findmnt`, `systemctl`, and `uname`.
 
-### NVIDIA apt guard (`config/apt/preferences.d/`)
+### NVIDIA apt files (`config/apt/`)
 
 Linux GPU hosts on Ubuntu's `-server` NVIDIA driver only. `config/apt/preferences.d/00-nvidia-server-branch.pref` pins
 every package built from the non-server driver source (`src:nvidia-graphics-drivers` and `-NNN`), plus the `nvidia-open`
 and `cuda-drivers` metapackages, to -1 from every origin, so a plain name such as `libnvidia-encode-580` or NVIDIA's
 unversioned `cuda-drivers` cannot remove the `-server` userspace. apt takes the first matching pin in file order, and
 the `00-` prefix keeps the guard ahead of the `nvidia-driver-pin` file NVIDIA's pinning package installs. The guard does
-not refuse another branch's `-server` add-ons (`nvidia-fabricmanager-615`), which remove the loaded branch; the
+not refuse another branch's `-server` add-ons (`nvidia-fabricmanager-580`), which remove the loaded branch; the
 runbook's simulation step catches those. A host moving to the non-server driver removes the guard first.
 
-`scripts/nvidia-deploy.sh` copies every file in the directory to `/etc/apt/preferences.d/` as root; `--check` compares
-without root, and `--dest DIR` is the test seam. Whether apt honours the copy is a resolution question:
-`nvidia-gpu-verify` (`stow/local/dot-local/bin/`) asks `apt-cache policy`, and runs `--check` for the copy itself. It
-also checks the installed packages against the loaded module: the five add-ons and every other package of a `-server`
-driver source at its branch and version, and no installed package matching the guard's `src:` patterns, which it reads
-from the repo's guard. An add-on marked auto-installed fails when only another branch's package depends on it, since
-removing that package lets autoremove take the add-on, and each removal it prints marks such an add-on manual first. It
-checks that DKMS built the module for every kernel in `/boot` and that dpkg configured the `nvidia-dkms` package, and
-NVENC, NVDEC, and Vulkan. On the Linux server its
-user timer runs it daily, and a failed run sets the unit's status text to the number of FAILs, the first FAIL, and its
-`next:` line, which the failed-units notice shows at session start. `nvidia-lts-watch` fails its own daily timer once
-apt sees the 620-server driver released. `tests/nvidia-deploy.bats` resolves the guard with real apt against a sandbox
-repository of stub packages; `tests/nvidia-gpu-verify.bats` stubs `dpkg-query`, `apt-cache`, `apt-mark`, `vulkaninfo`,
-`python3`, `timeout`, `dkms`, and `systemd-notify`. Runbook: `docs/runbooks/headless-gpu-server-nvidia-driver.md`.
+`config/apt/apt.conf.d/52-nvidia-by-hand` keeps unattended-upgrades off the NVIDIA driver packages and prebuilt modules:
+an upgrade replaces the userspace under the loaded module and breaks GPU programs until a restart. The driver is
+upgraded by hand and followed by a restart. Security updates for every other package still install on their own.
+
+`scripts/nvidia-deploy.sh` copies both files to the same place under `/etc/apt/` as root; `--check` compares without
+root, and `--dest DIR` is the test seam. Whether apt honours the copy is a resolution question: `nvidia-gpu-verify`
+(`stow/local/dot-local/bin/`) asks `apt-cache policy`, and runs `--check` for the copies themselves. It also checks the
+installed packages against the loaded module: the five add-ons and every other package of a `-server` driver source at
+its branch and version, and no installed package matching the guard's `src:` patterns, which it reads from the repo's
+guard. An add-on marked auto-installed fails when only another branch's package depends on it, since removing that
+package lets autoremove take the add-on, and each removal it prints marks such an add-on manual first. It checks that
+DKMS built the module for every kernel in `/boot` and that dpkg configured the `nvidia-dkms` package, and NVENC, NVDEC,
+and Vulkan. On the Linux server its user timer runs it daily, and a failed run sets the unit's status text to the number
+of FAILs, the first FAIL, and its `next:` line, which the failed-units notice shows at session start.
+`tests/nvidia-deploy.bats` resolves the guard with real apt against a sandbox repository of stub packages;
+`tests/nvidia-gpu-verify.bats` stubs `dpkg-query`, `apt-cache`, `apt-mark`, `vulkaninfo`, `python3`, `timeout`, `dkms`,
+and `systemd-notify`. Runbook: `docs/runbooks/headless-gpu-server-nvidia-driver.md`.
+
+### The Linux server's disks and accounts
+
+The Linux server runs Ubuntu 26.04 from its own system disk and keeps its user data on a second disk, mounted at
+`/data`. `/etc/fstab` binds `/data/home/<user>`, `/data/home/linuxbrew`, and `/data/tmp` over `/home/<user>`,
+`/home/linuxbrew`, and `/tmp`, and takes swap from `/data/swap.img`; the ollama models are in `/data/ollama`. The system
+disk can therefore be reinstalled without touching the user data.
+
+It has two accounts. The admin account has sudo and its home on the system disk, so it works without the data disk. The
+everyday account, which owns this checkout and runs the agents, has no general sudo, only a short list of exact
+passwordless commands. A `sudo ~/dotfiles/…` line printed here or by a script is run from the admin account with the
+checkout's full path in place of `~`. The server has no OpenSSH: Tailscale SSH and the keyboard are the ways in, and
+`sshd-locale-deploy.sh` has nothing to edit there.
 
 ### SSH Daemon Locale (`scripts/sshd-locale-deploy.sh`)
 
