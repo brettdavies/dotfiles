@@ -626,6 +626,17 @@ The script binds `https://ollama.<tailnet>/` to `127.0.0.1:11500` (svc:ollama, t
 once OpenSEO is healthy and has an account, and the unit fails while OpenSEO is down (`docs/runbooks/openseo.md`). It is
 gated to that one host and safe to re-run.
 
+Last, it binds `https://qmd.<tailnet>/` to `127.0.0.1:8181` (svc:qmd), whose `/mcp` path is the MCP endpoint every
+machine searches through. Define the service in the Tailscale admin console and grant it to the machines that may search:
+qmd asks for no credential, so a machine the grant admits can read every indexed collection. Then start the server and
+re-run the script:
+
+```bash
+systemctl --user enable --now qmd-mcp.service
+bash ~/dotfiles/scripts/tailscale-serve-setup.sh
+curl -sf https://qmd.<tailnet>/health
+```
+
 To re-apply it automatically, install the unit that runs it every time tailscaled starts, at boot and after every
 tailscaled restart or upgrade. It runs as the Tailscale operator and retries every 30 seconds until the upstreams
 answer:

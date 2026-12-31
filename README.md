@@ -63,7 +63,7 @@ dotfiles/
 │   ├── playwright-browsers-deploy.sh  The system browser set into the shared cache, from config/playwright/browsers.pin (curl + unzip; --check: read only)
 │   ├── playwright-deps-deploy.sh  Playwright browser launch provisioning (the set, plus apparmor and opt-in browser deps on Linux)
 │   ├── *-enable.sh        Service enablers (qmd-serve, qmd-launchd, host-jobs)
-│   ├── tailscale-serve-setup.sh   Reproducible tailnet serve config (svc:ollama, svc:codex-proxy, svc:openseo)
+│   ├── tailscale-serve-setup.sh   Reproducible tailnet serve config (svc:ollama, svc:codex-proxy, svc:openseo, svc:qmd)
 │   ├── tailscale-serve-deploy.sh  System unit that re-runs the serve setup on every tailscaled start
 │   ├── rex-login-server-deploy.sh Rex login server accounts + tailnet listener, then enable the service
 │   ├── rexurrect-deploy.sh        The pinned rexurrect release and its zsh recorder, after its checksum and attestation
