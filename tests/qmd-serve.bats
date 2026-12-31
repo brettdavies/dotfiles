@@ -435,6 +435,12 @@ mcp_start() {
   [[ $output != *"args="* ]]
 }
 
+@test "qmd-mcp does not start while tailscaled reports an empty tailnet name" {
+  mcp_start '{"MagicDNSSuffix":""}'
+  [ "$status" -ne 0 ]
+  [[ $output != *"args="* ]]
+}
+
 @test "qmd-mcp hands model work to qmd-serve and restarts on failure" {
   grep -q '^Environment=QMD_REMOTE_URL=http://127.0.0.1:7832$' "$MCP_UNIT"
   grep -q '^After=qmd-serve.service$' "$MCP_UNIT"
