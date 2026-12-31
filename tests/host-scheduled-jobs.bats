@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# The Linux server's scheduled jobs: the GitHub stars sync, the daily brew and uv tool upgrades, the save of the
-# operator's own Rex tabs, the daily NVIDIA check, and the weekly and post-release runs of the search presence monitor.
+# The Linux server's scheduled jobs: the GitHub stars sync, the daily brew and uv tool upgrades, the daily NVIDIA
+# check, and the weekly and post-release runs of the search presence monitor.
 # They run as systemd user timers shipped in shared stow packages, so every unit carries ConditionHost=bigdaddy and does
 # nothing on any other host that deploys them. stow-deploy restarts only the timers a host has enabled.
 # scripts/host-jobs-enable.sh enables them on that host, all but the search presence monitor's two, and retires the
@@ -21,12 +21,10 @@ HOST_JOBS=(
   "$LOCAL_UNITS/brew-upgrade"
   "$LOCAL_UNITS/uv-tools-upgrade"
   "$LOCAL_UNITS/skill-listing-refresh"
-  "$LOCAL_UNITS/rexurrect-save"
   "$LOCAL_UNITS/nvidia-gpu-verify"
   "$LOCAL_UNITS/search-presence-weekly"
   "$LOCAL_UNITS/search-presence-release"
 )
-SAVE="$LOCAL_UNITS/rexurrect-save"
 
 setup() {
   STUBS="$BATS_TEST_TMPDIR/stubs"
@@ -242,39 +240,6 @@ EOF
   _unit_key "$pkg" Service Environment | grep -qx REX_CGROUP_DELEGATED=1
 }
 
-@test "a stop of the Rex server saves the operator's tabs first, unless the user manager answers that it is stopping" {
-  local line script home=$BATS_TEST_TMPDIR/home bin=$BATS_TEST_TMPDIR/bin saves=$BATS_TEST_TMPDIR/saves
-  line=$(_unit_key "$REX_SERVER" Service ExecStop)
-  [[ $line == "-/bin/sh -c '"*"'" ]]
-  script=${line#"-/bin/sh -c '"}
-  script=${script%"'"}
-  script=${script//'$$'/'$'}
-  script=${script//%h/$home}
-  script=${script//\/usr\/bin\/systemctl/$bin/systemctl}
-  script=${script//\/usr\/bin\/timeout/$bin/timeout}
-  mkdir -p "$home/.local/bin" "$bin"
-  mkdir -p "$home/dotfiles/scripts"
-  printf '#!/bin/sh\necho "save $*" >>"%s"\n' "$saves" >"$home/dotfiles/scripts/rexurrect-save.sh"
-  printf '#!/bin/sh\n[ "$*" = "--user is-system-running" ] && echo "$STUB_MANAGER_STATE"\n' >"$bin/systemctl"
-  printf '#!/bin/sh\n[ -z "$STUB_TIMED_OUT" ] || exit 124\nshift\nexec "$@"\n' >"$bin/timeout"
-  chmod 755 "$home/dotfiles/scripts/rexurrect-save.sh" "$bin/systemctl" "$bin/timeout"
-  STUB_MANAGER_STATE=degraded sh -c "$script"
-  [ "$(cat "$saves")" = "save " ]
-  : >"$saves"
-  STUB_MANAGER_STATE=stopping sh -c "$script"
-  [ ! -s "$saves" ]
-  STUB_MANAGER_STATE=stopping STUB_TIMED_OUT=1 sh -c "$script"
-  [ "$(cat "$saves")" = "save " ]
-}
-
-@test "the save service gives up on a save that outlasts the timer's interval" {
-  [ "$(_unit_key "$SAVE.service" Service TimeoutStartSec)" = 2min ]
-}
-
-@test "a timer save that would start while the Rex server stops waits for the stop to finish" {
-  [ "$(_unit_key "$SAVE.service" Unit After)" = rex-server.service ]
-}
-
 @test "the Rex server unit sets no sandboxing, which every program its tabs run would inherit" {
   run grep -nE '^(PrivateTmp|ProtectHome|PrivateDevices|NoNewPrivileges)=' "$REX_SERVER"
   [ "$status" -eq 1 ]
@@ -288,23 +253,6 @@ EOF
   run env XDG_RUNTIME_DIR="$runtime" systemd-analyze --user verify "$REX_SERVER"
   [ "$status" -eq 0 ]
   [[ $output != *"rex-server.service:"* ]]
-}
-
-@test "the save timer runs the gated rexurrect save every 2 minutes, with no sandboxing" {
-  [ "$(_unit_key "$SAVE.service" Service ExecStart)" = '%h/dotfiles/scripts/rexurrect-save.sh' ]
-  [ "$(_unit_key "$SAVE.timer" Timer OnCalendar)" = '*:0/2' ]
-  run grep -nE '^(PrivateTmp|ProtectHome|PrivateDevices|NoNewPrivileges)=' "$SAVE.service"
-  [ "$status" -eq 1 ]
-}
-
-@test "systemd accepts the save units" {
-  command -v systemd-analyze >/dev/null 2>&1 || skip "systemd-analyze not installed"
-  [ -x "$HOME/dotfiles/scripts/rexurrect-save.sh" ] || skip "rexurrect-save.sh not in ~/dotfiles"
-  local runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-  [ -d "$runtime" ] || skip "no user runtime directory"
-  run env XDG_RUNTIME_DIR="$runtime" systemd-analyze --user verify "$SAVE.service" "$SAVE.timer"
-  [ "$status" -eq 0 ]
-  [[ $output != *"rexurrect-save."* ]]
 }
 
 # --- enable script ------------------------------------------------------------
