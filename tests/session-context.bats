@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # stow/claude/dot-claude/session-context.sh reports the host's tools, so nothing it starts needs the session's working
-# directory, which can be a tree nobody has reviewed: a Bun-run tool such as qmd runs the preload a bunfig.toml there names.
+# directory, which can be a tree nobody has reviewed: a Bun-run tool runs the preload a bunfig.toml there names.
 #
 # Run: bats tests/session-context.bats
 # run-tests: parallel
@@ -14,7 +14,7 @@ setup() {
   INVENTORY=$XDG_CACHE_HOME/claude/tool-inventory.cache
   mkdir -p "$HOME" "$T/bin" "$T/tree"
   local tool
-  for tool in brew pipx qmd uv; do
+  for tool in brew pipx uv; do
     printf '#!/bin/sh\necho "%s $PWD" >>"%s/calls"\n' "$tool" "$T" >"$T/bin/$tool"
     chmod +x "$T/bin/$tool"
   done
@@ -26,15 +26,16 @@ setup() {
 
 @test "the hook starts its tools outside the working directory it runs in" {
   (cd "$T/tree" && "$HOOK" >/dev/null)
-  grep -qx 'qmd /' "$T/calls"
   grep -qx 'uv /' "$T/calls"
 }
 
-@test "the hook still reports qmd's collections" {
-  printf '#!/bin/sh\necho "the collections"\n' >"$T/bin/qmd"
+@test "the hook points searches at the qmd MCP tools without starting qmd" {
+  printf '#!/bin/sh\necho "qmd $*" >>"%s/calls"\n' "$T" >"$T/bin/qmd"
+  chmod +x "$T/bin/qmd"
   run "$HOOK"
   [ "$status" -eq 0 ]
-  [[ $output == *'--- qmd collections ---'*'the collections'* ]]
+  [[ $output == *'--- qmd ---'*'qmd MCP tools'* ]]
+  [ "$(grep -c '^qmd' "$T/calls")" -eq 0 ]
 }
 
 @test "the hook prints the tools as one line of bare names" {

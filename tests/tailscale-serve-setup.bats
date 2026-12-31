@@ -72,14 +72,16 @@ _never() { ! grep -qE "$1" "$CALLS"; }
   _with_openseo
   _run
   [ "$status" -eq 0 ]
-  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:openseo svc:qmd " ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:openseo svc:qmd svc:qmd " ]
   grep -qF 'tailscale serve --service=svc:openseo --https=443 --yes http://127.0.0.1:8946' "$CALLS"
+  grep -qF 'tailscale serve --service=svc:qmd --http=80 --yes http://127.0.0.1:8181' "$CALLS"
+  grep -qF 'tailscale serve --service=svc:qmd --https=443 --yes http://127.0.0.1:8181' "$CALLS"
 }
 
 @test "without an OpenSEO env file it binds the others, prints a NOTE, and exits 0" {
   _run
   [ "$status" -eq 0 ]
-  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:qmd " ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:qmd svc:qmd " ]
   [[ "$output" == *"NOTE:"*"does not run OpenSEO. Skipping svc:openseo"* ]]
   _never 8946
 }
@@ -96,7 +98,7 @@ _never() { ! grep -qE "$1" "$CALLS"; }
   _with_openseo
   STUB_FIRST=true _run
   [ "$status" -eq 0 ]
-  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:qmd " ]
+  [ "$(_serves)" = "svc:ollama svc:codex-proxy svc:qmd svc:qmd " ]
   [[ "$output" == *"NOTE:"*"openseo-deploy.sh create-admin"* ]]
 }
 

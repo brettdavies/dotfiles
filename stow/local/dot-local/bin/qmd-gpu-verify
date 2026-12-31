@@ -15,13 +15,10 @@
 #   --live: POST /expand to the daemon while sampling VRAM to show the
 #      low-vram on-demand load/dispose ramp (idle -> peak -> settle)
 #
-# macOS: no NVIDIA GPU and no systemd. Checks the com.user.qmd-serve launchd
-# agent and the daemon RSS (models resident in unified memory), then points
-# at powermetrics: Metal GPU work is invisible to %CPU/Activity Monitor.
+# Linux only: a macOS host runs no qmd daemon.
 set -uo pipefail
 
 UNIT="qmd-serve.service"
-AGENT_LABEL="com.user.qmd-serve"
 URL="${QMD_REMOTE_URL:-http://127.0.0.1:7832}"
 LIVE=0
 [ "${1:-}" = "--live" ] && LIVE=1
@@ -34,7 +31,6 @@ fail() {
   failures+=("$1")
 }
 info() { printf 'INFO  %s\n' "$1"; }
-skip() { printf 'SKIP  %s\n' "$1"; }
 
 finish() {
   echo
@@ -138,34 +134,8 @@ live_ramp() {
   fi
 }
 
-verify_darwin() {
-  local pid rss_mb
-
-  if launchctl print "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1; then
-    pass "launchd agent $AGENT_LABEL is loaded"
-  else
-    fail "launchd agent $AGENT_LABEL is not loaded (launchctl bootstrap gui/\$(id -u) ~/Library/LaunchAgents/$AGENT_LABEL.plist)"
-    finish
-  fi
-
-  pid="$(pgrep -f 'qmd.*serve' | head -1 || true)"
-  if [ -n "$pid" ]; then
-    rss_mb="$(($(ps -o rss= -p "$pid" | tr -d ' ') / 1024))"
-    pass "qmd serve daemon running (PID $pid, RSS ${rss_mb} MB; resident models live here, not in clients)"
-  else
-    fail "no qmd serve process found despite loaded agent"
-  fi
-
-  skip "NVIDIA VRAM checks do not apply on macOS (Metal unified memory)"
-  info "Metal GPU work is invisible to %CPU. To see the real load:"
-  info "  sudo powermetrics --samplers gpu_power -i 1000   # active residency + power"
-  info "  Activity Monitor -> Window -> GPU History"
-  finish
-}
-
 case "$(uname -s)" in
   Linux) verify_linux ;;
-  Darwin) verify_darwin ;;
   *)
     echo "qmd-gpu-verify: unsupported OS: $(uname -s)" >&2
     exit 1

@@ -1,23 +1,18 @@
 #!/bin/sh
-# qmd dispatcher — selects the right fork launcher per OS.
-#
-# Linux:  fork bash launcher at ~/dev/qmd/qmd
-# macOS:  fork cross-platform launcher at ~/dev/qmd/bin/qmd
-#
-# Both expose the brettdavies/qmd fork CLI (qmd serve + QMD_REMOTE_URL). The
-# wrapper is stowed at ~/.local/bin/qmd so callers get a stable path on either
-# OS, invariant to repo moves. On macOS the serve daemon is kept resident by
-# the com.user.qmd-serve LaunchAgent.
+# qmd dispatcher: runs the brettdavies/qmd fork at ~/dev/qmd/qmd for the host
+# that owns the index. Searches go through the qmd MCP server on every host,
+# that one included, so the commands that read the index are refused.
 
-case "$(uname -s)" in
-  Darwin)
-    exec "$HOME/dev/qmd/bin/qmd" "$@"
-    ;;
-  Linux)
-    exec "$HOME/dev/qmd/qmd" "$@"
-    ;;
-  *)
-    echo "qmd: unsupported OS: $(uname -s)" >&2
-    exit 1
+if [ "$(uname -s)" != Linux ]; then
+  echo "qmd: this host has no qmd index; search through the qmd MCP server (tools: query, get, multi_get, status)" >&2
+  exit 2
+fi
+
+case "${1:-}" in
+  query | search | vsearch | vector-search | deep-search | get | multi-get | ls)
+    echo "qmd: '$1' is not available here; search through the qmd MCP server (tools: query, get, multi_get, status)" >&2
+    exit 2
     ;;
 esac
+
+exec "$HOME/dev/qmd/qmd" "$@"

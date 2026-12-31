@@ -3,7 +3,8 @@
 # (qmd-serve, qmd-embed, qmd-update, qmd-cleanup) in the local package, and the
 # qmd-serve enable script.
 #
-# Static assertions only — live daemon behavior (sequential VRAM cycling,
+# Static assertions for the units and scripts; the wrapper runs against a stub
+# of the fork. Live daemon behavior (sequential VRAM cycling,
 # reboot persistence, CLI routing) lives in the manual smoke checklist below
 # (run on the dev host after shipping). Dev host coverage of shared-package
 # wiring lives in tests/stow-deploy-packages.bats.
@@ -60,8 +61,10 @@ OLLAMA_UNLOAD_SH="$LOCAL_PKG_DIR/dot-local/bin/qmd-ollama-unload-all"
 GPU_VERIFY_SH="$LOCAL_PKG_DIR/dot-local/bin/qmd-gpu-verify"
 ENABLE_SCRIPT="$REPO_ROOT/scripts/qmd-serve-enable.sh"
 SHELL_ENV="$REPO_ROOT/config/shell/qmd.sh"
-LAUNCHD_ENABLE="$REPO_ROOT/scripts/qmd-launchd-enable.sh"
-AGENT_DIR="$REPO_ROOT/stow/launchagent/Library/LaunchAgents"
+
+setup() {
+  load lib/platform
+}
 
 # ---------------------------------------------------------------------------
 # Package layout
@@ -305,13 +308,6 @@ AGENT_DIR="$REPO_ROOT/stow/launchagent/Library/LaunchAgents"
   grep -q 'query-compute-apps' "$GPU_VERIFY_SH"
 }
 
-@test "qmd-gpu-verify degrades gracefully on macOS" {
-  # No NVIDIA GPU and no systemd on Darwin: check the launchd agent and
-  # point at powermetrics (Metal GPU work is invisible to %CPU).
-  grep -q 'launchctl print' "$GPU_VERIFY_SH"
-  grep -q 'powermetrics' "$GPU_VERIFY_SH"
-}
-
 @test "qmd-gpu-verify exits nonzero with named failures" {
   grep -q 'failures+=' "$GPU_VERIFY_SH"
   grep -q 'exit 1' "$GPU_VERIFY_SH"
@@ -451,7 +447,7 @@ mcp_start() {
 # ---------------------------------------------------------------------------
 
 @test "config/shell/qmd.sh exports QMD_REMOTE_URL on port 7832 (matches service)" {
-  grep -q '^export QMD_REMOTE_URL=http://127.0.0.1:7832$' "$SHELL_ENV"
+  grep -q '^  export QMD_REMOTE_URL=http://127.0.0.1:7832$' "$SHELL_ENV"
 }
 
 # ---------------------------------------------------------------------------
@@ -502,60 +498,46 @@ mcp_start() {
 }
 
 # ---------------------------------------------------------------------------
-# macOS LaunchAgents
-#
-# The agents exec a bare `qmd`, so their own PATH decides which build answers.
-# ~/.local/bin holds the stowed dispatcher; a bun bin directory can hold the
-# upstream package, and listing it makes a missing dispatcher fall through to
-# upstream rather than fail. The Linux units carry the same invariant.
+# The wrapper refuses to search: every host uses the MCP endpoint
 # ---------------------------------------------------------------------------
 
-@test "qmd LaunchAgents do not list a bun bin dir on PATH" {
-  run bash -c "grep -h 'PATH=' '$AGENT_DIR'/com.user.qmd-*.plist | grep -q '\.bun/bin'"
-  [ "$status" -ne 0 ]
+# run_qmd <os> <args>: run the wrapper as on <os>, with a fork stub that prints
+# what it was given.
+run_qmd() {
+  local os="$1" bin="$BATS_TEST_TMPDIR/bin" home="$BATS_TEST_TMPDIR/home" line
+  shift
+  stub_uname "$bin"
+  mkdir -p "$home/dev/qmd"
+  printf '#!/bin/sh\necho "fork: $*"\n' >"$home/dev/qmd/qmd"
+  chmod +x "$home/dev/qmd/qmd"
+  sed "s|\$HOME|$home|" "$WRAPPER_SH" >"$BATS_TEST_TMPDIR/qmd"
+  STUB_UNAME=$os PATH="$bin:$PATH" run sh "$BATS_TEST_TMPDIR/qmd" "$@"
 }
 
-@test "qmd LaunchAgents put the stowed dispatcher first on PATH" {
-  for plist in "$AGENT_DIR"/com.user.qmd-*.plist; do
-    grep -q 'PATH="\$HOME/\.local/bin:' "$plist" || {
-      echo "$(basename "$plist") does not lead its PATH with \$HOME/.local/bin" >&2
-      return 1
-    }
+@test "on Linux the wrapper refuses every search command and names the MCP server" {
+  local cmd
+  for cmd in query search vsearch vector-search deep-search get multi-get ls; do
+    run_qmd Linux "$cmd" topic
+    [ "$status" -eq 2 ]
+    [[ $output == *"'$cmd' is not available here"*"qmd MCP server"* ]]
   done
 }
 
-@test "launchd enable script requires the stowed dispatcher" {
-  # Accepting a bun path as proof of install lets the upstream package satisfy
-  # the check, which is the substitution the dispatcher exists to prevent.
-  grep -q '\.local/bin/qmd' "$LAUNCHD_ENABLE"
-  run ! grep -q '\.bun/bin' "$LAUNCHD_ENABLE"
-}
-
-@test "launchd enable script passes shellcheck" {
-  if ! command -v shellcheck >/dev/null 2>&1; then
-    skip "shellcheck not installed"
-  fi
-  run shellcheck "$LAUNCHD_ENABLE"
-  [ "$status" -eq 0 ]
-}
-
-# A plist the package ships but the enable script never names is bootstrapped by
-# hand on one machine or not at all, and a rebuild does not reproduce it. The
-# agent stays loaded from whenever someone ran launchctl, so the omission only
-# surfaces when the machine is rebuilt and the daemon is quietly missing.
-@test "every shipped qmd LaunchAgent is named in the enable script" {
-  agents=$(grep -E '^AGENTS=' "$LAUNCHD_ENABLE" | sed 's/.*(\(.*\)).*/\1/')
-  missing=""
-  for plist in "$AGENT_DIR"/com.user.qmd-*.plist; do
-    label=$(basename "$plist" .plist)
-    case " $agents " in
-      *" $label "*) ;;
-      *) missing="$missing $label" ;;
-    esac
+@test "on Linux the wrapper still runs index upkeep and the servers" {
+  local cmd
+  for cmd in update embed cleanup status "collection list" "serve --port 7832" "mcp --http"; do
+    # shellcheck disable=SC2086
+    run_qmd Linux $cmd
+    [ "$status" -eq 0 ]
+    [ "$output" = "fork: $cmd" ]
   done
-  [ -z "$missing" ] || {
-    echo "LaunchAgents shipped but never bootstrapped:$missing" >&2
-    echo "Add each to AGENTS in scripts/qmd-launchd-enable.sh." >&2
-    return 1
-  }
+}
+
+@test "on macOS the wrapper runs nothing and names the MCP server" {
+  local cmd
+  for cmd in query update status; do
+    run_qmd Darwin "$cmd"
+    [ "$status" -eq 2 ]
+    [[ $output == *"no qmd index"*"qmd MCP server"* ]]
+  done
 }

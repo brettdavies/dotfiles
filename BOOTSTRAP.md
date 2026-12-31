@@ -275,25 +275,19 @@ while IFS= read -r ext; do
 done < ~/dotfiles/stow/cursor/extensions.txt
 ```
 
-### QMD LaunchAgents (Knowledge-Base Index Maintenance)
+### qmd Search
 
-macOS port of the Linux systemd timers under `stow/local/dot-config/systemd/user/`. Three LaunchAgents keep the qmd
-knowledge-base index fresh:
-
-| Agent                  | Schedule              | What it does                                                            |
-| ---------------------- | --------------------- | ----------------------------------------------------------------------- |
-| `com.user.qmd-update`  | every 5 min + at load | `qmd update` (re-index changed files)                                   |
-| `com.user.qmd-embed`   | every 5 min + at load | `qmd embed` with throttled batches (avoids Apple Silicon KV-cache wall) |
-| `com.user.qmd-cleanup` | nightly 03:00         | `qmd cleanup` (deeper vacuum, drop stale rerank cache)                  |
-
-After `stow-deploy --all` symlinks the plists into `~/Library/LaunchAgents/`, bootstrap them into the user's GUI domain:
+Every machine searches qmd through the tailnet's MCP endpoint, the Linux server included. No other host holds an index,
+and `~/.local/bin/qmd` refuses to search on any of them. Register the endpoint once per machine:
 
 ```bash
-bash ~/dotfiles/scripts/qmd-launchd-enable.sh
+url="http://qmd.$(tailscale status --json | jq -r .MagicDNSSuffix)/mcp"
+claude mcp add --transport http --scope user qmd "$url"
+claude mcp get qmd
 ```
 
-The script is idempotent — safe to re-run after editing a plist. Logs land in `~/dotfiles/scripts/qmd-launchd/logs/`
-(gitignored). Stop an agent with `launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.user.qmd-<name>.plist`.
+Codex reads it from the `codex` package's `config.toml`. Cursor reads `~/.cursor/mcp.json`, which holds
+`{"mcpServers": {"qmd": {"url": "<url>"}}}`.
 
 ### Rectangle Window Manager
 
@@ -622,15 +616,16 @@ The script binds `https://ollama.<tailnet>/` to `127.0.0.1:11500` (svc:ollama, t
 once OpenSEO is healthy and has an account, and the unit fails while OpenSEO is down (`docs/runbooks/openseo.md`). It is
 gated to that one host and safe to re-run.
 
-Last, it binds `https://qmd.<tailnet>/` to `127.0.0.1:8181` (svc:qmd), whose `/mcp` path is the MCP endpoint every
-machine searches through. Define the service in the Tailscale admin console and grant it to the machines that may search:
+Last, it binds `http://qmd.<tailnet>/` and `https://qmd.<tailnet>/` to `127.0.0.1:8181` (svc:qmd), whose `/mcp` path is
+the MCP endpoint every machine searches through. Clients use the http address: the tailnet encrypts it, and it needs no
+certificate. Define the service in the Tailscale admin console and grant it to the machines that may search:
 qmd asks for no credential, so a machine the grant admits can read every indexed collection. Then start the server and
 re-run the script:
 
 ```bash
 systemctl --user enable --now qmd-mcp.service
 bash ~/dotfiles/scripts/tailscale-serve-setup.sh
-curl -sf https://qmd.<tailnet>/health
+curl -sf http://qmd.<tailnet>/health
 ```
 
 To re-apply it automatically, install the unit that runs it every time tailscaled starts, at boot and after every

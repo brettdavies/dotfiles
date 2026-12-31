@@ -3,7 +3,7 @@
 # query docs/solutions BEFORE investigating. Reminder-only (no qmd run): a raw
 # prompt/log is a noisy query, and qmd returns confident-but-wrong
 # nearest-neighbors with no "no match" signal — so the agent runs a FOCUSED
-# `qmd query` with its own phrasing, which retrieves far better.
+# MCP `query` with its own phrasing, which retrieves far better.
 #
 # Closes the gap where a gstack debugging skill's history search
 # (gstack-learnings-search) queries the gstack brain, not the shared
@@ -15,8 +15,7 @@
 # standalone numbers) — caught only in unambiguous shapes (ALL-CAPS ERROR,
 # PascalCase *Error/*Exception, "Error:" prefix, "NNN error/status").
 #
-# Fail-open. A prompt that matches neither pattern never starts qmd; a match runs
-# `qmd --version` once, to check that qmd can run.
+# Fail-open. The reminder needs the qmd MCP server registered for this user.
 set -uo pipefail
 
 input=$(cat)
@@ -41,10 +40,9 @@ LOG='\bFATAL\b|\bERROR\b|\bException\b|\bTraceback\b|\b[A-Z][A-Za-z]{2,}(Error|E
 # the match into a non-zero pipeline — reading a long debugging prompt as no
 # match at all, which is the one case this hook exists for.
 if grep -qiE "$CONV" <<<"$prompt" || grep -qE "$LOG" <<<"$prompt"; then
-  # The reminder sends the agent to qmd, so a host where qmd cannot run gets none. Only a run tells: the qmd stow package
-  # puts its dispatcher on every host's PATH, including one with no qmd checkout behind it.
-  qmd --version >/dev/null 2>&1 || exit 0
+  # The reminder sends the agent to the qmd MCP tools, so a host without that server gets none.
+  jaq -e '.mcpServers.qmd' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" >/dev/null 2>&1 || exit 0
   # shellcheck disable=SC2016  # backticks are literal markdown in the reminder text, not command substitution
-  printf 'Debugging task: before investigating, run `qmd query "<focused: component + error>" --collection solutions`. A documented root cause/fix may already exist; gstack debugging skills do NOT search the docs/solutions corpus. Use focused keywords, not the raw log (raw pastes mis-rank).\n'
+  printf 'Debugging task: before investigating, call the qmd MCP `query` tool with "<focused: component + error>" and `collections: ["solutions"]`. A documented root cause/fix may already exist; gstack debugging skills do NOT search the docs/solutions corpus. Use focused keywords, not the raw log (raw pastes mis-rank).\n'
 fi
 exit 0

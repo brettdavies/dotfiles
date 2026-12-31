@@ -12,7 +12,7 @@
 #   - service serve: https://ollama.<tailnet>/       -> 127.0.0.1:11500  (svc:ollama VIP)
 #   - service serve: https://codex-proxy.<tailnet>/  -> 127.0.0.1:8080   (svc:codex-proxy VIP)
 #   - service serve: https://openseo.<tailnet>/      -> 127.0.0.1:8946   (svc:openseo VIP, only while this host runs OpenSEO)
-#   - service serve: https://qmd.<tailnet>/          -> 127.0.0.1:8181   (svc:qmd VIP, the MCP endpoint at /mcp)
+#   - service serve: http(s)://qmd.<tailnet>/        -> 127.0.0.1:8181   (svc:qmd VIP, the MCP endpoint at /mcp)
 #
 # svc:ollama targets the loopback Caddy proxy on :11500, not Ollama's :11434
 # directly: Ollama 403s any non-localhost Host header, and serve forwards the
@@ -28,6 +28,8 @@
 # svc:qmd targets qmd's MCP server directly. It allows the tailnet Host itself
 # (see qmd-mcp.service) and has no bearer, so the tailnet grant is the only
 # access control: a peer the grant admits can read every indexed collection.
+# Clients use http on :80, which the tailnet encrypts and which needs no
+# certificate, so a failed certificate order cannot take search down.
 #
 # `tailscale serve --service=...` both advertises the node as the service host
 # AND binds the proxy in one call — a separate `tailscale serve advertise` is
@@ -128,6 +130,7 @@ if ! curl -sf -o /dev/null --max-time 3 "${QMD_TARGET}/health"; then
 fi
 
 echo "==> service serve: svc:qmd -> ${QMD_TARGET}"
+tailscale serve --service=svc:qmd --http=80 --yes "${QMD_TARGET}"
 tailscale serve --service=svc:qmd --https=443 --yes "${QMD_TARGET}"
 
 echo "==> serve status:"
