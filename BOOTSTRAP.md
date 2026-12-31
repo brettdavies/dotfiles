@@ -412,10 +412,9 @@ AppCleaner), which would otherwise close mid-session. A manual `bu` still upgrad
 
 The `rex` package deploys `~/.config/rex/init.lua` and `layout.lua` (the dev layout actions) to both machines.
 agent-slot's own Lua comes from its install ([Agent slots](#agent-slots)): where it linked `slot-startup.lua`,
-`init.lua` loads `agent-slots.lua` and the start-up step, which restores the operator's own tabs with rexurrect and then
-gives every live slot and running prime its tab; elsewhere `init.lua` runs `rexurrect auto-restore` itself. Rex reads
-`init.lua` only when it starts and on `rex config reload`, so `scripts/stow-deploy` runs `rex config reload` after it
-stows the package; with no rex CLI found, or Rex not running, it says so and the deploy still succeeds.
+`init.lua` loads `agent-slots.lua` and the start-up step, which gives every live slot and running prime its tab. Rex
+reads `init.lua` only when it starts and on `rex config reload`, so `scripts/stow-deploy` runs `rex config reload` after
+it stows the package; with no rex CLI found, or Rex not running, it says so and the deploy still succeeds.
 
 Stow does not replace a plain file with a link, so move hand-written copies aside before the first deploy:
 
@@ -432,23 +431,20 @@ from a Rex terminal.
 
 Every slot and every repo session lives on the Linux server's Rex server, and Rex.app and the Rex iOS app connect to it
 through the Rex login server. On the Linux server, `scripts/stow-deploy --headless --all` deploys the package, and
-`bash scripts/host-jobs-enable.sh` enables and starts the units that run the Rex side of the slot layer:
+`bash scripts/host-jobs-enable.sh` enables and starts the unit that runs the Rex side of the slot layer:
 
-- `rex-server.service` keeps the account's Rex server running with no client connected, and saves the operator's own
-  tabs each time it stops, except at host shutdown.
-- `rexurrect-save.timer` saves the operator's own tabs every 2 minutes, once the start-up step has restored them.
+- `rex-server.service` keeps the account's Rex server running with no client connected.
 
 agent-slot's install links and enables the reconcile timer that matches slot tabs to the live slots
 ([Agent slots](#agent-slots)).
 
-`scripts/rexurrect-deploy.sh` installs the pinned rexurrect and its zsh recorder, after checking the release's SHA-256
-and GitHub attestation.
-
-A planned restart of the Rex server, such as applying a new preview, needs no save first: `rex-server.service` saves the
-operator's own tabs as it stops, and the start-up step restores them when the server starts again. While the save fails
-because rexurrect never restored into the running server, which the failed-units notice at each Claude session start
-names as `rexurrect-save.service`, the restart brings back the newest snapshot instead, and a tab opened after it does
-not come back:
+A restart of the Rex server ends every program in its tabs; agents in tmux keep running. Rex itself then brings back
+each session, tab, and pane, without its scrollback. A Claude Code that ran directly in a pane reopens in its
+conversation, idle, so a turn the restart cut off needs a new message. It keeps the flags Rex's `claude` rule lists,
+which `rex config check --json` prints, and one started with a flag the rule does not know stays closed. Every other
+pane comes back as a shell in its folder, and the start-up step then gives slots and running primes their tabs again.
+Claude Code reports how to reopen it through the hook `rex skill setup` installs. To see what a pane would reopen, run
+`rex block call -b "$REX_BLOCK" program_resume_records` in it: `trusted` must be `true`.
 
 ```bash
 systemctl --user restart rex-server.service
